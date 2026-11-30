@@ -143,7 +143,7 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- NNB1: visible Back via ShowBack/BackCommand (compact editor → tree; history when applicable). -->
+            <!-- NNT1: top nav only in narrow note-only; NNB1 Back via ShowBack when header shown. -->
             <controls:EntityHeader x:Name="NotesEntityHeader" Grid.Row="0"
                                    Title="{Binding HeaderTitle}"
                                    Subtitle="{Binding HeaderSubtitle}"
@@ -153,7 +153,8 @@
                                    CopyLinkToolTip="{Binding CopyLinkToolTip}"
                                    NavigateParentCommand="{Binding NavigateParentCommand}"
                                    ShowShare="False"
-                                   ShowMoreMenu="False"/>
+                                   ShowMoreMenu="False"
+                                   Visibility="{Binding ShowNotePanelTopNav, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
             <!-- ClipToBounds does not clip WebView2 HWND; layout sync is in ApplySiblingPanelLayout. -->
             <Grid x:Name="EditorHost" Grid.Row="1" ClipToBounds="True">

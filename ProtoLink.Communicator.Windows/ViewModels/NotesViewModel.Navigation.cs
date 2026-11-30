@@ -24,6 +24,7 @@ public partial class NotesViewModel
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanGoBack));
             OnPropertyChanged(nameof(ShowBack));
+            OnPropertyChanged(nameof(ShowNotePanelTopNav));
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -44,6 +45,9 @@ public partial class NotesViewModel
 
     public bool CanGoBack => _history.CanGoBack || (IsCompactLayout && ShowEditorInCompact);
     public bool ShowBack => CanGoBack;
+
+    /// <summary>NNT1 — EntityHeader on note panel: narrow show / wide hide.</summary>
+    public bool ShowNotePanelTopNav => NotesNotePanelTopNav.ShouldShow(IsCompactLayout);
 
     public string HeaderTitle =>
         string.IsNullOrEmpty(CurrentPagePath) ? "Select a note" : Path.GetFileName(CurrentPagePath);
