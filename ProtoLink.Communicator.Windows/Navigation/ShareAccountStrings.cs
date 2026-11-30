@@ -30,6 +30,10 @@ public static class ShareAccountStrings
     public static string CopyIdLabel(string? uiLanguage) =>
         IsRussian(uiLanguage) ? "Копировать id" : "Copy id";
 
+    /// <summary>Messenger: copy lasting-message bubble body text (not Guid / Copy id).</summary>
+    public static string CopyTextLabel(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "Копировать текст" : "Copy text";
+
     /// <summary>D-format Guid for Add contact / Share paste / Cloud Copy id; null when unresolved.</summary>
     public static string? FormatUserIdForClipboard(Guid userId) =>
         userId == Guid.Empty ? null : userId.ToString("D");

@@ -58,6 +58,13 @@ public class ShareAccountStringsTests
     }
 
     [Fact]
+    public void CopyText_EnglishAndRussian()
+    {
+        Assert.Equal("Copy text", ShareAccountStrings.CopyTextLabel("en-US"));
+        Assert.Equal("Копировать текст", ShareAccountStrings.CopyTextLabel("ru-RU"));
+    }
+
+    [Fact]
     public void FormatUserIdForClipboard_DFormatOrNull()
     {
         var id = Guid.Parse("8f3a1111-2222-3333-4444-555555555555");

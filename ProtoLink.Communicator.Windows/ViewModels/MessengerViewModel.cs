@@ -70,6 +70,9 @@ public partial class MessengerViewModel : ViewModelBase
         CopyIdCommand = new RelayCommand(
             p => CopyMessageId(p as MessageViewModel),
             p => CanCopyMessageId(p as MessageViewModel));
+        CopyTextCommand = new RelayCommand(
+            p => CopyMessageText(p as MessageViewModel),
+            p => CanCopyMessageText(p as MessageViewModel));
         OpenContactInformationCommand = new RelayCommand(
             p => OpenContactInformation(ResolveContactForCopy(p)),
             p => TryBuildContactInformationUrl(ResolveContactForCopy(p)) != null);
@@ -113,6 +116,8 @@ public partial class MessengerViewModel : ViewModelBase
     public string CopyContactIdLabel => ShareAccountStrings.CopyContactIdLabel(_uiLanguage);
     /// <summary>Message bubble menu — same wording as Notes/Cloud Copy id (not Copy contact id).</summary>
     public string CopyIdLabel => ShareAccountStrings.CopyIdLabel(_uiLanguage);
+    /// <summary>Message bubble menu — copy plain body text (M14; not Guid).</summary>
+    public string CopyTextLabel => ShareAccountStrings.CopyTextLabel(_uiLanguage);
     public string ContactInformationLabel => ShareAccountStrings.ContactInformationLabel(_uiLanguage);
 
     /// <summary>Brief clipboard feedback (Copied); cleared when id unresolved or after delay.</summary>
@@ -275,6 +280,8 @@ public partial class MessengerViewModel : ViewModelBase
     public ICommand CopyContactIdCommand { get; }
     /// <summary>Parameter: lasting <see cref="MessageViewModel"/> from bubble ContextMenu (M13).</summary>
     public ICommand CopyIdCommand { get; }
+    /// <summary>Parameter: lasting <see cref="MessageViewModel"/> from bubble ContextMenu (M14).</summary>
+    public ICommand CopyTextCommand { get; }
     /// <summary>Parameter: <see cref="Contact"/> from list context menu, or null → selected chat.</summary>
     public ICommand OpenContactInformationCommand { get; }
 
@@ -319,6 +326,17 @@ public partial class MessengerViewModel : ViewModelBase
         message is { IsDateSeparator: false }
         && ShareAccountStrings.FormatEntityIdForClipboard(message.EntityId) != null;
 
+    /// <summary>True when bubble has non-whitespace body text (not date chip / attachment-only empty).</summary>
+    public static bool CanCopyMessageText(MessageViewModel? message) =>
+        TryGetMessageTextForClipboard(message) != null;
+
+    /// <summary>Plain bubble body for clipboard; null when gated (empty / whitespace / date separator).</summary>
+    public static string? TryGetMessageTextForClipboard(MessageViewModel? message)
+    {
+        if (message is not { IsDateSeparator: false }) return null;
+        return string.IsNullOrWhiteSpace(message.Text) ? null : message.Text;
+    }
+
     private void CopyMessageId(MessageViewModel? message)
     {
         if (!CanCopyMessageId(message))
@@ -329,6 +347,27 @@ public partial class MessengerViewModel : ViewModelBase
 
         var text = ShareAccountStrings.FormatEntityIdForClipboard(message!.EntityId);
         if (text == null) return;
+
+        try
+        {
+            System.Windows.Clipboard.SetText(text);
+            StatusText = ShareAccountStrings.CopiedLabel(_uiLanguage);
+            _ = ClearCopiedFeedbackAsync();
+        }
+        catch
+        {
+            StatusText = null;
+        }
+    }
+
+    private void CopyMessageText(MessageViewModel? message)
+    {
+        var text = TryGetMessageTextForClipboard(message);
+        if (text == null)
+        {
+            StatusText = null;
+            return;
+        }
 
         try
         {
