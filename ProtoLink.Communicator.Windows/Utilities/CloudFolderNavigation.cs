@@ -48,6 +48,13 @@ public static class CloudFolderNavigation
     }
 
     /// <summary>
+    /// CNT1 / AT-CE4: Up is parent navigation (not Back/history). Folders need ≥2 crumbs;
+    /// files need ≥1 (Up opens the containing folder).
+    /// </summary>
+    public static bool CanNavigateParent(bool isFile, int breadcrumbCount)
+        => isFile ? breadcrumbCount >= 1 : breadcrumbCount >= 2;
+
+    /// <summary>
     /// Prefix existing breadcrumb crumbs that sit above the tree root, then append the tree trail
     /// (which starts at the tree root).
     /// </summary>

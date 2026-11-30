@@ -11,7 +11,7 @@ public class CloudExplorerColumnLayoutTests
     [InlineData(false, false, false)]
     [InlineData(true, true, false)]
     [InlineData(true, false, false)]
-    public void ShouldReserveTreeColumn_MatchesE9dPolicy(bool compact, bool showTree, bool expected)
+    public void ShouldReserveTreeColumn_MatchesE9dWidePolicy(bool compact, bool showTree, bool expected)
     {
         Assert.Equal(expected, CloudExplorerColumnLayout.ShouldReserveTreeColumn(compact, showTree));
     }
@@ -21,7 +21,7 @@ public class CloudExplorerColumnLayoutTests
     [InlineData(false, false, false)]
     [InlineData(true, true, false)]
     [InlineData(true, false, false)]
-    public void ShouldStackBrowsePanes_MatchesE9ePolicy(bool compact, bool showTree, bool expected)
+    public void ShouldStackBrowsePanes_MatchesE9eWidePolicy(bool compact, bool showTree, bool expected)
     {
         Assert.Equal(expected, CloudExplorerColumnLayout.ShouldStackBrowsePanes(compact, showTree));
     }
@@ -32,5 +32,75 @@ public class CloudExplorerColumnLayoutTests
     public void WideVisiblePaneCount_AlwaysTwo(bool showTree)
     {
         Assert.Equal(2, CloudExplorerColumnLayout.WideVisiblePaneCount(showTree));
+    }
+
+    [Fact]
+    public void CompactBreakpoint_Is700()
+    {
+        Assert.Equal(700, CloudExplorerColumnLayout.CompactBreakpoint);
+        Assert.True(CloudExplorerColumnLayout.IsNarrow(699));
+        Assert.False(CloudExplorerColumnLayout.IsNarrow(700));
+        Assert.False(CloudExplorerColumnLayout.IsNarrow(0));
+        Assert.False(CloudExplorerColumnLayout.IsNarrow(1200));
+    }
+
+    [Fact]
+    public void ColdOpen_AndStackTransitions_MatchE9h()
+    {
+        Assert.Equal(CloudExplorerColumnLayout.CompactPanel.Tree, CloudExplorerColumnLayout.ColdOpenPanel());
+        Assert.Equal(
+            CloudExplorerColumnLayout.CompactPanel.Contents,
+            CloudExplorerColumnLayout.AfterOpenFolderFromTree());
+        Assert.Equal(
+            CloudExplorerColumnLayout.CompactPanel.Contents,
+            CloudExplorerColumnLayout.AfterOpenBrowseTarget());
+        Assert.Equal(
+            CloudExplorerColumnLayout.CompactPanel.Tree,
+            CloudExplorerColumnLayout.AfterBackToTree());
+    }
+
+    [Fact]
+    public void Narrow_Xor_TreeOrContents_NeverBoth()
+    {
+        var tree = CloudExplorerColumnLayout.CompactPanel.Tree;
+        var contents = CloudExplorerColumnLayout.CompactPanel.Contents;
+
+        Assert.True(CloudExplorerColumnLayout.ShouldShowTreePanel(true, tree, showFolderTree: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowContentsPanel(true, tree, showFolderTree: true));
+
+        Assert.False(CloudExplorerColumnLayout.ShouldShowTreePanel(true, contents, showFolderTree: true));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowContentsPanel(true, contents, showFolderTree: true));
+    }
+
+    [Fact]
+    public void Wide_ShowsBoth_WhenTreePresent()
+    {
+        var tree = CloudExplorerColumnLayout.CompactPanel.Tree;
+        Assert.True(CloudExplorerColumnLayout.ShouldShowTreePanel(false, tree, true));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowContentsPanel(false, tree, true));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowTreePanel(false, CloudExplorerColumnLayout.CompactPanel.Contents, true));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowContentsPanel(false, CloudExplorerColumnLayout.CompactPanel.Contents, true));
+    }
+
+    [Fact]
+    public void EmptyTree_ContentsOnly_NarrowAndWide()
+    {
+        Assert.False(CloudExplorerColumnLayout.ShouldShowTreePanel(true, CloudExplorerColumnLayout.CompactPanel.Tree, false));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowContentsPanel(true, CloudExplorerColumnLayout.CompactPanel.Tree, false));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowTreePanel(false, CloudExplorerColumnLayout.CompactPanel.Tree, false));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowContentsPanel(false, CloudExplorerColumnLayout.CompactPanel.Tree, false));
+    }
+
+    [Fact]
+    public void BackToTree_OnlyOnNarrowContentsWithTree()
+    {
+        Assert.True(CloudExplorerColumnLayout.ShouldShowBackToTree(
+            true, CloudExplorerColumnLayout.CompactPanel.Contents, true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowBackToTree(
+            true, CloudExplorerColumnLayout.CompactPanel.Tree, true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowBackToTree(
+            false, CloudExplorerColumnLayout.CompactPanel.Contents, true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowBackToTree(
+            true, CloudExplorerColumnLayout.CompactPanel.Contents, false));
     }
 }

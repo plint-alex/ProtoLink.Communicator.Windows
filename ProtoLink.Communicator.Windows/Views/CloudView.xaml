@@ -154,17 +154,67 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <!-- CM-HD2: no 20pt "Cloud" title; CIF1 dropped search; CARG1 moved Refresh/Add-local to gear chrome.
-                     E9h: compact Back only when list replaces Folders tree (AT-CE26). -->
+                <!-- CNT1: Explorer-style path strip at top of contents (Up + clickable crumbs).
+                     CM-HD2: no 20pt title; CIF1 no search; CARG1 Refresh/Add-local stay on gear.
+                     E9h: compact Back coexists here (Back ≠ Up; AT-CE26). -->
                 <Border Grid.Row="0" Background="{DynamicResource ToolbarBackground}"
-                        BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1" Padding="12,8"
-                        Visibility="{Binding ShowCompactListBack, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <Button Content="←" Width="36" Height="32" FontSize="16"
-                            HorizontalAlignment="Left" VerticalAlignment="Center"
-                            Style="{DynamicResource GhostButton}"
-                            Command="{Binding BackCommand}"
-                            ToolTip="Back to Folders (Alt+←)"
-                            AutomationProperties.Name="Back"/>
+                        BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6"
+                        AutomationProperties.Name="Cloud path strip">
+                    <DockPanel LastChildFill="True">
+                        <Button DockPanel.Dock="Left" Content="←" Width="36" Height="32" FontSize="16" Margin="0,0,4,0"
+                                VerticalAlignment="Center"
+                                Style="{DynamicResource GhostButton}"
+                                Command="{Binding BackCommand}"
+                                ToolTip="Back to Folders (Alt+←)"
+                                AutomationProperties.Name="Back"
+                                Visibility="{Binding ShowCompactListBack, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        <Button DockPanel.Dock="Left" Content="↑" Width="36" Height="32" FontSize="16" Margin="0,0,8,0"
+                                VerticalAlignment="Center"
+                                Style="{DynamicResource GhostButton}"
+                                Command="{Binding NavigateParentCommand}"
+                                ToolTip="Up to parent folder"
+                                AutomationProperties.Name="Up"
+                                Visibility="{Binding CanNavigateParent, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        <ScrollViewer VerticalScrollBarVisibility="Disabled"
+                                      HorizontalScrollBarVisibility="Auto"
+                                      VerticalAlignment="Center">
+                            <ItemsControl ItemsSource="{Binding BreadcrumbPath}"
+                                          AutomationProperties.Name="Cloud breadcrumb trail">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text=" › " FontSize="13" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource ForegroundMutedBrush}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Index}" Value="0">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <Button Content="{Binding Name}"
+                                                    Padding="4,2" Margin="0" FontSize="13"
+                                                    VerticalAlignment="Center"
+                                                    Style="{DynamicResource GhostButton}"
+                                                    Command="{Binding DataContext.NavigateToBreadcrumbCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    CommandParameter="{Binding Index}"
+                                                    ToolTip="{Binding Name}"
+                                                    AutomationProperties.Name="{Binding Name, StringFormat=Cloud breadcrumb {0}}"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
                 </Border>
 
                 <!-- Offline / status banners (UX Pattern 5): reserved status row — quiet Ready stays

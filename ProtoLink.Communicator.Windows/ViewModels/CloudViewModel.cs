@@ -43,6 +43,8 @@ public partial class CloudViewModel : ViewModelBase
     private bool _showNetworkBanner;
     private Exception? _lastError;
     private bool _isCompactLayout;
+    /// <summary>E9h: false = Folders tree full width; true = contents (+ optional entity).</summary>
+    private bool _showContentsInCompact;
     private bool _showEntityInCompact;
     private Guid? _listedFolderId;
     private Guid _myCloudRootId;
@@ -367,13 +369,30 @@ public partial class CloudViewModel : ViewModelBase
             if (_isCompactLayout == value) return;
             _isCompactLayout = value;
             if (!_isCompactLayout)
+            {
+                _showEntityInCompact = false;
+                _showContentsInCompact = false;
+            }
+            OnPropertyChanged();
+            NotifyCompactChromeChanged();
+        }
+    }
+
+    /// <summary>
+    /// E9h compact stack: false = Folders tree (cold); true = folder contents/view.
+    /// Wide ignores this flag (E9e two-panel).
+    /// </summary>
+    public bool ShowContentsInCompact
+    {
+        get => _showContentsInCompact;
+        set
+        {
+            if (_showContentsInCompact == value) return;
+            _showContentsInCompact = value;
+            if (!_showContentsInCompact)
                 _showEntityInCompact = false;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(ShowEntityPane));
-            OnPropertyChanged(nameof(ShowListPane));
-            OnPropertyChanged(nameof(CanGoBack));
-            OnPropertyChanged(nameof(ShowBack));
-            CommandManager.InvalidateRequerySuggested();
+            NotifyCompactChromeChanged();
         }
     }
 
@@ -385,19 +404,31 @@ public partial class CloudViewModel : ViewModelBase
             if (_showEntityInCompact == value) return;
             _showEntityInCompact = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(ShowEntityPane));
-            OnPropertyChanged(nameof(ShowListPane));
-            OnPropertyChanged(nameof(CanGoBack));
-            OnPropertyChanged(nameof(ShowBack));
-            CommandManager.InvalidateRequerySuggested();
+            NotifyCompactChromeChanged();
         }
     }
 
-    public bool ShowListPane => !IsCompactLayout || !ShowEntityInCompact;
-    public bool ShowEntityPane => !IsCompactLayout || ShowEntityInCompact;
+    public CloudExplorerColumnLayout.CompactPanel CompactBrowsePanel =>
+        ShowContentsInCompact
+            ? CloudExplorerColumnLayout.CompactPanel.Contents
+            : CloudExplorerColumnLayout.CompactPanel.Tree;
 
-    public bool CanGoBack => _history.CanGoBack || (IsCompactLayout && ShowEntityInCompact);
+    public bool ShowListPane => !IsCompactLayout || (ShowContentsInCompact && !ShowEntityInCompact) || (!ShowFolderTree && !ShowEntityInCompact);
+    public bool ShowEntityPane => !IsCompactLayout || (ShowContentsInCompact && ShowEntityInCompact) || (!ShowFolderTree && ShowEntityInCompact);
+
+    /// <summary>E9h: on compact Folders-tree panel, history Back must not fire under the tree.</summary>
+    private bool IsOnCompactTreePanel =>
+        IsCompactLayout
+        && CloudExplorerColumnLayout.ShouldShowTreePanel(true, CompactBrowsePanel, ShowFolderTree)
+        && !CloudExplorerColumnLayout.ShouldShowContentsPanel(true, CompactBrowsePanel, ShowFolderTree);
+
+    public bool CanGoBack =>
+        (IsCompactLayout && ShowEntityInCompact)
+        || CloudExplorerColumnLayout.ShouldShowBackToTree(IsCompactLayout, CompactBrowsePanel, ShowFolderTree)
+        || (_history.CanGoBack && !IsOnCompactTreePanel);
     public bool ShowBack => CanGoBack;
+    /// <summary>List toolbar ← on compact contents (EntityHeader carries Back when entity pane is up).</summary>
+    public bool ShowCompactListBack => IsCompactLayout && CanGoBack && ShowListPane;
 
     public string HeaderTitle => CurrentEntity?.Name ?? ShareSheetStrings.CloudHub(_settingsService.LoadSettings().UiLanguage);
     public string HeaderTypeGlyph =>
@@ -420,9 +451,9 @@ public partial class CloudViewModel : ViewModelBase
     }
 
     public bool CanNavigateParent =>
-        CurrentEntity is { IsFolder: false }
-            ? BreadcrumbPath.Count >= 1
-            : BreadcrumbPath.Count >= 2;
+        CloudFolderNavigation.CanNavigateParent(
+            CurrentEntity is { IsFolder: false },
+            BreadcrumbPath.Count);
     public bool IsFolderOpen => CurrentEntity?.IsFolder == true;
     public bool IsFileOpen => CurrentEntity is { IsFolder: false };
     /// <summary>Entity id for the Info panel (AT-S40); empty when nothing is open.</summary>
@@ -489,7 +520,14 @@ public partial class CloudViewModel : ViewModelBase
             ShowEntityInCompact = false;
     }
 
-    /// <summary>Esc: close Share sheet, or leave entity focus in compact layout; caller focuses the list.</summary>
+    /// <summary>E9h: open folder/file/locations while narrow → contents panel (AT-CE26).</summary>
+    public void EnterCompactContents()
+    {
+        if (!IsCompactLayout) return;
+        ShowContentsInCompact = true;
+    }
+
+    /// <summary>Esc: close Share sheet, entity→list, or contents→tree on compact; caller focuses the list.</summary>
     public bool HandleEscape()
     {
         if (ShareSheet.IsOpen)
@@ -504,19 +542,43 @@ public partial class CloudViewModel : ViewModelBase
             return true;
         }
 
+        if (CloudExplorerColumnLayout.ShouldShowBackToTree(IsCompactLayout, CompactBrowsePanel, ShowFolderTree))
+        {
+            ShowContentsInCompact = false;
+            return true;
+        }
+
         return false;
+    }
+
+    private void NotifyCompactChromeChanged()
+    {
+        OnPropertyChanged(nameof(CompactBrowsePanel));
+        OnPropertyChanged(nameof(ShowEntityPane));
+        OnPropertyChanged(nameof(ShowListPane));
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(ShowBack));
+        OnPropertyChanged(nameof(ShowCompactListBack));
+        CommandManager.InvalidateRequerySuggested();
     }
 
     private async Task HandleBackAsync()
     {
-        if (_history.CanGoBack)
+        // E9h: entity → list, then contents → tree (parity with Android Back-to-tree). History after.
+        if (IsCompactLayout && ShowEntityInCompact)
         {
-            await GoBackAsync();
+            ShowEntityInCompact = false;
             return;
         }
 
-        if (IsCompactLayout && ShowEntityInCompact)
-            ShowEntityInCompact = false;
+        if (CloudExplorerColumnLayout.ShouldShowBackToTree(IsCompactLayout, CompactBrowsePanel, ShowFolderTree))
+        {
+            ShowContentsInCompact = false;
+            return;
+        }
+
+        if (_history.CanGoBack && !IsOnCompactTreePanel)
+            await GoBackAsync();
     }
 
     private void NotifyHeaderAndInfoChanged()
