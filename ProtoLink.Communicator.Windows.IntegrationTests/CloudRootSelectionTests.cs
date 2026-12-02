@@ -89,17 +89,202 @@ public class CloudRootSelectionTests
     }
 
     [Fact]
-    public void PickWizardCreateParentRoot_PrefersNewestNonMapped_NotOldestDrive()
+    public void PickWizardCreateParentRoot_NoRetained_PrefersEarliestCanonical_NotNewerDrive()
     {
         var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
         var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
         var roots = new[]
         {
-            new CloudRootSelection.Candidate(drive, new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc)),
             new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
         };
         Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(roots));
         Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(roots, new HashSet<Guid>()));
+    }
+
+    /// <summary>
+    /// Live 2026-12-03: create-then-map under empty Drive 3e5a2d6e… — richness must crown canonical My Cloud.
+    /// </summary>
+    [Fact]
+    public void PickWizardCreateParentRoot_PrefersRichCanonical_NotEmptyDriveEvenIfNewer()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
+        };
+        var counts = new Dictionary<Guid, int> { [drive] = 0, [healthy] = 24 };
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(roots, folderChildCountByRemoteId: counts));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, new HashSet<Guid>(), counts));
+    }
+
+    /// <summary>
+    /// Tip 1.1.20 live AT-MAP-2: Notes LastOpen stress → counts empty/hung; newer Drive must not
+    /// overwrite retained richness My Cloud (Resolve then returned polluted Drive as "My Cloud").
+    /// Tip 1.1.23 residual: Soft Ready no-crown leaves retained Empty — earliest seed still My Cloud.
+    /// </summary>
+    [Fact]
+    public void PickWizardCreateParentRoot_EmptyCounts_KeepsRetainedMyCloud_NotNewerDrive()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
+        };
+        var emptyCounts = new Dictionary<Guid, int> { [drive] = 0, [healthy] = 0 };
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(roots, folderChildCountByRemoteId: emptyCounts));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, emptyCounts, retainedCanonicalId: healthy));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, folderChildCountByRemoteId: null, retainedCanonicalId: healthy));
+    }
+
+    /// <summary>
+    /// Tip 1.1.23 live AT-MAP-2: OfflineRestore no-crown left _myCloudRootId Empty (or LastOpen
+    /// Drive-child not in Api pool). Ensure Pick must still choose earliest My Cloud — not newer
+    /// empty Drive, even when Drive listing measured a sparse kid count.
+    /// </summary>
+    [Fact]
+    public void PickWizardCreateParentRoot_EmptyOrDriveChildRetained_LiveDriveResidual_ReturnsMyCloud()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var driveChild = Guid.Parse("edbcd1ad-ac92-48b1-bb66-631e6668a1a6");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
+        };
+        var emptyCounts = new Dictionary<Guid, int> { [drive] = 0, [healthy] = 0 };
+        var driveFavouredSparse = new Dictionary<Guid, int> { [drive] = 1 };
+
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, emptyCounts, retainedCanonicalId: Guid.Empty));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, emptyCounts, retainedCanonicalId: null));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, emptyCounts, retainedCanonicalId: driveChild));
+        // Unmeasured earliest My Cloud beats measured sparse Drive kid (LastOpen under Drive).
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, driveFavouredSparse, retainedCanonicalId: Guid.Empty));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, driveFavouredSparse, retainedCanonicalId: driveChild));
+    }
+
+    /// <summary>
+    /// Tip 1.1.24 live AT-MAP-2 residual: online LastOpen resolve crowned _myCloudRootId=Drive
+    /// (chain[0] under edbcd1ad…). Ensure Pick must heal to earliest My Cloud — sparse Drive kid
+    /// (count=1) and empty My Cloud (count=0) must NOT keep Drive.
+    /// </summary>
+    [Fact]
+    public void PickWizardCreateParentRoot_DriveRetained_SparseVsEmptyMyCloud_ReturnsMyCloud()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
+        };
+        var emptyBoth = new Dictionary<Guid, int> { [drive] = 0, [healthy] = 0 };
+        var driveSparseMyCloudEmpty = new Dictionary<Guid, int> { [drive] = 1, [healthy] = 0 };
+        var driveOnlyMeasured = new Dictionary<Guid, int> { [drive] = 1 };
+
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, emptyBoth, retainedCanonicalId: drive));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, driveSparseMyCloudEmpty, retainedCanonicalId: drive));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, driveOnlyMeasured, retainedCanonicalId: drive));
+        // Resolve then uses Pick result as myCloudRootId — must not stay Drive.
+        Assert.Equal(healthy, MapLocalFolderWizardParent.Resolve(
+            healthy,
+            Guid.Parse("edbcd1ad-ac92-48b1-bb66-631e6668a1a6"),
+            canMutateListedFolder: true,
+            isCloudHubListing: false,
+            isInsideMappedTree: false,
+            listedIsForbiddenCloudRoot: false,
+            breadcrumbIds: new[] { Guid.Parse("edbcd1ad-ac92-48b1-bb66-631e6668a1a6") },
+            new HashSet<Guid> { healthy, drive },
+            listedParentId: drive));
+    }
+
+    /// <summary>
+    /// Hung My Cloud listing (key absent) + Drive measured kids must not steal retained My Cloud.
+    /// </summary>
+    [Fact]
+    public void PickWizardCreateParentRoot_UnmeasuredRetained_IgnoresDriveFavouredCount()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
+        };
+        // My Cloud walk failed/omitted; Drive listing returned kids — retain healthy.
+        var driveFavoured = new Dictionary<Guid, int> { [drive] = 3 };
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, driveFavoured, retainedCanonicalId: healthy));
+    }
+
+    [Fact]
+    public void PickWizardCreateParentRoot_EarliestSticky_DriveRetainedOnlyWhenDominatesNonEmptyEarliest()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
+        };
+        // Earliest My Cloud sticky even when Drive measures more kids against empty My Cloud.
+        var richerDriveVsEmpty = new Dictionary<Guid, int> { [drive] = 5, [healthy] = 0 };
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, richerDriveVsEmpty, retainedCanonicalId: healthy));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, richerDriveVsEmpty, retainedCanonicalId: drive));
+        // Drive retained may stick only when earliest itself has content and Drive dominates.
+        var driveDominatesNonEmpty = new Dictionary<Guid, int> { [drive] = 30, [healthy] = 5 };
+        Assert.Equal(drive, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, driveDominatesNonEmpty, retainedCanonicalId: drive));
+        // Rich My Cloud heals Drive crown when Drive is not richer.
+        var richerHealthy = new Dictionary<Guid, int> { [drive] = 0, [healthy] = 24 };
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, richerHealthy, retainedCanonicalId: drive));
+    }
+
+    /// <summary>
+    /// Tip 1.1.22 live AT-MAP-2: Offline LastOpen crowned Drive-child as _myCloudRootId; Ensure must
+    /// not fast-path (unproven) and Pick must ignore retained child not in Api CloudRoot pool.
+    /// </summary>
+    [Fact]
+    public void WizardEnsureFastPath_AndPick_HealOfflineLastOpenDriveChildPollution()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var driveChild = Guid.Parse("edbcd1ad-ac92-48b1-bb66-631e6668a1a6");
+
+        Assert.False(CloudRootSelection.CanUseWizardCloudRootFastPath(
+            driveChild, knownCloudRootCount: 1, knownContainsMyCloud: true,
+            myCloudIsMapped: false, cloudRootsProvenFromApi: false));
+        Assert.True(CloudRootSelection.CanUseWizardCloudRootFastPath(
+            healthy, knownCloudRootCount: 1, knownContainsMyCloud: true,
+            myCloudIsMapped: false, cloudRootsProvenFromApi: true));
+
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
+        };
+        var counts = new Dictionary<Guid, int> { [drive] = 0, [healthy] = 24 };
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, counts, retainedCanonicalId: driveChild));
     }
 
     [Fact]

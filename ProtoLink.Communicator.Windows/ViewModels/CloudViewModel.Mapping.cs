@@ -6,6 +6,7 @@ using ProtoLink.Communicator.Windows.Dialogs;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
+using ProtoLink.Communicator.Windows.Services.Cloud;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -96,13 +97,26 @@ public partial class CloudViewModel
 
     public string? CurrentFolderMappingPath => CurrentFolderMapping?.LocalPath;
 
-    public void AddMapping(Guid cloudFolderId, string localPath, string? cloudFolderName = null)
+    /// <param name="ignoreNavigationAncestorGuard">
+    /// Wizard create-then-map / Notes nudge: true — do not refuse because Cloud UI breadcrumb
+    /// happens to sit under another mapping (Gap #map-local-empty-cloud-no-mapping).
+    /// </param>
+    public bool AddMapping(
+        Guid cloudFolderId,
+        string localPath,
+        string? cloudFolderName = null,
+        bool ignoreNavigationAncestorGuard = false)
     {
-        if (string.IsNullOrWhiteSpace(localPath)) return;
-        if (!Directory.Exists(localPath)) return;
-        if (SyncMappings.Any(m => m.CloudFolderId == cloudFolderId)) return;
-        var ancestorSynced = BreadcrumbPath.Any(b => IsFolderSynced(b.Id));
-        if (ancestorSynced) return;
+        var mappedIds = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
+        var dirOk = !string.IsNullOrWhiteSpace(localPath) && Directory.Exists(localPath);
+        if (!MapLocalFolderPersist.ShouldPersistMapping(
+                localPath,
+                dirOk,
+                cloudFolderId,
+                mappedIds,
+                BreadcrumbPath.Select(b => b.Id),
+                ignoreNavigationAncestorGuard))
+            return false;
 
         _folderTreeCodes.TryGetValue(cloudFolderId, out var code);
         if (cloudFolderId == _myCloudRootId)
@@ -120,7 +134,7 @@ public partial class CloudViewModel
                 MapLocalFolderStrings.RefuseMapTitle(lang),
                 System.Windows.MessageBoxButton.OK,
                 System.Windows.MessageBoxImage.Warning);
-            return;
+            return false;
         }
 
         SyncMappings.Add(new CloudSyncMapping { CloudFolderId = cloudFolderId, LocalPath = localPath.Trim(), CloudFolderName = cloudFolderName ?? "" });
@@ -131,6 +145,7 @@ public partial class CloudViewModel
         _ = LoadCurrentAsync();
         // Full reconcile into the existing CloudFolderId — never create a new root folder for the map.
         _ = _mappedSync.RequestFullSyncAsync();
+        return true;
     }
 
     /// <summary>
@@ -153,7 +168,7 @@ public partial class CloudViewModel
         {
             // Resolve My Cloud id without navigating to hub (FolderPicker must open promptly).
             await EnsureWizardCloudRootAsync().ConfigureAwait(true);
-            var parentId = ResolveWizardParentFolderId();
+            var parentId = await ResolveWizardParentFolderIdAsync().ConfigureAwait(true);
             if (parentId == Guid.Empty)
             {
                 System.Windows.MessageBox.Show(
@@ -193,6 +208,9 @@ public partial class CloudViewModel
                     folderId = await _api.AddEntityAsync(CloudEntityCodes.CloudFolder, new[] { parentId }, name)
                         .ConfigureAwait(true);
                     folderName = name;
+                    _folderTreeCodes[folderId] = CloudEntityCodes.CloudFolder;
+                    if (!string.IsNullOrWhiteSpace(folderName))
+                        _folderTreeNames[folderId] = folderName;
                 }
             }
             else
@@ -201,7 +219,18 @@ public partial class CloudViewModel
                 folderName = choice.ExistingFolderName ?? "";
             }
 
-            AddMapping(folderId, choice.LocalPath, folderName);
+            // Wizard must persist even when Cloud UI breadcrumb sits under another mapping.
+            if (!AddMapping(folderId, choice.LocalPath, folderName, ignoreNavigationAncestorGuard: true))
+            {
+                StatusText = MapLocalFolderStrings.WizardMapPersistFailed(lang);
+                System.Windows.MessageBox.Show(
+                    MapLocalFolderStrings.WizardMapPersistFailed(lang),
+                    MapLocalFolderStrings.WizardTitle(lang),
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Warning);
+                return;
+            }
+
             await OpenAsync(
                 new CloudEntityRef(folderId, CloudEntityKind.Folder, folderName, parentId),
                 BuildBreadcrumbForMappedFolder(parentId, folderId, folderName),
@@ -232,41 +261,90 @@ public partial class CloudViewModel
             MapLocalFolderWizardDialog.TryShow(lang, prefilledLocalPath, candidates));
     }
 
-    /// <summary>Ensure <see cref="_myCloudRootId"/> without opening the hub (wizard must not stall on navigation).</summary>
+    /// <summary>
+    /// Ensure create-then-map parent is canonical My Cloud (richness) — never a stale LastOpen Drive.
+    /// Single known unmapped root: skip Api (AT-NMR-7). Multi-root: richness walk without LastOpen preferred.
+    /// </summary>
     private async Task EnsureWizardCloudRootAsync()
     {
         if (_authService.CurrentToken == null) return;
 
-        // Fast path: Cloud already Ready with a known My Cloud — skip GetMyCloudRoots / richness
-        // walks so Notes nudge opens the dialog promptly (AT-NMR-7).
-        if (_myCloudRootId != Guid.Empty && _knownCloudRootIds.Contains(_myCloudRootId))
-        {
-            var mappedFast = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
-            if (!mappedFast.Contains(_myCloudRootId))
-                return;
+        var mapped = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
 
-            var knownRoots = _knownCloudRootIds
-                .Select(id => new CloudRootSelection.Candidate(id, DateTime.UtcNow))
-                .ToList();
-            var alt = CloudRootSelection.PickWizardCreateParentRoot(knownRoots, mappedFast);
-            if (alt is { } altId && altId != Guid.Empty)
-            {
-                _myCloudRootId = altId;
-                _folderTreeCodes[altId] = CloudEntityCodes.CloudRoot;
-            }
-
+        // Fast path: exactly one Api-proven CloudRoot, already selected, not itself mapped.
+        // Offline LastOpen Soft Ready can crown a Drive-child as sole known root — never skip Api then.
+        if (CloudRootSelection.CanUseWizardCloudRootFastPath(
+                _myCloudRootId,
+                _knownCloudRootIds.Count,
+                _knownCloudRootIds.Contains(_myCloudRootId),
+                mapped.Contains(_myCloudRootId),
+                _cloudRootsProvenFromApi))
             return;
-        }
 
         var userId = _authService.CurrentToken.UserId;
-        var list = await _api.GetEntitiesAsync(new[] { userId }, includeValues: false).ConfigureAwait(true);
-        await ApplyCanonicalCloudRootFromUserChildrenAsync(list, userId).ConfigureAwait(true);
-        // Create-then-map prefers newest non-mapped root (not LastOpen Drive).
-        var mapped = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
-        var roots = _knownCloudRootIds
-            .Select(id => new CloudRootSelection.Candidate(id, DateTime.UtcNow))
-            .ToList();
-        var wizardRoot = CloudRootSelection.PickWizardCreateParentRoot(roots, mapped);
+        var underUser = await _api.GetEntitiesAsync(new[] { userId }, includeValues: false)
+            .ConfigureAwait(true);
+
+        var byId = new Dictionary<Guid, CloudRootSelection.Candidate>();
+        foreach (var e in underUser ?? new List<GetEntitiesResult>())
+        {
+            if (!CloudEntityClassify.IsCloudRootCode(e.Code)) continue;
+            byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime);
+        }
+
+        try
+        {
+            var kindRoots = await _api.GetMyCloudRootsAsync(userId, includeValues: false)
+                .ConfigureAwait(true);
+            foreach (var e in kindRoots ?? new List<GetEntitiesResult>())
+            {
+                if (e.Id == Guid.Empty) continue;
+                if (!byId.ContainsKey(e.Id))
+                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime);
+            }
+        }
+        catch
+        {
+            // Soft-fail: legacy Code filter alone.
+        }
+
+        var roots = byId.Values.ToList();
+        _knownCloudRootIds.Clear();
+        foreach (var r in roots)
+            _knownCloudRootIds.Add(r.Id);
+        _cloudRootsProvenFromApi = true;
+
+        // Measured counts only — omit failed listings (do not write 0) so Pick cannot treat a
+        // hung My Cloud walk as empty and crown newer Drive (tip 1.1.20 live AT-MAP-2).
+        Dictionary<Guid, int>? counts = null;
+        if (roots.Count > 1)
+        {
+            counts = new Dictionary<Guid, int>();
+            foreach (var r in roots)
+            {
+                try
+                {
+                    var kids = await _api.GetEntitiesAsync(
+                        new[] { r.Id },
+                        includeValues: false,
+                        maxPages: 1,
+                        pageSize: CloudApiService.InteractiveListingPageSize).ConfigureAwait(true);
+                    counts[r.Id] = CloudInteractiveListing.FolderChildCount(
+                        kids ?? new List<GetEntitiesResult>());
+                }
+                catch
+                {
+                    // Unknown richness — leave key absent.
+                }
+            }
+        }
+
+        // Retain prior My Cloud; Soft Ready / online LastOpen under Drive may leave prior Empty,
+        // Drive-child, or Drive itself — Pick heals to earliest unless Drive clearly dominates
+        // a non-empty measured earliest (tip 1.1.23–1.1.24 live → Drive residual).
+        var priorMyCloud = _myCloudRootId;
+        var wizardRoot = CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mapped, counts, retainedCanonicalId: priorMyCloud);
         if (wizardRoot is { } id && id != Guid.Empty)
         {
             _myCloudRootId = id;
@@ -274,17 +352,107 @@ public partial class CloudViewModel
         }
     }
 
-    private Guid ResolveWizardParentFolderId()
+    /// <summary>
+    /// Create-new parent: richness My Cloud when LastOpen lineage is Drive / sparse / unknown.
+    /// Fetches MainParentId; fetch miss drops UI lineage (offline LastOpen may paint Drive-child
+    /// under My Cloud falsely — tip 1.1.21 live AT-MAP-2).
+    /// </summary>
+    private async Task<Guid> ResolveWizardParentFolderIdAsync()
     {
-        // Hub / CloudRoot / inside a mapping → create under My Cloud (never map onto CloudRoot).
-        if (IsCloudHubListing
-            || IsInsideMappedTree
-            || (ListedFolderId is { } listedRoot && IsForbiddenCloudRootMapTarget(listedRoot)))
-            return _myCloudRootId;
+        var listedForbidden = ListedFolderId is { } listedRoot
+            && IsForbiddenCloudRootMapTarget(listedRoot);
+        // Drive-child LastOpen must not become create parent — richness My Cloud wins
+        // (Gap #map-local-empty-cloud-no-mapping residual after tip 1.1.18–1.1.21).
+        var listedParent = TryListedParentFromUi();
+        IEnumerable<Guid>? crumbs = BreadcrumbPath.Select(b => b.Id);
+        if (ListedFolderId is { } listedId
+            && listedId != Guid.Empty
+            && CanMutateListedFolder
+            && _myCloudRootId != Guid.Empty)
+        {
+            var fetched = await TryFetchListedMainParentIdAsync(listedId).ConfigureAwait(true);
+            (listedParent, crumbs) = MapLocalFolderWizardParent.PreferVerifiedLineage(
+                listedParent, crumbs, fetched);
+        }
 
-        if (CanMutateListedFolder && ListedFolderId is { } listed)
-            return listed;
-        return _myCloudRootId;
+        return MapLocalFolderWizardParent.Resolve(
+            _myCloudRootId,
+            ListedFolderId,
+            CanMutateListedFolder,
+            IsCloudHubListing,
+            IsInsideMappedTree,
+            listedForbidden,
+            crumbs,
+            _knownCloudRootIds,
+            listedParent);
+    }
+
+    private Guid? TryListedParentFromUi()
+    {
+        if (ListedFolderId is not { } listedId)
+            return null;
+        if (CurrentEntity is { IsFolder: true } e && e.Id == listedId)
+            return e.ParentId is { } p && p != Guid.Empty ? p : null;
+        if (BreadcrumbPath.Count >= 2 && BreadcrumbPath[^1].Id == listedId)
+        {
+            var crumbParent = BreadcrumbPath[^2].Id;
+            return crumbParent != Guid.Empty ? crumbParent : null;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Values-light MainParentId / IdsToFindParents for sparse Notes LastOpen (tip 1.1.20).
+    /// Soft-fail → null; Resolve then fail-safes multi-root sparse to My Cloud.
+    /// </summary>
+    private async Task<Guid?> TryFetchListedMainParentIdAsync(Guid listedId)
+    {
+        try
+        {
+            var rows = await _api.GetEntitiesByIdsAsync(new[] { listedId }, includeValues: false)
+                .ConfigureAwait(true);
+            var mp = rows.FirstOrDefault(r => r.Id == listedId)?.MainParentId;
+            if (mp is { } id && id != Guid.Empty && id != listedId)
+                return id;
+        }
+        catch
+        {
+            // Soft-fail → card / parents.
+        }
+
+        try
+        {
+            var card = await _api.GetEntityCardAsync(listedId, fromCache: false).ConfigureAwait(true);
+            if (card?.MainParentId is { } id && id != Guid.Empty && id != listedId)
+                return id;
+        }
+        catch
+        {
+            // Soft-fail → parent entities.
+        }
+
+        try
+        {
+            var parents = await _api.GetParentEntitiesAsync(listedId, includeValues: false)
+                .ConfigureAwait(true);
+            foreach (var p in parents ?? new List<GetEntitiesResult>())
+            {
+                if (p.Id == Guid.Empty || p.Id == listedId) continue;
+                if (_knownCloudRootIds.Contains(p.Id))
+                    return p.Id;
+            }
+
+            var first = parents?.FirstOrDefault(p => p.Id != Guid.Empty && p.Id != listedId);
+            if (first != null)
+                return first.Id;
+        }
+        catch
+        {
+            // Sparse Resolve fail-safe handles null.
+        }
+
+        return null;
     }
 
     private IReadOnlyList<CloudBreadcrumbEntry> BuildBreadcrumbForMappedFolder(

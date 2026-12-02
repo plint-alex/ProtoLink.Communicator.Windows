@@ -99,23 +99,73 @@ public static class CloudRootSelection
     }
 
     /// <summary>
-    /// Parent CloudRoot for E6 create-then-map: among non-mapped roots prefer the newest
-    /// (healthy AT root tends to be newer than a legacy Drive-style duplicate). Does not use LastOpen,
-    /// so a bloated LastOpen Drive does not become the create parent.
+    /// EnsureWizardCloudRootAsync may skip Api only after a prior Api root discovery this session.
+    /// Offline LastOpen Soft Ready can crown a nested Drive-child as the sole "known root"
+    /// (tip 1.1.22 live AT-MAP-2: edbcd1ad…) — that must not fast-path past richness heal.
+    /// </summary>
+    public static bool CanUseWizardCloudRootFastPath(
+        Guid myCloudRootId,
+        int knownCloudRootCount,
+        bool knownContainsMyCloud,
+        bool myCloudIsMapped,
+        bool cloudRootsProvenFromApi)
+    {
+        if (!cloudRootsProvenFromApi)
+            return false;
+        return myCloudRootId != Guid.Empty
+            && knownCloudRootCount == 1
+            && knownContainsMyCloud
+            && !myCloudIsMapped;
+    }
+
+    /// <summary>
+    /// Parent CloudRoot for E6 create-then-map: among non-mapped roots prefer the
+    /// <em>earliest</em> CreationTime (canonical My Cloud / E9f / WCWP1). Does <strong>not</strong>
+    /// use LastOpen. When <paramref name="retainedCanonicalId"/> is empty / not in the Api pool
+    /// (Soft Ready no-crown), seed earliest. When retained is a non-earliest twin (online LastOpen
+    /// resolve crowned Drive — tip 1.1.23–1.1.24 live AT-MAP-2 → mainParentId=3e5a2d6e…), heal to
+    /// earliest unless that twin is strictly richer <em>and</em> earliest itself has measured
+    /// content (sparse Drive LastOpen kid must not beat empty/hung My Cloud).
     /// </summary>
     public static Guid? PickWizardCreateParentRoot(
         IReadOnlyList<Candidate> roots,
-        IReadOnlySet<Guid>? mappedCloudFolderIds = null)
+        IReadOnlySet<Guid>? mappedCloudFolderIds = null,
+        IReadOnlyDictionary<Guid, int>? folderChildCountByRemoteId = null,
+        Guid? retainedCanonicalId = null)
     {
         if (roots == null || roots.Count == 0) return null;
         mappedCloudFolderIds ??= new HashSet<Guid>();
+        folderChildCountByRemoteId ??= new Dictionary<Guid, int>();
         var nonMapped = roots.Where(r => !mappedCloudFolderIds.Contains(r.Id)).ToList();
-        var pool = nonMapped.Count > 0 ? nonMapped : roots;
-        return pool
-            .OrderByDescending(c => c.CreationTime)
-            .ThenBy(c => c.Id)
-            .First()
-            .Id;
+        var pool = nonMapped.Count > 0 ? nonMapped : roots.ToList();
+
+        bool HasMeasuredCount(Guid id) => folderChildCountByRemoteId.ContainsKey(id);
+        int CountOf(Guid id) =>
+            folderChildCountByRemoteId.TryGetValue(id, out var n) ? Math.Max(0, n) : 0;
+
+        var earliest = pool.OrderBy(c => c.CreationTime).ThenBy(c => c.Id).First().Id;
+        // Soft Ready no-crown / nested LastOpen child: prior may be Empty or not in Api pool.
+        var retained = retainedCanonicalId is { } prior
+            && prior != Guid.Empty
+            && pool.Any(c => c.Id == prior)
+            ? prior
+            : earliest;
+
+        // Earliest canonical is sticky for wizard create-parent (never crown newer sparse Drive).
+        if (retained == earliest)
+            return earliest;
+
+        // Non-earliest retained (Drive crowned by LastOpen resolve): heal to earliest unless
+        // retained clearly dominates a non-empty measured earliest. Failed My Cloud listings omit
+        // the key — treat that as keep earliest (do not write fake 0).
+        if (!HasMeasuredCount(earliest))
+            return earliest;
+        var earliestCount = CountOf(earliest);
+        if (earliestCount == 0)
+            return earliest;
+        if (HasMeasuredCount(retained) && CountOf(retained) > earliestCount)
+            return retained;
+        return earliest;
     }
 
     /// <summary>E6 / notes-and-cloud-sync: map targets a CloudFolder under My Cloud — never a CloudRoot entity.</summary>
