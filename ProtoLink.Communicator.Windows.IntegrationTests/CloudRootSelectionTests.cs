@@ -215,6 +215,55 @@ public class CloudRootSelectionTests
     }
 
     /// <summary>
+    /// Tip 1.1.25 live AT-MAP-2 residual (Session-1 2026-12-03): Api shape is the opposite of
+    /// prior offline fixtures — Drive <c>3e5a2d6e…</c> CreationTime Feb-2026 (earliest) + kids=2
+    /// (MyNotesFolder LastOpen + User_Test_1); My Cloud <c>8aec679c…</c> Sep-2026 + kids=0;
+    /// ghosts self-parent. Earliest-sticky retained=Drive returned Drive. Fix: prefer
+    /// non-self-parented MainParentId (My Cloud under user) over Drive/ghost twins.
+    /// </summary>
+    [Fact]
+    public void PickWizardCreateParentRoot_LiveDriveEarliestRicherSelfParent_UserOwnedMyCloud_ReturnsMyCloud()
+    {
+        var userId = Guid.Parse("a52b6095-7952-4535-90a1-ce8bdaf7f9c7");
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var ghost = Guid.Parse("5c33e350-fedd-4385-97c0-7bae3d2c2c68");
+        var twin = Guid.Parse("ba9266e9-ac45-46f3-9b6d-cdde2f4e2d35");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2026, 2, 28, 16, 35, 14, DateTimeKind.Utc), drive),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2026, 9, 5, 16, 54, 56, DateTimeKind.Utc), userId),
+            new CloudRootSelection.Candidate(ghost, new DateTime(2026, 11, 26, 13, 27, 44, DateTimeKind.Utc), ghost),
+            new CloudRootSelection.Candidate(twin, new DateTime(2026, 11, 18, 13, 58, 53, DateTimeKind.Utc), twin)
+        };
+        var liveCounts = new Dictionary<Guid, int>
+        {
+            [drive] = 2,
+            [healthy] = 0,
+            [ghost] = 0,
+            [twin] = 0
+        };
+
+        Assert.True(CloudRootSelection.IsNonSelfParentedCloudRoot(healthy, userId));
+        Assert.False(CloudRootSelection.IsNonSelfParentedCloudRoot(drive, drive));
+
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, liveCounts, retainedCanonicalId: drive));
+        Assert.Equal(healthy, CloudRootSelection.PickWizardCreateParentRoot(
+            roots, mappedCloudFolderIds: null, liveCounts, retainedCanonicalId: Guid.Empty));
+        Assert.Equal(healthy, MapLocalFolderWizardParent.Resolve(
+            healthy,
+            Guid.Parse("edbcd1ad-ac92-48b1-bb66-631e6668a1a6"),
+            canMutateListedFolder: true,
+            isCloudHubListing: false,
+            isInsideMappedTree: false,
+            listedIsForbiddenCloudRoot: false,
+            breadcrumbIds: new[] { drive, Guid.Parse("edbcd1ad-ac92-48b1-bb66-631e6668a1a6") },
+            new HashSet<Guid> { healthy, drive, ghost, twin },
+            listedParentId: drive));
+    }
+
+    /// <summary>
     /// Hung My Cloud listing (key absent) + Drive measured kids must not steal retained My Cloud.
     /// </summary>
     [Fact]

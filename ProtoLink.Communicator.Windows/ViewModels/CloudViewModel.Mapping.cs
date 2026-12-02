@@ -289,7 +289,7 @@ public partial class CloudViewModel
         foreach (var e in underUser ?? new List<GetEntitiesResult>())
         {
             if (!CloudEntityClassify.IsCloudRootCode(e.Code)) continue;
-            byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime);
+            byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, e.MainParentId);
         }
 
         try
@@ -300,7 +300,9 @@ public partial class CloudViewModel
             {
                 if (e.Id == Guid.Empty) continue;
                 if (!byId.ContainsKey(e.Id))
-                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime);
+                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, e.MainParentId);
+                else if (byId[e.Id].MainParentId is null && e.MainParentId is { } mp)
+                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, mp);
             }
         }
         catch
@@ -339,9 +341,9 @@ public partial class CloudViewModel
             }
         }
 
-        // Retain prior My Cloud; Soft Ready / online LastOpen under Drive may leave prior Empty,
-        // Drive-child, or Drive itself — Pick heals to earliest unless Drive clearly dominates
-        // a non-empty measured earliest (tip 1.1.23–1.1.24 live → Drive residual).
+        // Retain prior My Cloud only as legacy hint; Soft Ready / online LastOpen under Drive may
+        // leave prior Empty, Drive-child, or Drive itself. Pick prefers non-self-parented
+        // MainParentId (user-owned My Cloud) over earliest/richer Drive (tip 1.1.25 live).
         var priorMyCloud = _myCloudRootId;
         var wizardRoot = CloudRootSelection.PickWizardCreateParentRoot(
             roots, mapped, counts, retainedCanonicalId: priorMyCloud);

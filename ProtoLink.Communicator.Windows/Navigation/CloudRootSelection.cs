@@ -9,7 +9,18 @@ namespace ProtoLink.Communicator.Windows.Navigation;
 /// </summary>
 public static class CloudRootSelection
 {
-    public readonly record struct Candidate(Guid Id, DateTime CreationTime);
+    /// <param name="MainParentId">
+    /// Api MainParentId when known. User-owned private roots have MainParentId = owning user;
+    /// Drive-style duplicates often self-parent (MainParentId = Id) — wizard create prefers non-self.
+    /// </param>
+    public readonly record struct Candidate(Guid Id, DateTime CreationTime, Guid? MainParentId = null);
+
+    /// <summary>
+    /// True when <paramref name="mainParentId"/> names a real parent other than the root itself
+    /// (canonical My Cloud under the user — not a self-parented Drive/ghost twin).
+    /// </summary>
+    public static bool IsNonSelfParentedCloudRoot(Guid rootId, Guid? mainParentId) =>
+        mainParentId is { } mp && mp != Guid.Empty && mp != rootId;
 
     /// <summary>
     /// Prefer a CloudRoot that is not a sync-mapping target; then earliest <see cref="Candidate.CreationTime"/>;
@@ -119,13 +130,13 @@ public static class CloudRootSelection
     }
 
     /// <summary>
-    /// Parent CloudRoot for E6 create-then-map: among non-mapped roots prefer the
-    /// <em>earliest</em> CreationTime (canonical My Cloud / E9f / WCWP1). Does <strong>not</strong>
-    /// use LastOpen. When <paramref name="retainedCanonicalId"/> is empty / not in the Api pool
-    /// (Soft Ready no-crown), seed earliest. When retained is a non-earliest twin (online LastOpen
-    /// resolve crowned Drive — tip 1.1.23–1.1.24 live AT-MAP-2 → mainParentId=3e5a2d6e…), heal to
-    /// earliest unless that twin is strictly richer <em>and</em> earliest itself has measured
-    /// content (sparse Drive LastOpen kid must not beat empty/hung My Cloud).
+    /// Parent CloudRoot for E6 create-then-map. Does <strong>not</strong> use LastOpen.
+    /// When any candidate is non-self-parented (MainParentId set and ≠ Id — live My Cloud
+    /// <c>8aec679c…</c> under the user), restrict to that pool so self-parented Drive/ghost twins
+    /// cannot win on earliest CreationTime or sparse kid counts (tip 1.1.25 live AT-MAP-2:
+    /// Drive <c>3e5a2d6e…</c> CreationTime Feb-2026 + kids=2 beat empty My Cloud Sep-2026 while
+    /// units invented the opposite times). Then richness, then earliest. <paramref name="retainedCanonicalId"/>
+    /// is ignored when ownership evidence exists (LastOpen resolve must not keep Drive).
     /// </summary>
     public static Guid? PickWizardCreateParentRoot(
         IReadOnlyList<Candidate> roots,
@@ -139,25 +150,37 @@ public static class CloudRootSelection
         var nonMapped = roots.Where(r => !mappedCloudFolderIds.Contains(r.Id)).ToList();
         var pool = nonMapped.Count > 0 ? nonMapped : roots.ToList();
 
-        bool HasMeasuredCount(Guid id) => folderChildCountByRemoteId.ContainsKey(id);
+        var owned = pool
+            .Where(c => IsNonSelfParentedCloudRoot(c.Id, c.MainParentId))
+            .ToList();
+        if (owned.Count > 0)
+            pool = owned;
+
         int CountOf(Guid id) =>
             folderChildCountByRemoteId.TryGetValue(id, out var n) ? Math.Max(0, n) : 0;
 
+        // Ownership pool already dropped Drive/ghosts — ignore retained LastOpen crown.
+        if (owned.Count > 0)
+        {
+            return pool
+                .OrderByDescending(c => CountOf(c.Id))
+                .ThenBy(c => c.CreationTime)
+                .ThenBy(c => c.Id)
+                .First()
+                .Id;
+        }
+
+        // Legacy: no MainParentId on candidates — keep earliest-sticky heal for Drive-retained.
+        bool HasMeasuredCount(Guid id) => folderChildCountByRemoteId.ContainsKey(id);
         var earliest = pool.OrderBy(c => c.CreationTime).ThenBy(c => c.Id).First().Id;
-        // Soft Ready no-crown / nested LastOpen child: prior may be Empty or not in Api pool.
         var retained = retainedCanonicalId is { } prior
             && prior != Guid.Empty
             && pool.Any(c => c.Id == prior)
             ? prior
             : earliest;
 
-        // Earliest canonical is sticky for wizard create-parent (never crown newer sparse Drive).
         if (retained == earliest)
             return earliest;
-
-        // Non-earliest retained (Drive crowned by LastOpen resolve): heal to earliest unless
-        // retained clearly dominates a non-empty measured earliest. Failed My Cloud listings omit
-        // the key — treat that as keep earliest (do not write fake 0).
         if (!HasMeasuredCount(earliest))
             return earliest;
         var earliestCount = CountOf(earliest);

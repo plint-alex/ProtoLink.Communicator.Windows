@@ -50,6 +50,11 @@ public partial class CloudViewModel : ViewModelBase
     private Guid _myCloudRootId;
     /// <summary>User-parented CloudRoot ids from the last EnsureRoot / resolve pass (multi-root guard).</summary>
     private readonly HashSet<Guid> _knownCloudRootIds = new();
+    /// <summary>
+    /// True after Api CloudRoot discovery (EnsureRoot / EnsureWizardCloudRoot). Offline LastOpen
+    /// Soft Ready must not set this — nested Drive-child can otherwise fake a sole known root.
+    /// </summary>
+    private bool _cloudRootsProvenFromApi;
     private bool _recoveringFromRootListingFailure;
     private readonly Dictionary<Guid, string> _shareRootCaptions = new();
     /// <summary>CanWrite from SharedWithMe listing; survives navigation into share-root descendants.</summary>
@@ -740,7 +745,7 @@ public partial class CloudViewModel : ViewModelBase
         foreach (var e in underUser ?? Array.Empty<GetEntitiesResult>())
         {
             if (!CloudEntityClassify.IsCloudRootCode(e.Code)) continue;
-            byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime);
+            byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, e.MainParentId);
         }
 
         try
@@ -751,7 +756,9 @@ public partial class CloudViewModel : ViewModelBase
             {
                 if (e.Id == Guid.Empty) continue;
                 if (!byId.ContainsKey(e.Id))
-                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime);
+                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, e.MainParentId);
+                else if (byId[e.Id].MainParentId is null && e.MainParentId is { } mp)
+                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, mp);
             }
         }
         catch
@@ -763,6 +770,7 @@ public partial class CloudViewModel : ViewModelBase
         _knownCloudRootIds.Clear();
         foreach (var r in roots)
             _knownCloudRootIds.Add(r.Id);
+        _cloudRootsProvenFromApi = true;
 
         var mapped = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
         var lastOpen = _settingsService.LoadSettings().LastOpenCloudEntityId;
