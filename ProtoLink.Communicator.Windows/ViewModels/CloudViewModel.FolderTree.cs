@@ -69,7 +69,13 @@ public partial class CloudViewModel
 
     private async Task OpenFolderTreeRowAsync(CloudFolderTreeRowViewModel row)
     {
-        if (CurrentEntity?.Id == row.Id) return;
+        // E9h: same-folder click on narrow still switches tree → contents (AT-CE26).
+        if (CurrentEntity?.Id == row.Id)
+        {
+            if (IsCompactLayout)
+                EnterCompactContents();
+            return;
+        }
 
         // Paint tree selection immediately — never wait on ancestry GetEntities first.
         ApplyOptimisticFolderTreeSelection(row.Id);
@@ -378,6 +384,8 @@ public partial class CloudViewModel
     /// <summary>
     /// Soft Ready / empty-Api paint: stub Folders chrome immediately and seed CloudRoot children
     /// from listing rows so TreeItems &gt; 0 before RefreshFolderTreeAsync GetEntities (1.0.117 FAIL).
+    /// When Soft Ready already painted a Drive-twin mapped orphan under My Cloud, keep it in the
+    /// stacked seed (do not drop before Api twin-merge refresh).
     /// </summary>
     private void SeedFolderTreeFromSoftReadyItems(
         Guid listedFolderId,
@@ -389,16 +397,30 @@ public partial class CloudViewModel
         if (listedFolderId != root)
             return;
 
-        var folderKids = items
+        var fromItems = items
             .Where(i => i.IsFolder && !i.IsVirtualEntry && i.Id != Guid.Empty)
-            .Select(i => new CloudFolderTree.Node(i.Id, string.IsNullOrWhiteSpace(i.Name) ? i.Id.ToString("N")[..8] : i.Name))
+            .Select(i => new CloudFolderTree.Node(
+                i.Id,
+                string.IsNullOrWhiteSpace(i.Name) ? i.Id.ToString("N")[..8] : i.Name))
             .ToList();
+
+        IReadOnlyList<CloudFolderTree.Node>? priorKids = null;
+        _folderTreeChildren.TryGetValue(root, out priorKids);
+
+        // Soft Ready must not shrink a prior stacked seed (twin orphan already painted).
+        var folderKids = CloudFolderTree.MergeStackedFolderRoots(
+            fromItems,
+            priorKids,
+            root,
+            _knownCloudRootIds);
         if (folderKids.Count == 0)
             return;
 
         if (_folderTreeLoaded.Contains(root)
-            && _folderTreeChildren.TryGetValue(root, out var existing)
-            && existing is { Count: > 0 })
+            && priorKids is { Count: > 0 }
+            && priorKids.Count == folderKids.Count
+            && priorKids.Select(n => n.Id).OrderBy(id => id)
+                .SequenceEqual(folderKids.Select(n => n.Id).OrderBy(id => id)))
             return;
 
         foreach (var n in folderKids)
@@ -493,24 +515,89 @@ public partial class CloudViewModel
         if (_folderTreeChildren.TryGetValue(parentId, out var priorKids) && priorKids != null)
             _folderTreeFolderCount = Math.Max(0, _folderTreeFolderCount - priorKids.Count);
 
-        var folderKids = new List<CloudFolderTree.Node>();
+        var canonicalKids = new List<CloudFolderTree.Node>();
         foreach (var e in (list ?? new List<GetEntitiesResult>())
                  .Where(x => !_deletedRemoteIds.Contains(x.Id))
                  .Where(x => CloudFolderTree.IsFolderTreeEntity(x.TypeEntityId, x.Code))
                  .OrderBy(x => CloudInteractiveListing.ResolveRowName(x, ResolveListingMetaName),
                      StringComparer.OrdinalIgnoreCase))
         {
-            if (_folderTreeFolderCount >= CloudFolderTree.DefaultMaxFolders)
-                break;
             _folderTreeCodes[e.Id] = e.Code ?? CloudEntityCodes.CloudFolder;
             var name = CloudInteractiveListing.ResolveRowName(e, ResolveListingMetaName);
             _folderTreeNames[e.Id] = name;
-            folderKids.Add(new CloudFolderTree.Node(e.Id, name));
-            _folderTreeFolderCount++;
+            canonicalKids.Add(new CloudFolderTree.Node(e.Id, name));
         }
 
+        IReadOnlyList<CloudFolderTree.Node> folderKids = canonicalKids;
+        // E9g: when loading canonical My Cloud, also pull folder kids from twin/non-canonical
+        // known CloudRoots (self-MP Drive) so mapped orphans stay depth-0 stacked roots.
+        if (CloudFolderTree.OmitBrowseParentWrapper(parentId, _myCloudRootId))
+        {
+            var twinOrphans = await LoadTwinCloudRootFolderOrphansAsync(parentId)
+                .ConfigureAwait(true);
+            folderKids = CloudFolderTree.MergeStackedFolderRoots(
+                canonicalKids,
+                twinOrphans,
+                parentId,
+                _knownCloudRootIds);
+            foreach (var n in folderKids)
+            {
+                _folderTreeNames[n.Id] = n.Name;
+                _folderTreeCodes.TryAdd(n.Id, CloudEntityCodes.CloudFolder);
+            }
+        }
+
+        if (folderKids.Count > 0
+            && _folderTreeFolderCount + folderKids.Count > CloudFolderTree.DefaultMaxFolders)
+        {
+            folderKids = folderKids
+                .Take(Math.Max(0, CloudFolderTree.DefaultMaxFolders - _folderTreeFolderCount))
+                .ToList();
+        }
+
+        _folderTreeFolderCount += folderKids.Count;
         _folderTreeChildren[parentId] = folderKids;
         _folderTreeLoaded.Add(parentId);
+    }
+
+    /// <summary>
+    /// Best-effort GetEntities under each twin known CloudRoot (≠ browse parent). Soft connectivity
+    /// failures skip that twin; never Delete. Used only for E9g stacked paint under My Cloud.
+    /// </summary>
+    private async Task<IReadOnlyList<CloudFolderTree.Node>> LoadTwinCloudRootFolderOrphansAsync(
+        Guid browseParentId)
+    {
+        var twinRoots = CloudFolderTree.TwinCloudRootIdsForStackedMerge(
+            browseParentId, _knownCloudRootIds);
+        if (twinRoots.Count == 0)
+            return Array.Empty<CloudFolderTree.Node>();
+
+        var orphans = new List<CloudFolderTree.Node>();
+        foreach (var twinId in twinRoots)
+        {
+            try
+            {
+                var list = await _api.GetEntitiesAsync(
+                    new[] { twinId },
+                    includeValues: false,
+                    maxPages: CloudApiService.InteractiveListingMaxPages,
+                    pageSize: CloudApiService.InteractiveListingPageSize)
+                    .ConfigureAwait(true);
+                foreach (var e in (list ?? new List<GetEntitiesResult>())
+                         .Where(x => !_deletedRemoteIds.Contains(x.Id))
+                         .Where(x => CloudFolderTree.IsFolderTreeEntity(x.TypeEntityId, x.Code)))
+                {
+                    var name = CloudInteractiveListing.ResolveRowName(e, ResolveListingMetaName);
+                    orphans.Add(new CloudFolderTree.Node(e.Id, name));
+                }
+            }
+            catch (Exception ex) when (ApiExceptionHelper.IsExpectedConnectivityFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+            }
+        }
+
+        return orphans;
     }
 
     /// <summary>
@@ -570,6 +657,7 @@ public partial class CloudViewModel
             {
                 FolderTreeRows.Clear();
                 OnPropertyChanged(nameof(ShowFolderTree));
+                NotifyCompactChromeChanged();
             }
             return;
         }
@@ -619,6 +707,7 @@ public partial class CloudViewModel
 
         OnPropertyChanged(nameof(ShowFolderTree));
         OnPropertyChanged(nameof(FolderTreeHeading));
+        NotifyCompactChromeChanged();
     }
 
     private void ResetFolderTreeCache()
@@ -638,5 +727,6 @@ public partial class CloudViewModel
         _folderTreeRootId = null;
         ResetFolderTreeCache();
         OnPropertyChanged(nameof(ShowFolderTree));
+        NotifyCompactChromeChanged();
     }
 }

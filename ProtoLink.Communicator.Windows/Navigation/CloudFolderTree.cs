@@ -168,6 +168,7 @@ public static class CloudFolderTree
     /// <summary>
     /// E9g: omit browse-parent wrapper row; project its immediate folder children as sequential
     /// depth-0 stacked trees (Notes E11a feel). Empty / unloaded children → no rows (no lone stub).
+    /// Skips self-child / browse-parent echo so a CloudRoot cannot paint as its own stacked root.
     /// </summary>
     public static IReadOnlyList<VisibleRow> ProjectVisibleStackedChildren(
         Guid browseParentId,
@@ -188,7 +189,8 @@ public static class CloudFolderTree
         var outRows = new List<VisibleRow>();
         foreach (var stacked in stackedRoots)
         {
-            if (stacked.Id == Guid.Empty) continue;
+            // Never paint the browse parent as a stacked root (self-child / API echo).
+            if (stacked.Id == Guid.Empty || stacked.Id == browseParentId) continue;
             outRows.AddRange(ProjectVisible(
                 stacked,
                 childrenByParent,
@@ -200,6 +202,66 @@ public static class CloudFolderTree
         }
 
         return outRows;
+    }
+
+    /// <summary>
+    /// E9g Drive-twin orphan paint: union folder kids from twin/non-canonical CloudRoots into the
+    /// canonical browse-parent stacked list so mapped folders ER+MP under a self-rooted Drive
+    /// remain depth-0 roots. Skips empty ids, browse parent, known CloudRoot ids, and duplicates.
+    /// Does not invent Delete — paint-only merge (heal stays Prefer Api / BE MainParent↔ER).
+    /// </summary>
+    public static IReadOnlyList<Node> MergeStackedFolderRoots(
+        IReadOnlyList<Node>? canonicalKids,
+        IEnumerable<Node>? twinOrphanKids,
+        Guid browseParentId,
+        IReadOnlySet<Guid>? knownCloudRootIds = null)
+    {
+        var merged = new List<Node>();
+        var seen = new HashSet<Guid>();
+
+        void TryAdd(Node n)
+        {
+            if (n.Id == Guid.Empty || n.Id == browseParentId) return;
+            if (knownCloudRootIds != null && knownCloudRootIds.Contains(n.Id)) return;
+            if (!seen.Add(n.Id)) return;
+            merged.Add(n);
+        }
+
+        if (canonicalKids != null)
+        {
+            foreach (var n in canonicalKids)
+                TryAdd(n);
+        }
+
+        if (twinOrphanKids != null)
+        {
+            foreach (var n in twinOrphanKids)
+                TryAdd(n);
+        }
+
+        return merged
+            .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(n => n.Id)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Twin CloudRoot ids whose folder children should be merged into the E9g My Cloud stack
+    /// (every known root except the canonical browse parent).
+    /// </summary>
+    public static IReadOnlyList<Guid> TwinCloudRootIdsForStackedMerge(
+        Guid browseParentId,
+        IReadOnlySet<Guid>? knownCloudRootIds)
+    {
+        if (browseParentId == Guid.Empty
+            || knownCloudRootIds == null
+            || knownCloudRootIds.Count == 0)
+            return Array.Empty<Guid>();
+
+        return knownCloudRootIds
+            .Where(id => id != Guid.Empty && id != browseParentId)
+            .OrderBy(id => id)
+            .ToList();
     }
 
     /// <summary>E9g: Folders left panel omits the My Cloud CloudRoot wrapper when it is the tree root.</summary>

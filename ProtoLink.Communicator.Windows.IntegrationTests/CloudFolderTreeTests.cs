@@ -591,4 +591,113 @@ public class CloudFolderTreeTests
         Assert.Equal(1, rows[1].Depth);
         Assert.True(rows[1].Selected);
     }
+
+    [Fact]
+    public void TwinCloudRootIdsForStackedMerge_SkipsBrowseParent()
+    {
+        var myCloud = Guid.NewGuid();
+        var driveTwin = Guid.NewGuid();
+        var ghost = Guid.NewGuid();
+        var known = new HashSet<Guid> { myCloud, driveTwin, ghost };
+        var twins = CloudFolderTree.TwinCloudRootIdsForStackedMerge(myCloud, known);
+        Assert.Equal(2, twins.Count);
+        Assert.DoesNotContain(myCloud, twins);
+        Assert.Contains(driveTwin, twins);
+        Assert.Contains(ghost, twins);
+        Assert.Empty(CloudFolderTree.TwinCloudRootIdsForStackedMerge(myCloud, null));
+        Assert.Empty(CloudFolderTree.TwinCloudRootIdsForStackedMerge(Guid.Empty, known));
+    }
+
+    [Fact]
+    public void MergeStackedFolderRoots_DriveTwinOrphan_BecomesDepth0StackedRoot()
+    {
+        // Live class: User_Test_1 ER+MP under Drive twin; My Cloud only had MyNotesFolder.
+        var myCloud = Guid.NewGuid();
+        var driveTwin = Guid.NewGuid();
+        var notes = Guid.NewGuid();
+        var userTest1 = Guid.NewGuid();
+        var known = new HashSet<Guid> { myCloud, driveTwin };
+
+        var canonical = new[] { new CloudFolderTree.Node(notes, "MyNotesFolder") };
+        var twinKids = new[]
+        {
+            new CloudFolderTree.Node(userTest1, "User_Test_1"),
+            new CloudFolderTree.Node(driveTwin, "Drive") // known CloudRoot must not stack
+        };
+
+        var merged = CloudFolderTree.MergeStackedFolderRoots(
+            canonical, twinKids, myCloud, known);
+
+        Assert.Equal(2, merged.Count);
+        Assert.Contains(merged, n => n.Id == notes);
+        Assert.Contains(merged, n => n.Id == userTest1);
+        Assert.DoesNotContain(merged, n => n.Id == driveTwin);
+        Assert.DoesNotContain(merged, n => n.Id == myCloud);
+
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [myCloud] = merged,
+            [notes] = Array.Empty<CloudFolderTree.Node>(),
+            [userTest1] = Array.Empty<CloudFolderTree.Node>()
+        };
+        var rows = CloudFolderTree.ProjectVisibleStackedChildren(
+            myCloud,
+            map,
+            expandedIds: new HashSet<Guid> { myCloud },
+            loadedParentIds: new HashSet<Guid> { myCloud, notes, userTest1 },
+            selectedId: null);
+
+        Assert.Equal(2, rows.Count);
+        Assert.DoesNotContain(rows, r => r.Id == myCloud);
+        Assert.All(rows, r => Assert.Equal(0, r.Depth));
+        Assert.Contains(rows, r => r.Id == userTest1 && r.Name == "User_Test_1");
+        Assert.Contains(rows, r => r.Id == notes);
+    }
+
+    [Fact]
+    public void MergeStackedFolderRoots_SoftReadyPrior_DoesNotDropTwinOrphan()
+    {
+        var myCloud = Guid.NewGuid();
+        var notes = Guid.NewGuid();
+        var orphan = Guid.NewGuid();
+        var known = new HashSet<Guid> { myCloud, Guid.NewGuid() };
+
+        // Soft Ready already painted mapped orphan; Api My Cloud kids only return Notes.
+        var fromApi = new[] { new CloudFolderTree.Node(notes, "MyNotesFolder") };
+        var softPrior = new[]
+        {
+            new CloudFolderTree.Node(notes, "MyNotesFolder"),
+            new CloudFolderTree.Node(orphan, "User_Test_1")
+        };
+
+        var kept = CloudFolderTree.MergeStackedFolderRoots(fromApi, softPrior, myCloud, known);
+        Assert.Equal(2, kept.Count);
+        Assert.Contains(kept, n => n.Id == orphan);
+        Assert.Contains(kept, n => n.Id == notes);
+    }
+
+    [Fact]
+    public void ProjectVisibleStackedChildren_SkipsSelfChildEcho()
+    {
+        var myCloud = Guid.NewGuid();
+        var a = Guid.NewGuid();
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [myCloud] = new[]
+            {
+                new CloudFolderTree.Node(myCloud, "My Cloud"),
+                new CloudFolderTree.Node(a, "Notes")
+            },
+            [a] = Array.Empty<CloudFolderTree.Node>()
+        };
+        var rows = CloudFolderTree.ProjectVisibleStackedChildren(
+            myCloud,
+            map,
+            expandedIds: new HashSet<Guid> { myCloud },
+            loadedParentIds: new HashSet<Guid> { myCloud, a },
+            selectedId: null);
+        Assert.Single(rows);
+        Assert.Equal(a, rows[0].Id);
+        Assert.DoesNotContain(rows, r => r.Id == myCloud);
+    }
 }
