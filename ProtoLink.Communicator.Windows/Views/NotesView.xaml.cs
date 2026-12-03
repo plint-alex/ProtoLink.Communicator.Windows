@@ -551,9 +551,45 @@ public partial class NotesView : System.Windows.Controls.UserControl
         _ = Dispatcher.InvokeAsync(ReloadOpenPageFromDiskIfCleanAsync);
     }
 
+    /// <summary>
+    /// NBS1: capture live editor HTML (when ready) and flush dirty/pending work to the open note.
+    /// Same-page flush does not remount WebView / jump viewport.
+    /// </summary>
+    public async Task FlushUnsavedWorkAsync()
+    {
+        if (_vm == null)
+            return;
+
+        string? editorHtml = null;
+        try
+        {
+            if (!_isLoading && NotesWebView.CoreWebView2 != null)
+                editorHtml = await GetHtmlFromEditorAsync();
+        }
+        catch
+        {
+            // Fall back to VM buffer when WebView is unavailable mid-leave.
+        }
+
+        await _vm.FlushUnsavedWorkAsync(editorHtml);
+    }
+
     /// <summary>Release WebView2 / watchers before process exit so native unload is orderly.</summary>
     public void ShutdownForAppExit()
     {
+        try
+        {
+            // NBS1 + zombie-exit: flush from the in-memory buffer only.
+            // Never call ExecuteScriptAsync via FlushUnsavedWorkAsync().GetResult() on the Closing
+            // UI thread — that deadlocks WebView2 completion and leaves HWND=0 process zombies.
+            if (_vm != null && CommunicatorCleanExit.MustFlushFromMemoryBufferOnly)
+                _vm.FlushUnsavedWorkAsync(editorHtml: null).ConfigureAwait(false).GetAwaiter().GetResult();
+        }
+        catch
+        {
+            // Best-effort flush during shutdown.
+        }
+
         StopIndexWatcher();
         StopRootWatcher();
         _notesWebViewReady = false;
@@ -1680,7 +1716,8 @@ public partial class NotesView : System.Windows.Controls.UserControl
         }
 
         StopIndexWatcher();
-        _vm.CancelPendingSave();
+        // NBS1: flush leaving page before cancel/navigate — never CancelPendingSave alone when unsaved.
+        await FlushUnsavedWorkAsync();
         _suppressExternalReloadPrompt = false;
 
         // Same-page forceReload (move / new sibling): keep scroll/caret; do not remount to top.

@@ -91,4 +91,9 @@ public static class MapLocalFolderStrings
         IsRussian(lang)
             ? "Не удалось открыть мастер «Локальная папка → Cloud». См. подробности в Cloud."
             : "Could not open the Local folder → Cloud wizard. See Cloud details.";
+
+    public static string WizardMapPersistFailed(string? lang) =>
+        IsRussian(lang)
+            ? "Папка в Cloud создана, но сопоставление не сохранилось. Повторите «Добавить локальную папку в облако…» или Map на этой папке."
+            : "Cloud folder was created, but the mapping was not saved. Retry Add local folder to Cloud… or Map on this folder.";
 }

@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using ProtoLink.Communicator.Windows.Utilities;
 
 namespace ProtoLink.Communicator.Windows.Services;
 
@@ -13,19 +14,33 @@ public class AuthHandler : System.Net.Http.DelegatingHandler
     private readonly ITokenService _tokenService;
     private readonly ILogger<AuthHandler> _logger;
     private readonly Action? _onUnauthorized;
-    private readonly Func<Task<bool>>? _tryRefresh;
+    private readonly Func<Task<TokenRefreshOutcome>>? _tryRefresh;
     private static readonly SemaphoreSlim RefreshGate = new(1, 1);
 
     public AuthHandler(
         ITokenService tokenService,
         ILogger<AuthHandler> logger,
         Action? onUnauthorized = null,
-        Func<Task<bool>>? tryRefresh = null)
+        Func<Task<TokenRefreshOutcome>>? tryRefresh = null)
     {
         _tokenService = tokenService;
         _logger = logger;
         _onUnauthorized = onUnauthorized;
         _tryRefresh = tryRefresh;
+    }
+
+    /// <summary>Legacy bool refresh adapter — Success maps to true; all else false.</summary>
+    public AuthHandler(
+        ITokenService tokenService,
+        ILogger<AuthHandler> logger,
+        Action? onUnauthorized,
+        Func<Task<bool>> tryRefreshBool)
+        : this(
+            tokenService,
+            logger,
+            onUnauthorized,
+            async () => await tryRefreshBool() ? TokenRefreshOutcome.Success : TokenRefreshOutcome.Rejected)
+    {
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -60,12 +75,14 @@ public class AuthHandler : System.Net.Http.DelegatingHandler
 
         // Expired JWT or single-session refresh overwrite: try refresh before signing out.
         // AuthService uses an HttpClient without this handler, so refresh will not recurse.
+        var refreshOutcome = TokenRefreshOutcome.Rejected;
         if (_tryRefresh != null)
         {
             await RefreshGate.WaitAsync(cancellationToken);
             try
             {
-                if (await _tryRefresh())
+                refreshOutcome = await _tryRefresh();
+                if (refreshOutcome == TokenRefreshOutcome.Success)
                 {
                     _logger.LogInformation("API returned {Status}; refreshed session and keeping login.", (int)response.StatusCode);
                     response.Dispose();
@@ -78,7 +95,8 @@ public class AuthHandler : System.Net.Http.DelegatingHandler
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Token refresh after {Status} failed", (int)response.StatusCode);
+                _logger.LogWarning(ex, "Token refresh after {Status} failed transiently", (int)response.StatusCode);
+                refreshOutcome = TokenRefreshOutcome.TransientFailure;
             }
             finally
             {
@@ -86,8 +104,10 @@ public class AuthHandler : System.Net.Http.DelegatingHandler
             }
         }
 
-        // Only clear the session for real auth failures (not ordinary 403 Forbidden).
-        if (isUnauthorized || isLegacyAuthGap)
+        // Only clear the session for definitive auth rejection (not transient / not shutting down).
+        if ((isUnauthorized || isLegacyAuthGap)
+            && AuthSessionDurability.ShouldClearSessionOnUnauthorized(
+                CommunicatorCleanExit.IsShuttingDown, refreshOutcome))
         {
             _logger.LogWarning("API auth failed ({Status}); signing out.", (int)response.StatusCode);
             try
@@ -98,6 +118,13 @@ public class AuthHandler : System.Net.Http.DelegatingHandler
             {
                 _logger.LogError(ex, "Unauthorized callback failed");
             }
+        }
+        else if (refreshOutcome == TokenRefreshOutcome.TransientFailure)
+        {
+            _logger.LogWarning(
+                "API auth failed ({Status}) but refresh was transient — keeping {Token}.",
+                (int)response.StatusCode,
+                AuthSessionDurability.TokenFileName);
         }
 
         return response;

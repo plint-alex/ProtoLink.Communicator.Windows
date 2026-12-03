@@ -127,6 +127,39 @@ public class MessengerMediaSendPipelineTests
     }
 
     [Fact]
+    public void AtomicSend_TextOnly_UsesSameEndpoint_NoChatFolder()
+    {
+        // LEGACY_SENT_PATH fix: empty drafts still POST sendWithAttachments (cube parents), not AddEntity Message/Sent.
+        var drafts = Array.Empty<PendingAttachmentDraft>();
+        Assert.Equal("api/Messenger/sendWithAttachments", MessengerAtomicSend.EndpointPath);
+        Assert.Empty(MessengerAtomicSend.CollectNewUploads(drafts));
+        Assert.Empty(MessengerAtomicSend.CollectExistingIds(drafts));
+        Assert.False(MessengerAtomicSend.NeedsChatFolder(drafts));
+    }
+
+    [Fact]
+    public void AtomicSend_NewUpload_NeedsChatFolder_CloudPickDoesNot()
+    {
+        var upload = new PendingAttachmentDraft
+        {
+            LocalPath = @"C:\tmp\a.png",
+            FileName = "a.png",
+            IsCloudPick = false
+        };
+        var pick = new PendingAttachmentDraft
+        {
+            LocalPath = string.Empty,
+            FileName = "cloud.bin",
+            CloudFileEntityId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+            IsCloudPick = true,
+            UploadCompleted = true
+        };
+        Assert.True(MessengerAtomicSend.NeedsChatFolder(new[] { upload }));
+        Assert.False(MessengerAtomicSend.NeedsChatFolder(new[] { pick }));
+        Assert.True(MessengerAtomicSend.NeedsChatFolder(new[] { upload, pick }));
+    }
+
+    [Fact]
     public void ProgressReadStream_ReportsBytes()
     {
         // Use a sync IProgress — System.Progress<T> posts via SynchronizationContext and

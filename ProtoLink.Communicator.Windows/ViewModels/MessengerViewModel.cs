@@ -33,12 +33,16 @@ public partial class MessengerViewModel : ViewModelBase
     private readonly Dictionary<Guid, Guid?> _partnerSentContainerIds = new();
     private readonly Dictionary<Guid, Guid?> _partnerReceivedContainerIds = new();
     private readonly Dictionary<Guid, List<MessageViewModel>> _cachedMessages = new();
+    private readonly Dictionary<Guid, int> _fetchedNewestFirstCount = new();
+    private readonly Dictionary<Guid, bool> _hasMoreOlder = new();
     private readonly HashSet<Guid> _loadedContacts = new();
     private readonly Dictionary<Guid, string> _userLoginCache = new();
     private readonly MessengerDiskCache _diskCache;
     private DispatcherTimer? _chatPollTimer;
     private int _loadMessagesBusy;
     private int _loadMessagesQueued;
+    private int _loadOlderBusy;
+    private bool _isLoadingOlderHistory;
     private readonly string? _uiLanguage;
     private string? _statusText;
 
@@ -61,8 +65,13 @@ public partial class MessengerViewModel : ViewModelBase
         Contacts = new ObservableCollection<Contact>();
         Messages = new ObservableCollection<MessageViewModel>();
         GalleryItems = new ObservableCollection<MediaGalleryItemViewModel>();
-        SendCommand = new RelayCommand(async _ => await SendMessageAsync(), _ => CanSendNow());
-        RefreshContactsCommand = new RelayCommand(async _ => await LoadContactsAsync());
+        SendCommand = new RelayCommand(async _ => await SendOrSaveAsync(), _ => CanSendOrSaveNow());
+        RefreshContactsCommand = new RelayCommand(async _ =>
+        {
+            await LoadContactsAsync();
+            // AT-UN-1/2: Refresh must re-paint badges — LoadContacts alone recreates rows at 0.
+            await RefreshUnreadFromServerAsync();
+        });
         BackToContactsCommand = new RelayCommand(_ => SelectedContact = null, _ => SelectedContact != null);
         CopyContactIdCommand = new RelayCommand(
             p => CopyContactId(ResolveContactForCopy(p)),
@@ -76,9 +85,11 @@ public partial class MessengerViewModel : ViewModelBase
         OpenContactInformationCommand = new RelayCommand(
             p => OpenContactInformation(ResolveContactForCopy(p)),
             p => TryBuildContactInformationUrl(ResolveContactForCopy(p)) != null);
+        InitEditDeleteCommands();
         InitMediaSendCommands();
         InitMediaRenderCommands();
         InitCloudPickerGalleryUnfurlCommands();
+        InitNdcCommands();
 
         // Input priority: do not wait behind Background enrichment / Sync deferrals
         // (#messenger-startup-priority / change-then-wait).
@@ -118,6 +129,12 @@ public partial class MessengerViewModel : ViewModelBase
     public string CopyIdLabel => ShareAccountStrings.CopyIdLabel(_uiLanguage);
     /// <summary>Message bubble menu — copy plain body text (M14; not Guid).</summary>
     public string CopyTextLabel => ShareAccountStrings.CopyTextLabel(_uiLanguage);
+    /// <summary>M15 lasting-message menu — Edit (sender).</summary>
+    public string EditMessageLabel => ShareAccountStrings.EditMessageLabel(_uiLanguage);
+    /// <summary>M15 lasting-message menu — Delete (sender).</summary>
+    public string DeleteMessageLabel => ShareAccountStrings.DeleteMessageLabel(_uiLanguage);
+    /// <summary>M15 muted edited marker.</summary>
+    public string EditedMarkerLabel => ShareAccountStrings.EditedMarkerLabel(_uiLanguage);
     public string ContactInformationLabel => ShareAccountStrings.ContactInformationLabel(_uiLanguage);
 
     /// <summary>Brief clipboard feedback (Copied); cleared when id unresolved or after delay.</summary>
@@ -144,6 +161,7 @@ public partial class MessengerViewModel : ViewModelBase
             if (_isChatLoading == value) return;
             _isChatLoading = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(BottomStatusText));
         }
     }
 
@@ -159,8 +177,18 @@ public partial class MessengerViewModel : ViewModelBase
             _isContactsLoading = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(ShowContactsEmpty));
+            OnPropertyChanged(nameof(BottomStatusText));
         }
     }
+
+    /// <summary>
+    /// MLS1 reserved bottom strip — Loading… / Updating… / Ready (no center overlay; no list jump).
+    /// </summary>
+    public string BottomStatusText =>
+        MessengerStatusStrip.ResolveBottomStatus(IsChatLoading, IsContactsLoading);
+
+    /// <summary>MLS1 — reserved strip always painted so chat/list height stays stable.</summary>
+    public bool ShowBottomStatusStrip => MessengerStatusStrip.ShowBottomStatusStrip;
 
     /// <summary>Honest empty after load finished with zero rows (not silent in-flight empty).</summary>
     public bool ShowContactsEmpty =>
@@ -195,7 +223,7 @@ public partial class MessengerViewModel : ViewModelBase
             var hasCache = _cachedMessages.TryGetValue(value.Id, out var cached);
             if (!hasCache && _authService.CurrentToken != null)
             {
-                var fromDisk = TryHydrateMessagesFromDisk(_authService.CurrentToken.UserId, value.Id);
+                var fromDisk = TryHydrateMessagesFromDisk(_authService.CurrentToken.UserId, value.Id, value.IsGroup);
                 if (fromDisk != null)
                 {
                     cached = fromDisk;
@@ -326,14 +354,14 @@ public partial class MessengerViewModel : ViewModelBase
         message is { IsDateSeparator: false }
         && ShareAccountStrings.FormatEntityIdForClipboard(message.EntityId) != null;
 
-    /// <summary>True when bubble has non-whitespace body text (not date chip / attachment-only empty).</summary>
+    /// <summary>True when bubble has non-whitespace body text (not date chip / attachment-only empty / deleted).</summary>
     public static bool CanCopyMessageText(MessageViewModel? message) =>
         TryGetMessageTextForClipboard(message) != null;
 
-    /// <summary>Plain bubble body for clipboard; null when gated (empty / whitespace / date separator).</summary>
+    /// <summary>Plain bubble body for clipboard; null when gated (empty / whitespace / date separator / deleted).</summary>
     public static string? TryGetMessageTextForClipboard(MessageViewModel? message)
     {
-        if (message is not { IsDateSeparator: false }) return null;
+        if (message is not { IsDateSeparator: false, IsDeleted: false }) return null;
         return string.IsNullOrWhiteSpace(message.Text) ? null : message.Text;
     }
 
@@ -497,6 +525,7 @@ public partial class MessengerViewModel : ViewModelBase
             var b = next[i];
             if (a.IsDateSeparator != b.IsDateSeparator || a.IsFromMe != b.IsFromMe || a.Timestamp != b.Timestamp ||
                 a.EntityId != b.EntityId || a.DeliveryStatus != b.DeliveryStatus ||
+                a.IsDeleted != b.IsDeleted || a.IsEdited != b.IsEdited ||
                 !string.Equals(a.Text, b.Text, StringComparison.Ordinal) ||
                 !string.Equals(a.DayLabel, b.DayLabel, StringComparison.Ordinal))
                 return false;
@@ -677,6 +706,9 @@ public partial class MessengerViewModel : ViewModelBase
 
             // Do not wipe a richer disk paint with a thin StartupFast bag (self-only while Tina off-page).
             ApplyContactUserIdsToList(contactUserIds);
+            if (loadCts != null)
+                await MergeGroupChatsFromApiAsync(gen, loadCts.Token).ConfigureAwait(true);
+            if (gen != _contactsLoadGeneration) return;
             PersistContactsDiskAsap(userId);
 
             OnPropertyChanged(nameof(ShowContactsEmpty));
@@ -725,9 +757,18 @@ public partial class MessengerViewModel : ViewModelBase
             if (generation != _contactsLoadGeneration) return;
             OnPropertyChanged(nameof(ShowContactsEmpty));
 
+            await MergeGroupChatsFromApiAsync(generation, CancellationToken.None).ConfigureAwait(true);
+            if (generation != _contactsLoadGeneration) return;
+
             // Prefer-online: await login refresh so planted/stale disk names are replaced ASAP.
+            // Never pass group ConversationGroupIds into login enrich (CHATS1 XOR).
+            var peerIds = contactUserIds
+                .Where(id => Contacts.Any(c => !c.IsGroup && c.Id == id) || !Contacts.Any(c => c.IsGroup && c.Id == id))
+                .Where(id => !Contacts.Any(c => c.IsGroup && c.Id == id))
+                .Distinct()
+                .ToList();
             await EnrichContactNamesAsync(
-                    contactUserIds,
+                    peerIds,
                     forceRefresh: PreferOnlineUiCache.ShouldForceLoginRefreshAfterCachePaint)
                 .ConfigureAwait(true);
             if (generation != _contactsLoadGeneration) return;
@@ -744,6 +785,12 @@ public partial class MessengerViewModel : ViewModelBase
             }
             else if (generation == _contactsLoadGeneration)
                 StatusText = null;
+
+            // UN1: Continue may rebuild Contact rows after InitializeAsync RefreshUnread —
+            // re-paint once the list is stable (preserve UnreadCount on rebuild is not enough
+            // when the first Refresh raced before groups/peers finished merging).
+            if (generation == _contactsLoadGeneration)
+                await RefreshUnreadFromServerAsync().ConfigureAwait(true);
         }
         catch (Exception ex) when (ApiExceptionHelper.IsExpectedConnectivityFailure(ex))
         {
@@ -788,6 +835,8 @@ public partial class MessengerViewModel : ViewModelBase
         // Bag swap after EnsureBagIdAsync must not shrink a richer startup/disk paint
         // (TINA_FLASH_THEN_DROP — rich paint then self-only replace).
         ApplyContactUserIdsToList(contactUserIds);
+        await MergeGroupChatsFromApiAsync(generation, CancellationToken.None).ConfigureAwait(true);
+        if (generation != _contactsLoadGeneration) return;
 
         await EnsureSelfContactAsync(userId).ConfigureAwait(true);
         if (generation != _contactsLoadGeneration) return;
@@ -822,9 +871,10 @@ public partial class MessengerViewModel : ViewModelBase
             if (Contacts.Any(c => c.Id == row.Id)) continue;
             // Paint UI only — do not poison _userLoginCache with disk names (prefer-online
             // Enrich must hit Api; planted/stale markers must not become memory hits).
-            Contacts.Add(new Contact { Id = row.Id, Name = row.Name });
+            Contacts.Add(new Contact { Id = row.Id, Name = row.Name, IsGroup = row.IsGroup });
         }
 
+                ApplyHiddenPeerOmit(ownerUserId);
         OnPropertyChanged(nameof(ShowContactsEmpty));
     }
 
@@ -834,8 +884,11 @@ public partial class MessengerViewModel : ViewModelBase
     /// </summary>
     private void ApplyContactUserIdsToList(IReadOnlyList<Guid> contactUserIds)
     {
-        var paintedCount = Contacts.Count;
-        if (PreferOnlineUiCache.ShouldReplaceContactsList(contactUserIds.Count, paintedCount))
+        // Snapshot before Clear — UNREAD_BADGE_PAINT_ZERO: rebuild wiped Chats badges.
+        var priorUnread = MessengerContactUnreadPaint.Snapshot(Contacts);
+        var keptGroups = Contacts.Where(c => c.IsGroup).ToList();
+        var peerPaintedCount = Contacts.Count(c => !c.IsGroup);
+        if (PreferOnlineUiCache.ShouldReplaceContactsList(contactUserIds.Count, peerPaintedCount))
         {
             Contacts.Clear();
             foreach (var id in contactUserIds)
@@ -843,50 +896,72 @@ public partial class MessengerViewModel : ViewModelBase
                 var provisional = _userLoginCache.TryGetValue(id, out var cached)
                     ? cached
                     : id.ToString();
-                Contacts.Add(new Contact { Id = id, Name = provisional });
+                Contacts.Add(MessengerContactUnreadPaint.Create(
+                    id, provisional, isGroup: false, priorUnread));
             }
-            return;
+            foreach (var g in keptGroups)
+            {
+                if (!Contacts.Any(c => c.IsGroup && c.Id == g.Id))
+                    Contacts.Add(g);
+            }
+        }
+        else
+        {
+            // Keep painted partners; merge any online ids not yet shown.
+            foreach (var id in contactUserIds)
+            {
+                if (Contacts.Any(c => !c.IsGroup && c.Id == id)) continue;
+                var provisional = _userLoginCache.TryGetValue(id, out var cached)
+                    ? cached
+                    : id.ToString();
+                Contacts.Add(MessengerContactUnreadPaint.Create(
+                    id, provisional, isGroup: false, priorUnread));
+            }
+            foreach (var g in keptGroups)
+            {
+                if (!Contacts.Any(c => c.IsGroup && c.Id == g.Id))
+                    Contacts.Add(g);
+            }
         }
 
-        // Keep painted partners; merge any online ids not yet shown.
-        foreach (var id in contactUserIds)
-        {
-            if (Contacts.Any(c => c.Id == id)) continue;
-            var provisional = _userLoginCache.TryGetValue(id, out var cached)
-                ? cached
-                : id.ToString();
-            Contacts.Add(new Contact { Id = id, Name = provisional });
-        }
+        var owner = _authService.CurrentToken?.UserId ?? Guid.Empty;
+        ApplyHiddenPeerOmit(owner);
     }
 
-    private void PersistContactsDiskAsap(Guid ownerUserId)
+    /// <param name="allowIntentionalPeerShrink">
+    /// True for hide-for-me (peer omit). Prefer Api group omit/leave uses peer-count guard only.
+    /// </param>
+    private void PersistContactsDiskAsap(Guid ownerUserId, bool allowIntentionalPeerShrink = false)
     {
         if (Contacts.Count == 0) return;
         var existing = _diskCache.TryLoadContacts(ownerUserId);
         var bagToPersist = PreferOnlineUiCache.ShouldPersistUserContactsBagId(Contacts.Count)
             ? _userContactsId
             : null;
-        if (!PreferOnlineUiCache.ShouldReplaceContactsCache(Contacts.Count, existing.Count))
+        var incomingPeers = PreferOnlineUiCache.CountPeerContacts(Contacts, c => c.IsGroup);
+        var existingPeers = PreferOnlineUiCache.CountPeerContacts(existing, c => c.IsGroup);
+        if (!allowIntentionalPeerShrink
+            && !PreferOnlineUiCache.ShouldReplaceContactsCache(incomingPeers, existingPeers))
         {
             if (bagToPersist.HasValue)
                 _diskCache.SaveContactsAsap(
                     ownerUserId,
                     existing.Count > 0
                         ? existing
-                        : Contacts.Select(c => new MessengerDiskCache.CachedContact(c.Id, c.Name)),
+                        : Contacts.Select(c => new MessengerDiskCache.CachedContact(c.Id, c.Name, c.IsGroup)),
                     bagToPersist);
             return;
         }
 
         _diskCache.SaveContactsAsap(
             ownerUserId,
-            Contacts.Select(c => new MessengerDiskCache.CachedContact(c.Id, c.Name)),
+            Contacts.Select(c => new MessengerDiskCache.CachedContact(c.Id, c.Name, c.IsGroup)),
             bagToPersist);
     }
 
-    private List<MessageViewModel>? TryHydrateMessagesFromDisk(Guid ownerUserId, Guid partnerUserId)
+    private List<MessageViewModel>? TryHydrateMessagesFromDisk(Guid ownerUserId, Guid conversationId, bool isGroup)
     {
-        var cached = _diskCache.TryLoadMessages(ownerUserId, partnerUserId);
+        var cached = _diskCache.TryLoadMessages(ownerUserId, conversationId, isGroup);
         if (!PreferOnlineUiCache.ShouldPaintCacheBeforeOnline(cached.Count > 0))
             return null;
 
@@ -901,17 +976,23 @@ public partial class MessengerViewModel : ViewModelBase
             TimeLabel = m.TimeLabel,
             DayLabel = m.DayLabel,
             AttachmentIds = m.AttachmentIds.ToArray(),
-            PartnerUserId = partnerUserId
+            IsDeleted = m.IsDeleted,
+            IsEdited = m.IsEdited,
+            DeletedTombstoneText = m.IsDeleted
+                ? ShareAccountStrings.MessageDeletedTombstone(_uiLanguage)
+                : null,
+            PartnerUserId = isGroup ? Guid.Empty : conversationId,
+            ConversationGroupId = isGroup ? conversationId : Guid.Empty
         }).ToList();
-        _cachedMessages[partnerUserId] = list;
+        _cachedMessages[conversationId] = list;
         return list;
     }
 
-    private void PersistMessagesDiskAsap(Guid ownerUserId, Guid partnerUserId, IReadOnlyList<MessageViewModel> list)
+    private void PersistMessagesDiskAsap(Guid ownerUserId, Guid conversationId, IReadOnlyList<MessageViewModel> list, bool isGroup = false)
     {
         _diskCache.SaveMessagesAsap(
             ownerUserId,
-            partnerUserId,
+            conversationId,
             list.Where(m => !m.IsDateSeparator || m.EntityId != Guid.Empty || !string.IsNullOrEmpty(m.DayLabel))
                 .Select(m => new MessengerDiskCache.CachedMessage(
                     m.EntityId,
@@ -922,7 +1003,10 @@ public partial class MessengerViewModel : ViewModelBase
                     m.IsDateSeparator,
                     m.TimeLabel,
                     m.DayLabel,
-                    m.AttachmentIds)));
+                    m.AttachmentIds,
+                    m.IsDeleted,
+                    m.IsEdited)),
+            isGroup);
     }
 
     private async Task EnforceLeaveContactsLoadingBudgetAsync(int generation)
@@ -950,13 +1034,13 @@ public partial class MessengerViewModel : ViewModelBase
         });
         var selfResults = await selfResponse.Content.ReadFromJsonAsync<List<GetEntitiesResult>>();
         var selfContact = selfResults?.FirstOrDefault();
-        var hasSelf = Contacts.Any(x => x.Id == userId);
+        var hasSelf = Contacts.Any(x => !x.IsGroup && x.Id == userId);
 
         if (selfContact != null && !hasSelf)
         {
             var name = selfContact.Code ?? _authService.CurrentToken?.Login ?? "Me";
             if (string.IsNullOrWhiteSpace(name)) name = "Me";
-            Contacts.Insert(0, new Contact { Id = userId, Name = name });
+            Contacts.Insert(0, new Contact { Id = userId, Name = name, IsGroup = false });
         }
         else if (selfContact == null && !hasSelf)
         {
@@ -969,7 +1053,7 @@ public partial class MessengerViewModel : ViewModelBase
                 Values = new List<AddValueContract> { new() { Type = TypeOfValue.String, Value = $"userid:{userId}", ParentIds = Array.Empty<Guid>() } }
             });
             if (addSelf.IsSuccessStatusCode)
-                Contacts.Insert(0, new Contact { Id = userId, Name = name });
+                Contacts.Insert(0, new Contact { Id = userId, Name = name, IsGroup = false });
         }
     }
 
@@ -987,9 +1071,12 @@ public partial class MessengerViewModel : ViewModelBase
                 var name = names[i];
                 for (var j = 0; j < Contacts.Count; j++)
                 {
-                    if (Contacts[j].Id != id) continue;
+                    if (Contacts[j].IsGroup || Contacts[j].Id != id) continue;
                     if (!string.Equals(Contacts[j].Name, name, StringComparison.Ordinal))
-                        Contacts[j] = new Contact { Id = id, Name = name };
+                    {
+                        // Keep UnreadCount — name enrich must not zero AT-UN-1 badges.
+                        Contacts[j] = MessengerContactUnreadPaint.CloneWithName(Contacts[j], name);
+                    }
                     break;
                 }
             }
@@ -1109,13 +1196,101 @@ public partial class MessengerViewModel : ViewModelBase
     }
 
     /// <summary>Newest page size for a single conversation (server scopes via ConversationUserIds).</summary>
-    public const int ConversationMessagePageSize = 100;
+    public const int ConversationMessagePageSize = MessengerMessageHistoryPage.PageSize;
+
+    /// <summary>True while an older-history page request is in flight.</summary>
+    public bool IsLoadingOlderHistory
+    {
+        get => _isLoadingOlderHistory;
+        private set
+        {
+            if (_isLoadingOlderHistory == value) return;
+            _isLoadingOlderHistory = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>True when open chat may have older rows beyond the loaded newest-first window.</summary>
+    public bool CanLoadOlderHistory =>
+        SelectedContact != null
+        && !IsLoadingOlderHistory
+        && _hasMoreOlder.TryGetValue(SelectedContact.Id, out var more)
+        && more
+        && _fetchedNewestFirstCount.ContainsKey(SelectedContact.Id);
 
     /// <summary>1 id for self-chat; 2 ids for a pair (order does not matter to the API).</summary>
     public static Guid[] BuildConversationUserIds(Guid myUserId, Guid partnerUserId) =>
-        myUserId == partnerUserId
-            ? new[] { myUserId }
-            : new[] { myUserId, partnerUserId };
+        MessengerConversationScope.BuildConversationUserIds(myUserId, partnerUserId);
+
+    /// <summary>
+    /// Fetch the next older newest-first page (Skip = already fetched). Returns true when rows were merged.
+    /// </summary>
+    public async Task<bool> LoadOlderHistoryAsync()
+    {
+        if (SelectedContact == null || _authService.CurrentToken == null)
+            return false;
+        var partnerUserId = SelectedContact.Id;
+        if (!_hasMoreOlder.TryGetValue(partnerUserId, out var more) || !more)
+            return false;
+        if (!_fetchedNewestFirstCount.TryGetValue(partnerUserId, out var fetched))
+            return false;
+        if (System.Threading.Interlocked.CompareExchange(ref _loadOlderBusy, 1, 0) != 0)
+            return false;
+
+        IsLoadingOlderHistory = true;
+        var myUserId = _authService.CurrentToken.UserId;
+        var myStr = myUserId.ToString();
+        var isGroup = SelectedContact.IsGroup;
+        var chatSnapshot = SelectedContact;
+        var skip = MessengerMessageHistoryPage.NextOlderSkip(fetched);
+        try
+        {
+            using var loadCts = new CancellationTokenSource(MessengerChatLoad.InteractiveHttpTimeout);
+            var response = await MessengerChatLoad.AwaitWithinBudgetAsync(
+                _httpClient.PostAsJsonAsync(
+                    "api/Entities/GetEntities",
+                    BuildConversationHistoryContract(myUserId, chatSnapshot, skip, ConversationMessagePageSize),
+                    loadCts.Token),
+                loadCts.Token);
+            if (!response.IsSuccessStatusCode)
+                return false;
+            var all = await MessengerChatLoad.AwaitWithinBudgetAsync(
+                response.Content.ReadFromJsonAsync<List<GetEntitiesResult>>(cancellationToken: loadCts.Token),
+                loadCts.Token);
+            if (all == null)
+                return false;
+            if (SelectedContact?.Id != partnerUserId) return false;
+
+            var page = await MapConversationMessagesAsync(all, myUserId, myStr, chatSnapshot, loadCts.Token)
+                .ConfigureAwait(true);
+
+            if (SelectedContact?.Id != partnerUserId) return false;
+
+            _cachedMessages.TryGetValue(partnerUserId, out var previous);
+            // Prefer existing for overlaps (recent refresh already has newer delivery state).
+            var merged = MergeMessagePages(previous, page, preferIncoming: false);
+            merged = MergeInFlightLocalMessages(partnerUserId, merged);
+            _cachedMessages[partnerUserId] = merged;
+            _fetchedNewestFirstCount[partnerUserId] =
+                MessengerMessageHistoryPage.AfterOlderFetch(fetched, all.Count);
+            _hasMoreOlder[partnerUserId] = MessengerMessageHistoryPage.HasMoreOlder(all.Count);
+            OnPropertyChanged(nameof(CanLoadOlderHistory));
+            ShowMessages(merged);
+            PersistMessagesDiskAsap(myUserId, partnerUserId, merged, isGroup);
+            return page.Count > 0;
+        }
+        catch (Exception ex) when (MessengerChatLoad.ShouldClearLoadingOnFault(ex))
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            return false;
+        }
+        finally
+        {
+            IsLoadingOlderHistory = false;
+            System.Threading.Interlocked.Exchange(ref _loadOlderBusy, 0);
+            OnPropertyChanged(nameof(CanLoadOlderHistory));
+        }
+    }
 
     private async Task LoadMessagesCoreAsync()
     {
@@ -1126,6 +1301,8 @@ public partial class MessengerViewModel : ViewModelBase
         }
         var myUserId = _authService.CurrentToken.UserId;
         var partnerUserId = SelectedContact.Id;
+        var isGroup = SelectedContact.IsGroup;
+        var chatSnapshot = SelectedContact;
         var myStr = myUserId.ToString();
 
         using var loadCts = new CancellationTokenSource(MessengerChatLoad.InteractiveHttpTimeout);
@@ -1134,14 +1311,10 @@ public partial class MessengerViewModel : ViewModelBase
             try
             {
                 var response = await MessengerChatLoad.AwaitWithinBudgetAsync(
-                    _httpClient.PostAsJsonAsync("api/Entities/GetEntities", new GetEntitiesContract
-                    {
-                        ParentIds = new[] { SystemEntities.Message },
-                        IncludeValues = true,
-                        Skip = 0,
-                        Take = ConversationMessagePageSize,
-                        ConversationUserIds = BuildConversationUserIds(myUserId, partnerUserId)
-                    }, loadCts.Token),
+                    _httpClient.PostAsJsonAsync(
+                        "api/Entities/GetEntities",
+                        BuildConversationHistoryContract(myUserId, chatSnapshot, 0, ConversationMessagePageSize),
+                        loadCts.Token),
                     loadCts.Token);
                 if (!response.IsSuccessStatusCode)
                     return;
@@ -1153,48 +1326,32 @@ public partial class MessengerViewModel : ViewModelBase
                 // Contact may have changed while the request was in flight.
                 if (SelectedContact?.Id != partnerUserId) return;
 
-                var myLoginTask = GetUserLoginAsync(myUserId, loadCts.Token);
-                var partnerLoginTask = GetUserLoginAsync(partnerUserId, loadCts.Token);
-                await MessengerChatLoad.AwaitWithinBudgetAsync(
-                    Task.WhenAll(myLoginTask, partnerLoginTask),
-                    loadCts.Token);
-                var myLogin = await myLoginTask;
-                var partnerLogin = await partnerLoginTask;
-
-                var list = new List<MessageViewModel>();
-                foreach (var msg in all)
-                {
-                    if (msg.Values == null) continue;
-                    string? sender = null;
-                    foreach (var val in msg.Values)
-                    {
-                        if (val is EntityValue ev && ev.Type == "StringValue")
-                        {
-                            var s = ev.Value?.ToString();
-                            if (s != null && s.StartsWith("sender:", StringComparison.OrdinalIgnoreCase))
-                                sender = s.Substring(7);
-                        }
-                    }
-                    // Android may store GUIDs with different casing than Guid.ToString().
-                    var isFromMe = string.Equals(sender, myStr, StringComparison.OrdinalIgnoreCase);
-                    var vm = ParseMessage(msg, isFromMe, isFromMe ? myLogin : partnerLogin);
-                    if (vm != null) list.Add(vm);
-                }
+                var list = await MapConversationMessagesAsync(all, myUserId, myStr, chatSnapshot, loadCts.Token)
+                    .ConfigureAwait(true);
 
                 if (SelectedContact?.Id != partnerUserId) return;
+                _cachedMessages.TryGetValue(partnerUserId, out var previous);
+                // Recent page prefer: union keeps already-loaded older history across poll/refresh.
+                list = MergeMessagePages(previous, list, preferIncoming: true);
                 list = MergeInFlightLocalMessages(partnerUserId, list);
                 // Server returns newest-first; UI list is oldest→newest.
                 _cachedMessages[partnerUserId] = list
                     .OrderBy(x => x.Timestamp)
                     .ThenBy(x => x.EntityId)
                     .ToList();
+                _fetchedNewestFirstCount[partnerUserId] = MessengerMessageHistoryPage.AfterRecentFetch(
+                    _fetchedNewestFirstCount.GetValueOrDefault(partnerUserId),
+                    all.Count);
+                if (!_hasMoreOlder.ContainsKey(partnerUserId))
+                    _hasMoreOlder[partnerUserId] = MessengerMessageHistoryPage.HasMoreOlder(all.Count);
                 _loadedContacts.Add(partnerUserId);
+                OnPropertyChanged(nameof(CanLoadOlderHistory));
                 ShowMessages(_cachedMessages[partnerUserId]);
-                PersistMessagesDiskAsap(myUserId, partnerUserId, _cachedMessages[partnerUserId]);
+                PersistMessagesDiskAsap(myUserId, partnerUserId, _cachedMessages[partnerUserId], isGroup);
                 StatusText = null;
                 // Receipts / realtime must not keep Chat loading past interactive paint.
                 IsChatLoading = false;
-                await MarkOpenChatReadAsync(partnerUserId, _cachedMessages[partnerUserId]);
+                await MarkOpenChatReadAsync(partnerUserId, _cachedMessages[partnerUserId], isGroup);
             }
             catch (Exception ex) when (ApiExceptionHelper.IsExpectedConnectivityFailure(ex))
             {
@@ -1215,7 +1372,71 @@ public partial class MessengerViewModel : ViewModelBase
         }
     }
 
-    private static MessageViewModel? ParseMessage(GetEntitiesResult message, bool isFromMe, string senderName)
+    private MessageViewModel? TryParseConversationMessage(
+        GetEntitiesResult msg,
+        string myUserIdStr,
+        string myLogin,
+        string partnerLogin)
+    {
+        if (msg.Values == null) return null;
+        string? sender = null;
+        foreach (var val in msg.Values)
+        {
+            if (val is EntityValue ev && ev.Type == "StringValue")
+            {
+                var s = ev.Value?.ToString();
+                if (s != null && s.StartsWith("sender:", StringComparison.OrdinalIgnoreCase))
+                    sender = s.Substring(7);
+            }
+        }
+        // Android may store GUIDs with different casing than Guid.ToString().
+        // NFR-API-MSG-MED1 FE gate: sender: OR UserWhoCreatedId.
+        var isFromMe = string.Equals(sender, myUserIdStr, StringComparison.OrdinalIgnoreCase)
+                       || (msg.UserWhoCreatedId is Guid created
+                           && Guid.TryParse(myUserIdStr, out var me)
+                           && created == me);
+        return ParseMessage(msg, isFromMe, isFromMe ? myLogin : partnerLogin);
+    }
+
+    /// <summary>
+    /// Union message pages by EntityId. When <paramref name="preferIncoming"/> is true, overlapping
+    /// ids take the incoming row (recent refresh); otherwise existing wins (older-page merge).
+    /// </summary>
+    public static List<MessageViewModel> MergeMessagePages(
+        IReadOnlyList<MessageViewModel>? existing,
+        IReadOnlyList<MessageViewModel>? incoming,
+        bool preferIncoming)
+    {
+        var map = new Dictionary<Guid, MessageViewModel>();
+        void AddRange(IReadOnlyList<MessageViewModel>? source, bool overwrite)
+        {
+            if (source == null) return;
+            foreach (var m in source)
+            {
+                if (m.IsDateSeparator || m.EntityId == Guid.Empty) continue;
+                if (overwrite || !map.ContainsKey(m.EntityId))
+                    map[m.EntityId] = m;
+            }
+        }
+
+        if (preferIncoming)
+        {
+            AddRange(existing, overwrite: true);
+            AddRange(incoming, overwrite: true);
+        }
+        else
+        {
+            AddRange(incoming, overwrite: true);
+            AddRange(existing, overwrite: true);
+        }
+
+        return map.Values
+            .OrderBy(x => x.Timestamp)
+            .ThenBy(x => x.EntityId)
+            .ToList();
+    }
+
+    private MessageViewModel? ParseMessage(GetEntitiesResult message, bool isFromMe, string senderName)
     {
         if (message.Values == null) return null;
         var stringValues = new List<string?>();
@@ -1238,9 +1459,12 @@ public partial class MessengerViewModel : ViewModelBase
             }
         }
 
+        var isDeleted = MessageStringValues.IsDeleted(stringValues);
+        var isEdited = MessageStringValues.IsEdited(stringValues);
         var (text, attachmentIds) = MessageStringValues.Parse(stringValues);
         // Attachment-only messages: keep row when ids present so GUID never becomes body elsewhere.
-        if (string.IsNullOrWhiteSpace(text) && attachmentIds.Count == 0) return null;
+        // M15 soft tombstone: keep row even when body cleared (stable Message id).
+        if (!isDeleted && string.IsNullOrWhiteSpace(text) && attachmentIds.Count == 0) return null;
 
         // Prefer entity CreationTime: server stores full precision (seconds + milliseconds).
         // DateTime string values are often culture-formatted without fractional seconds.
@@ -1261,11 +1485,16 @@ public partial class MessengerViewModel : ViewModelBase
         return new MessageViewModel
         {
             EntityId = message.Id,
-            Text = text,
+            Text = isDeleted ? string.Empty : text,
             AttachmentIds = attachmentIds,
             Timestamp = stamp,
             IsFromMe = isFromMe,
             SenderName = senderName,
+            IsDeleted = isDeleted,
+            IsEdited = isEdited && !isDeleted,
+            DeletedTombstoneText = isDeleted
+                ? ShareAccountStrings.MessageDeletedTombstone(_uiLanguage)
+                : null,
             DeliveryStatus = isFromMe
                 ? (isRead ? MessageDeliveryStatus.Read : MessageDeliveryStatus.Sent)
                 : MessageDeliveryStatus.Sent
@@ -1327,8 +1556,12 @@ public partial class MessengerViewModel : ViewModelBase
 public class Contact : ViewModelBase
 {
     private int _unreadCount;
+    /// <summary>Peer user id or ConversationGroupId (CHATS1 XOR — see <see cref="IsGroup"/>).</summary>
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
+
+    /// <summary>True when <see cref="Id"/> is a ConversationGroupId (MGC1), not a partner user.</summary>
+    public bool IsGroup { get; set; }
 
     public int UnreadCount
     {
@@ -1363,6 +1596,9 @@ public class MessageViewModel : ViewModelBase
     private double _uploadProgress;
     private string? _statusLine;
     private bool _attachmentsBound;
+    private bool _isDeleted;
+    private bool _isEdited;
+    private string? _deletedTombstoneText;
     public Guid EntityId { get; set; }
     public string Text { get; set; } = string.Empty;
     public IReadOnlyList<Guid> AttachmentIds { get; set; } = Array.Empty<Guid>();
@@ -1374,11 +1610,59 @@ public class MessageViewModel : ViewModelBase
     public string TimeLabel { get; set; } = string.Empty;
     public string DayLabel { get; set; } = string.Empty;
 
+    /// <summary>M15 soft tombstone (<c>status:deleted</c>) — hide body/attachment chrome.</summary>
+    public bool IsDeleted
+    {
+        get => _isDeleted;
+        set
+        {
+            if (_isDeleted == value) return;
+            _isDeleted = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasAttachments));
+            OnPropertyChanged(nameof(HasCaption));
+            OnPropertyChanged(nameof(ShowCaptionText));
+            OnPropertyChanged(nameof(ShowDeletedTombstone));
+            OnPropertyChanged(nameof(ShowEditedMarker));
+        }
+    }
+
+    /// <summary>M15 durable <c>edited:</c> marker present (and not deleted).</summary>
+    public bool IsEdited
+    {
+        get => _isEdited;
+        set
+        {
+            if (_isEdited == value) return;
+            _isEdited = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ShowEditedMarker));
+        }
+    }
+
+    public string? DeletedTombstoneText
+    {
+        get => _deletedTombstoneText;
+        set
+        {
+            if (_deletedTombstoneText == value) return;
+            _deletedTombstoneText = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ShowDeletedTombstone));
+        }
+    }
+
+    public bool ShowDeletedTombstone => IsDeleted && !IsDateSeparator;
+    public bool ShowEditedMarker => IsEdited && !IsDeleted && !IsDateSeparator;
+
     /// <summary>Local file paths for retry (in-memory only; not restored after restart).</summary>
     public List<PendingAttachmentDraft> PendingLocalAttachments { get; set; } = new();
 
     /// <summary>Partner user id for this outgoing bubble (retry / cancel / queue).</summary>
     public Guid PartnerUserId { get; set; }
+
+    /// <summary>Group conversation id for MGC1 outgoing bubble. Empty when 1:1 peer.</summary>
+    public Guid ConversationGroupId { get; set; }
 
     /// <summary>M8 — visible unfurl cards (403s never appear here).</summary>
     public ObservableCollection<MessageUnfurlCardViewModel> UnfurlCards { get; } = new();
@@ -1388,8 +1672,11 @@ public class MessageViewModel : ViewModelBase
 
     public void NotifyUnfurlCardsChanged() => OnPropertyChanged(nameof(HasUnfurlCards));
 
-    public bool HasCaption => !string.IsNullOrWhiteSpace(Text);
-    public bool HasAttachments => Attachments.Count > 0 || AttachmentIds.Count > 0 || PendingLocalAttachments.Count > 0;
+    public bool HasCaption => !IsDeleted && !string.IsNullOrWhiteSpace(Text);
+    /// <summary>M15: deleted bubbles keep AttachmentIds for graph honesty but never render chrome.</summary>
+    public bool HasAttachments =>
+        !IsDeleted
+        && (Attachments.Count > 0 || AttachmentIds.Count > 0 || PendingLocalAttachments.Count > 0);
     public bool ShowCaptionText => HasCaption;
     public bool AttachmentsBound
     {

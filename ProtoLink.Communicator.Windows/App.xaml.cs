@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using ProtoLink.Communicator.Windows.Dialogs;
 using ProtoLink.Communicator.Windows.Logging;
 using ProtoLink.Communicator.Windows.Services;
+using ProtoLink.Communicator.Windows.Utilities;
 
 namespace ProtoLink.Communicator.Windows;
 
@@ -31,6 +32,8 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        CommunicatorCleanExit.BeginShutdown();
+        MessengerToastNotifier.Unregister();
         LoggerFactory?.Dispose();
         base.OnExit(e);
     }
@@ -41,6 +44,12 @@ public partial class App : System.Windows.Application
         {
             var logger = LoggerFactory.CreateLogger<App>();
             logger.LogError(e.Exception, "Unhandled UI exception");
+
+            if (CommunicatorCleanExit.ShouldSuppressErrorUi)
+            {
+                e.Handled = true;
+                return;
+            }
 
             var text = BuildExceptionText("UNHANDLED UI EXCEPTION", e.Exception);
             ErrorDetailDialog.Show("Error", text);
@@ -117,7 +126,8 @@ public partial class App : System.Windows.Application
             var logger = LoggerFactory.CreateLogger<App>();
             logger.LogError(e.Exception, "Unobserved task exception");
 
-            if (ApiExceptionHelper.IndicatesUnauthorizedHttp(e.Exception)
+            if (CommunicatorCleanExit.ShouldSuppressErrorUi
+                || ApiExceptionHelper.IndicatesUnauthorizedHttp(e.Exception)
                 || ApiExceptionHelper.IsExpectedConnectivityFailure(e.Exception)
                 || ApiExceptionHelper.IsHttpStreamAlreadyConsumedFailure(e.Exception)
                 || ApiExceptionHelper.IsCancellationTokenDisposedFailure(e.Exception))
@@ -143,11 +153,14 @@ public partial class App : System.Windows.Application
         }
         catch
         {
-            System.Windows.MessageBox.Show(
-                $"An unobserved task exception occurred:\n\n{e.Exception}",
-                "Background task error",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            if (!CommunicatorCleanExit.ShouldSuppressErrorUi)
+            {
+                System.Windows.MessageBox.Show(
+                    $"An unobserved task exception occurred:\n\n{e.Exception}",
+                    "Background task error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
         }
 
         // Mark as observed so it doesn't crash the process on finalizer

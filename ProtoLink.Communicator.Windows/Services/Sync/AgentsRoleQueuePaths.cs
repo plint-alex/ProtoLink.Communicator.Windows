@@ -92,8 +92,8 @@ internal static class AgentsRoleQueuePaths
         MatchesOpenQueueOrAgentsRolesAncestor(relativePath);
 
     /// <summary>
-    /// True for Agents ancestors and for role queues
-    /// (<c>…/Agents/roles/&lt;role&gt;/{todo,progress,hold,done}</c>) or mailbox queues
+    /// True for Agents ancestors, the entire <c>…/Agents/roles/**</c> tree (queues +
+    /// instructions/_shared — not only open queues), or mailbox queues
     /// (<c>…/Agents/inbox|outbox/{todo,done}</c>) and their descendants.
     /// </summary>
     internal static bool MatchesOpenQueueOrAgentsRolesAncestor(string relativePath)
@@ -109,11 +109,11 @@ internal static class AgentsRoleQueuePaths
 
             if (parts[i + 1].Equals("roles", StringComparison.OrdinalIgnoreCase))
             {
-                if (i + 2 >= parts.Length)
-                    return true;
-                if (i + 3 >= parts.Length)
-                    return true;
-                return IsForceExcludedQueue(parts[i + 3]);
+                // Agents/roles and ALL descendants (queues, instructions, _shared, …).
+                // Role parents were already excluded while same-named leaves like
+                // …/roles/<role>/instructions leaked into ApplyLocal, hoisted under the map
+                // root, and SameNamedCloudSibling collapsed RemoteIds (tip 1.1.26 Soft Ready).
+                return true;
             }
 
             if (IsMailboxRoot(parts[i + 1]))

@@ -191,6 +191,56 @@ public class CloudFolderDeleteTests
     }
 
     [Fact]
+    public void IsUiComplete_RequiresApiAndLocalPurge_NotSoftReady()
+    {
+        Assert.False(CloudFolderDelete.IsUiComplete(apiSucceeded: false, localKnownIdsPurged: true));
+        Assert.False(CloudFolderDelete.IsUiComplete(apiSucceeded: true, localKnownIdsPurged: false));
+        Assert.True(CloudFolderDelete.IsUiComplete(apiSucceeded: true, localKnownIdsPurged: true));
+        Assert.Equal("Deleted", CloudFolderDelete.DeletedStatus);
+
+        Assert.True(CloudFolderDelete.IsBackgroundAfterUiComplete("CancelAndWaitIdle"));
+        Assert.True(CloudFolderDelete.IsBackgroundAfterUiComplete("DeleteLocalMirror"));
+        Assert.True(CloudFolderDelete.IsBackgroundAfterUiComplete("LoadCurrent"));
+        Assert.True(CloudFolderDelete.IsBackgroundAfterUiComplete("SoftReady"));
+        Assert.True(CloudFolderDelete.IsBackgroundAfterUiComplete("RefreshFolderTree"));
+        Assert.False(CloudFolderDelete.IsBackgroundAfterUiComplete("DeleteEntity"));
+    }
+
+    [Fact]
+    public async Task OptimisticPurgePath_DeleteEntityThenLocalCollect_BeforeBackground()
+    {
+        // Contract: Api once → collect known ids for purge → chrome Done; Soft Ready not on critical path.
+        var root = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        var file1 = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+        var sub = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        var phases = new List<string>();
+        var deleted = new HashSet<Guid>();
+
+        phases.Add("DeleteEntity");
+        await CloudFolderDelete.DeleteSingleRootAsync(root, _ => Task.CompletedTask, deleted);
+        Assert.Contains(root, deleted);
+
+        var tree = new Dictionary<Guid, List<CloudFolderDelete.ChildRef>>
+        {
+            [root] =
+            [
+                new(file1, CloudEntityCodes.CloudFile),
+                new(sub, CloudEntityCodes.CloudFolder),
+            ],
+        };
+        CloudFolderDelete.CollectKnownSubtreeIds(
+            root,
+            id => tree.TryGetValue(id, out var kids) ? kids : Array.Empty<CloudFolderDelete.ChildRef>(),
+            deleted);
+        phases.Add("LocalPurge");
+        Assert.True(CloudFolderDelete.IsUiComplete(apiSucceeded: true, localKnownIdsPurged: deleted.Count >= 2));
+
+        phases.Add("SoftReady");
+        Assert.True(CloudFolderDelete.IsBackgroundAfterUiComplete(phases[^1]));
+        Assert.Equal(new[] { "DeleteEntity", "LocalPurge", "SoftReady" }, phases);
+    }
+
+    [Fact]
     public void RemoveByRemoteIds_DropsSoftReadyChildren()
     {
         var dir = Path.Combine(Path.GetTempPath(), "ProtoLinkTests", "cfd-meta-" + Guid.NewGuid().ToString("N"));

@@ -6,12 +6,34 @@ namespace ProtoLink.Communicator.Windows.Services;
 /// E10 Cloud folder delete — production path is <strong>single-root</strong>
 /// <c>DeleteEntity</c> (Api cascade soft-hides the Cloud subtree). Local Soft Ready /
 /// listing meta / tombstones are purged from <em>known UI/cache</em> ids — never via
-/// extra DeleteEntity RTTs. Recursive helper remains for offline unit tests only.
-/// Mirrors Android <c>CloudFolderDelete</c>.
+/// extra DeleteEntity RTTs. After Api success, chrome Done is optimistic local purge only
+/// (Soft Ready poll / full listing refresh / mapped-mirror IO are background).
+/// Recursive helper remains for offline unit tests only. Mirrors Android <c>CloudFolderDelete</c>.
 /// </summary>
 public static class CloudFolderDelete
 {
     public readonly record struct ChildRef(Guid Id, string? Code, Guid? TypeEntityId = null);
+
+    /// <summary>Quiet chrome after Api + local purge (Win EN; Android/web localize).</summary>
+    public const string DeletedStatus = "Deleted";
+
+    /// <summary>
+    /// UI treats delete complete when Api succeeded and known local ids are purged.
+    /// Soft Ready poll, GetEntities refresh, Sync idle, and mirror IO must not gate Done.
+    /// </summary>
+    public static bool IsUiComplete(bool apiSucceeded, bool localKnownIdsPurged) =>
+        apiSucceeded && localKnownIdsPurged;
+
+    /// <summary>
+    /// Work that may run after chrome Done (must not be awaited on the delete UI path).
+    /// </summary>
+    public static bool IsBackgroundAfterUiComplete(string work) =>
+        work is "CancelAndWaitIdle"
+            or "DeleteLocalMirror"
+            or "LoadCurrent"
+            or "RefreshFolderTree"
+            or "SoftReady"
+            or "HydrateListingValues";
 
     /// <summary>
     /// Production delete: one DeleteEntity on <paramref name="rootId"/>; Api cascade

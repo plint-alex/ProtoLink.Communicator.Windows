@@ -263,6 +263,7 @@ public partial class CloudViewModel
 
     private async Task DeleteCloudTreeAsync(CloudItemViewModel item, bool forAllShared)
     {
+        var backgroundStarted = false;
         try
         {
             if (!CanDeleteItem(item))
@@ -287,10 +288,9 @@ public partial class CloudViewModel
             _mappedSync.SuspendMappedRootWatchers();
             try
             {
-                // Release Sync file handles under parent maps before Directory.Delete (AT-CFD-6).
-                await _mappedSync.CancelAndWaitIdleAsync(TimeSpan.FromSeconds(8));
-
                 // Fail-closed: if this throws, do not pretend gone / purge as success.
+                // Do not await Sync idle / Soft Ready / LoadCurrent before chrome Done —
+                // those padded Win UI wall ~4× Api (1.0.134: 20.71s vs Api 4.8s).
                 if (forAllShared)
                 {
                     await _api.DeleteSharedForAllAsync(item.Id);
@@ -308,8 +308,7 @@ public partial class CloudViewModel
                 _shareRootCaptions.Remove(item.Id);
                 _shareRootCanWrite.Remove(item.Id);
 
-                // Soft Ready paints sync-meta children when GetEntities times out — purge so
-                // deleted ids cannot resurrect after a successful Cloud soft-hide (E10 regress).
+                // Optimistic local purge — Soft Ready must not resurrect (tombstones + meta).
                 _listingMetaStore.RemoveByRemoteIds(deletedIds);
                 _listingDiskCache.RemoveRemoteIds(deletedIds);
                 foreach (var id in deletedIds)
@@ -319,31 +318,68 @@ public partial class CloudViewModel
                 if (!string.IsNullOrWhiteSpace(localMirror))
                     PurgeCoveringParentMetaForMirror(localMirror);
 
-                // NFR-SYNC-1: mirror IO soft-fails; Cloud tree already deleted.
-                await MappedFolderIoGate.RunSyncAsync(() =>
-                    CloudMappingMirrorPaths.DeleteLocalMirror(item, localMirror));
-
-                if (!string.IsNullOrWhiteSpace(localMirror))
-                    Services.Sync.DeletedLocalMirrorTombstones.Remember(localMirror);
-
-                if (wasMappedRoot)
-                    RemoveMappingQuiet(item.Id);
-
                 Items.Remove(item);
                 _locations.Remove(item.Id);
                 if (CurrentEntity?.Id == item.Id && ListedFolderId is { } listedId && _locations.TryGetValue(listedId, out var folder))
                     CurrentEntity = folder.Entity;
+
+                // Chrome Done = Api success + local purge (IsUiComplete). Soft Ready / LoadCurrent background.
+                StatusText = CloudFolderDelete.DeletedStatus;
+
+                // Background: Sync idle + mirror (AT-CFD-6) + quiet refresh. Resume watchers there.
+                backgroundStarted = true;
+                _ = FinishDeleteBackgroundAsync(item, localMirror, wasMappedRoot);
             }
             finally
             {
-                _mappedSync.ResumeMappedRootWatchers();
+                if (!backgroundStarted)
+                    _mappedSync.ResumeMappedRootWatchers();
             }
-
-            await LoadCurrentAsync();
         }
         catch (Exception ex)
         {
             ReportCaughtException(ex);
+        }
+    }
+
+    /// <summary>
+    /// After chrome Done: release Sync handles, delete local mirror (NFR-SYNC-1), quiet refresh.
+    /// Must not gate UI Done (Soft Ready / tree hydrate stay off the confirm wall-clock).
+    /// </summary>
+    private async Task FinishDeleteBackgroundAsync(
+        CloudItemViewModel item,
+        string? localMirror,
+        bool wasMappedRoot)
+    {
+        try
+        {
+            // IsBackgroundAfterUiComplete: CancelAndWaitIdle / DeleteLocalMirror / LoadCurrent.
+            await _mappedSync.CancelAndWaitIdleAsync(TimeSpan.FromSeconds(8));
+
+            await MappedFolderIoGate.RunSyncAsync(() =>
+                CloudMappingMirrorPaths.DeleteLocalMirror(item, localMirror));
+
+            if (!string.IsNullOrWhiteSpace(localMirror))
+                Services.Sync.DeletedLocalMirrorTombstones.Remember(localMirror);
+
+            if (wasMappedRoot)
+            {
+                await System.Windows.Application.Current.Dispatcher.InvokeAsync(
+                    () => RemoveMappingQuiet(item.Id));
+            }
+
+            await System.Windows.Application.Current.Dispatcher.InvokeAsync(
+                () => LoadCurrentAsync(quiet: true));
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+            await System.Windows.Application.Current.Dispatcher.InvokeAsync(
+                () => ReportCaughtException(ex));
+        }
+        finally
+        {
+            _mappedSync.ResumeMappedRootWatchers();
         }
     }
 

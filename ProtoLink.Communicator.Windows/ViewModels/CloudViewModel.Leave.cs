@@ -136,5 +136,7 @@ public partial class CloudViewModel
             new CloudEntityRef(virtualId, CloudEntityKind.Folder, name, null),
             new[] { new CloudBreadcrumbEntry { Id = virtualId, Name = name } },
             pushHistory: true);
+        // E9h: Locations from compact tree → contents panel (Android afterOpenBrowseTarget).
+        EnterCompactContents();
     }
 }

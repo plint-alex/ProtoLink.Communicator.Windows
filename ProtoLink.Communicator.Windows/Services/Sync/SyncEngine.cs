@@ -512,26 +512,36 @@ public sealed partial class SyncEngine
                     // Path miss (synthetic skip / push with empty walk): match by name under parent.
                     var parentPathProbe = SyncPathUtil.ParentOf(a.Entry.RelativePath);
                     var parentPathNorm = SyncPathUtil.Normalize(parentPathProbe);
-                    var parentIdProbe = (pendingCreatesByPath.TryGetValue(parentPathNorm, out var pendingParentProbe)
-                            ? pendingParentProbe
-                            : ResolveParentId(mapping, parentPathProbe))
-                        ?? mapping.CloudFolderId;
+                    var parentResolvedProbe = pendingCreatesByPath.TryGetValue(
+                            parentPathNorm, out var pendingParentProbe)
+                        ? pendingParentProbe
+                        : ResolveParentId(mapping, parentPathProbe);
+                    var parentIdProbe = SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
+                        mapping.CloudFolderId, parentPathProbe, parentResolvedProbe);
+                    if (parentIdProbe == null)
+                    {
+                        System.Diagnostics.Debug.WriteLine(
+                            $"[Sync] skip name-match {path}: missing parent '{parentPathNorm}'");
+                        // Fall through without existingRemote — create path will also skip.
+                    }
+                    else
+                    {
                     var nameProbe = SyncPathUtil.NameOf(a.Entry.RelativePath);
                     RemoteEntryInfo? byName;
                     bool listingOk;
                     if (pendingCreatesByPath.ContainsKey(parentPathNorm)
-                        || pendingCreateIds.Contains(parentIdProbe))
+                        || pendingCreateIds.Contains(parentIdProbe.Value))
                     {
                         listingOk = true;
-                        byName = siblingCache.TryGetValue(parentIdProbe, out var kidsProbe)
+                        byName = siblingCache.TryGetValue(parentIdProbe.Value, out var kidsProbe)
                             ? SameNamedCloudSibling.PreferExisting(
-                                parentIdProbe, nameProbe, a.Entry.IsFolder, kidsProbe)
+                                parentIdProbe.Value, nameProbe, a.Entry.IsFolder, kidsProbe)
                             : null;
                     }
                     else
                     {
                         (byName, listingOk) = await ResolveExistingSiblingAsync(
-                            parentIdProbe, nameProbe, a.Entry.IsFolder, remoteInMapping, siblingCache, ct);
+                            parentIdProbe.Value, nameProbe, a.Entry.IsFolder, remoteInMapping, siblingCache, ct);
                     }
                     if (byName != null)
                     {
@@ -546,9 +556,19 @@ public sealed partial class SyncEngine
                     {
                         // Push with empty walk: cannot prove absence — soft-fail (do not mint sibling).
                         System.Diagnostics.Debug.WriteLine(
-                            $"[Sync] skip create {path}: sibling listing failed under {parentIdProbe:D}");
+                            $"[Sync] skip create {path}: sibling listing failed under {parentIdProbe.Value:D}");
                         continue;
                     }
+                    }
+                }
+
+                if (existingRemote != null
+                    && SyncMetaRemoteIdUniqueness.WouldCollapse(
+                        _store.GetAll(mapping.Id), mapping.Id, path, existingRemote.Entry.Id))
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[Sync] skip adopt {path}: RemoteId {existingRemote.Entry.Id:D} already backs another path");
+                    existingRemote = null;
                 }
 
                 if (existingRemote != null)
@@ -660,10 +680,19 @@ public sealed partial class SyncEngine
                 }
                 var parentPath = SyncPathUtil.ParentOf(a.Entry.RelativePath);
                 // Overlay: parent may be a same-pass buffered create (TempId not yet on server).
-                var parentId = (pendingCreatesByPath.TryGetValue(SyncPathUtil.Normalize(parentPath), out var pendingParent)
-                        ? pendingParent
-                        : ResolveParentId(mapping, parentPath))
-                    ?? mapping.CloudFolderId;
+                var parentResolved = pendingCreatesByPath.TryGetValue(
+                        SyncPathUtil.Normalize(parentPath), out var pendingParent)
+                    ? pendingParent
+                    : ResolveParentId(mapping, parentPath);
+                var parentId = SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
+                    mapping.CloudFolderId, parentPath, parentResolved);
+                if (parentId == null)
+                {
+                    // Missing parent meta — do not hoist under map root (same-name leaf RemoteId collapse).
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[Sync] skip create {path}: missing parent '{parentPath}'");
+                    continue;
+                }
                 var addName = SyncPathUtil.NameOf(a.Entry.RelativePath);
                 var addFull = addFullProbe;
                 // Final match-before-create (cache may have been filled by earlier Adds).
@@ -671,23 +700,34 @@ public sealed partial class SyncEngine
                 RemoteEntryInfo? reuse;
                 bool listingOkCreate;
                 if (pendingCreatesByPath.ContainsKey(SyncPathUtil.Normalize(parentPath))
-                    || pendingCreateIds.Contains(parentId))
+                    || pendingCreateIds.Contains(parentId.Value))
                 {
                     listingOkCreate = true;
-                    reuse = siblingCache.TryGetValue(parentId, out var kids)
-                        ? SameNamedCloudSibling.PreferExisting(parentId, addName, a.Entry.IsFolder, kids)
+                    reuse = siblingCache.TryGetValue(parentId.Value, out var kids)
+                        ? SameNamedCloudSibling.PreferExisting(parentId.Value, addName, a.Entry.IsFolder, kids)
                         : null;
                 }
                 else
                 {
                     (reuse, listingOkCreate) = await ResolveExistingSiblingAsync(
-                        parentId, addName, a.Entry.IsFolder, remoteInMapping, siblingCache, ct);
+                        parentId.Value, addName, a.Entry.IsFolder, remoteInMapping, siblingCache, ct);
                 }
                 if (reuse == null && !listingOkCreate)
                 {
                     System.Diagnostics.Debug.WriteLine(
-                        $"[Sync] skip create {path}: sibling listing failed under {parentId:D}");
+                        $"[Sync] skip create {path}: sibling listing failed under {parentId.Value:D}");
                     continue;
+                }
+                if (reuse != null)
+                {
+                    var id = reuse.Id;
+                    if (SyncMetaRemoteIdUniqueness.WouldCollapse(
+                            _store.GetAll(mapping.Id), mapping.Id, path, id))
+                    {
+                        System.Diagnostics.Debug.WriteLine(
+                            $"[Sync] skip reuse {path}: RemoteId {id:D} already backs another path");
+                        reuse = null;
+                    }
                 }
                 if (reuse != null)
                 {
@@ -719,7 +759,7 @@ public sealed partial class SyncEngine
                     {
                         MappingId = mapping.Id,
                         RemoteId = id,
-                        ParentRemoteId = parentId,
+                        ParentRemoteId = parentId.Value,
                         RelativePath = SyncPathUtil.Normalize(a.Entry.RelativePath),
                         IsFolder = a.Entry.IsFolder,
                         SizeBytes = a.Entry.SizeBytes,
@@ -745,11 +785,11 @@ public sealed partial class SyncEngine
                 var tempId = Guid.NewGuid();
                 var code = a.Entry.IsFolder ? CloudEntityCodes.CloudFolder : CloudEntityCodes.CloudFile;
                 pendingCreates.Add(new PendingLocalCreate(
-                    tempId, code, parentId, addName, path, addFull, a.Entry.IsFolder, a.Entry.SizeBytes,
+                    tempId, code, parentId.Value, addName, path, addFull, a.Entry.IsFolder, a.Entry.SizeBytes,
                     a.Entry.ContentHash));
                 pendingCreatesByPath[path] = tempId;
                 pendingCreateIds.Add(tempId);
-                RememberSibling(siblingCache, parentId, tempId, addName, isFolder: a.Entry.IsFolder);
+                RememberSibling(siblingCache, parentId.Value, tempId, addName, isFolder: a.Entry.IsFolder);
             }
             catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
             {
@@ -1298,6 +1338,12 @@ public sealed partial class SyncEngine
             ids = [id];
         }
 
+        if (CloudInteractiveListing.HasDuplicateIds(ids))
+        {
+            throw new InvalidOperationException(
+                "AddEntities returned duplicate ids — refusing collapsed sync-meta write.");
+        }
+
         var applied = 0;
         for (var i = 0; i < pending.Count; i++)
         {
@@ -1306,6 +1352,14 @@ public sealed partial class SyncEngine
             var id = ids[i];
             try
             {
+                if (SyncMetaRemoteIdUniqueness.WouldCollapse(
+                        _store.GetAll(mapping.Id), mapping.Id, p.RelativePath, id))
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[Sync] skip flush {p.RelativePath}: RemoteId {id:D} already backs another path");
+                    continue;
+                }
+
                 if (!p.IsFolder)
                 {
                     if (!File.Exists(p.FullPath))
@@ -1374,7 +1428,14 @@ public sealed partial class SyncEngine
             ct.ThrowIfCancellationRequested();
             var path = SyncPathUtil.Normalize(entry.RelativePath);
             var parentPath = SyncPathUtil.ParentOf(path);
-            var parentId = ResolveParentId(mapping, parentPath) ?? mapping.CloudFolderId;
+            var parentId = SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
+                mapping.CloudFolderId, parentPath, ResolveParentId(mapping, parentPath));
+            if (parentId == null)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[Sync] ForcePush skip {path}: missing parent '{parentPath}'");
+                continue;
+            }
             var name = SyncPathUtil.NameOf(path);
             var existing = _store.GetAll(mapping.Id)
                 .FirstOrDefault(i => SyncPathUtil.Normalize(i.RelativePath) == path);
@@ -1383,17 +1444,28 @@ public sealed partial class SyncEngine
             {
                 if (existing != null) continue;
                 var (reuseFolder, folderListingOk) = await ResolveExistingSiblingAsync(
-                    parentId, name, isFolder: true, emptyWalk, siblingCache, ct);
+                    parentId.Value, name, isFolder: true, emptyWalk, siblingCache, ct);
                 if (reuseFolder == null && !folderListingOk) continue;
+                if (reuseFolder != null
+                    && SyncMetaRemoteIdUniqueness.WouldCollapse(
+                        _store.GetAll(mapping.Id), mapping.Id, path, reuseFolder.Id))
+                    reuseFolder = null;
                 var id = reuseFolder?.Id
-                    ?? await _api.AddEntityAsync(CloudEntityCodes.CloudFolder, new[] { parentId }, name);
+                    ?? await _api.AddEntityAsync(CloudEntityCodes.CloudFolder, new[] { parentId.Value }, name);
                 if (reuseFolder == null)
-                    RememberSibling(siblingCache, parentId, id, name, isFolder: true);
+                    RememberSibling(siblingCache, parentId.Value, id, name, isFolder: true);
+                if (SyncMetaRemoteIdUniqueness.WouldCollapse(
+                        _store.GetAll(mapping.Id), mapping.Id, path, id))
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[Sync] ForcePush skip folder {path}: RemoteId {id:D} already backs another path");
+                    continue;
+                }
                 _store.Upsert(new SyncItemMeta
                 {
                     MappingId = mapping.Id,
                     RemoteId = id,
-                    ParentRemoteId = parentId,
+                    ParentRemoteId = parentId.Value,
                     RelativePath = path,
                     IsFolder = true,
                     SizeBytes = 0,
@@ -1423,9 +1495,13 @@ public sealed partial class SyncEngine
                 else
                 {
                     var (reuseFile, fileListingOk) = await ResolveExistingSiblingAsync(
-                        parentId, name, isFolder: false, emptyWalk, siblingCache, ct);
+                        parentId.Value, name, isFolder: false, emptyWalk, siblingCache, ct);
                     if (reuseFile == null && !fileListingOk)
                         continue;
+                    if (reuseFile != null
+                        && SyncMetaRemoteIdUniqueness.WouldCollapse(
+                            _store.GetAll(mapping.Id), mapping.Id, path, reuseFile.Id))
+                        reuseFile = null;
                     if (reuseFile != null)
                     {
                         remoteId = reuseFile.Id;
@@ -1434,18 +1510,27 @@ public sealed partial class SyncEngine
                     }
                     else
                     {
-                        remoteId = await _api.AddEntityAsync(CloudEntityCodes.CloudFile, new[] { parentId }, name);
+                        remoteId = await _api.AddEntityAsync(
+                            CloudEntityCodes.CloudFile, new[] { parentId.Value }, name);
                         await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(full, ct);
                         await _api.AddFileAsync(remoteId, name, content, MimeTypes.GetMimeType(name));
-                        RememberSibling(siblingCache, parentId, remoteId, name, isFolder: false);
+                        RememberSibling(siblingCache, parentId.Value, remoteId, name, isFolder: false);
                     }
+                }
+
+                if (SyncMetaRemoteIdUniqueness.WouldCollapse(
+                        _store.GetAll(mapping.Id), mapping.Id, path, remoteId))
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[Sync] ForcePush skip file {path}: RemoteId {remoteId:D} already backs another path");
+                    continue;
                 }
 
                 _store.Upsert(new SyncItemMeta
                 {
                     MappingId = mapping.Id,
                     RemoteId = remoteId,
-                    ParentRemoteId = parentId,
+                    ParentRemoteId = parentId.Value,
                     RelativePath = path,
                     IsFolder = false,
                     SizeBytes = len,

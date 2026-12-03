@@ -31,8 +31,11 @@ public partial class MainWindow : Window
     private System.Windows.Controls.Panel? _tabToolbarPanel;
     private bool _developerToolsOpen;
     private bool _authTabRedirecting;
+    private int _previousMainTabIndex;
     private int _realtimeRefreshBusy;
     private int _realtimeRefreshPending;
+    private string? _pendingLoginRequiredBanner;
+    private string? _pendingLoginRequiredTitle;
 
     public MainWindow()
     {
@@ -49,8 +52,11 @@ public partial class MainWindow : Window
         }) { BaseAddress = new Uri(settings.ApiBaseAddress) };
         _authService = new AuthService(_httpClient, _tokenService, App.LoggerFactory.CreateLogger<AuthService>());
         _realtime.RefreshRequested += OnRealtimeRefreshRequested;
+        MessengerToastNotifier.EnsureRegistered();
+        MessengerToastNotifier.OpenConversationRequested += OnMessengerToastOpenConversation;
         // Cold start: signed-in → Messenger main tab; unsigned → Notes (#messenger-startup-priority).
         MainTabControl.SelectedIndex = AuthShellGate.ResolveInitialTab(_authService.IsAuthenticated);
+        _previousMainTabIndex = MainTabControl.SelectedIndex;
         ShowMessengerContent();
         UpdateAuthGate();
         _syncStore = new SyncMappingStore(App.LoggerFactory.CreateLogger<SyncMappingStore>());
@@ -100,7 +106,7 @@ public partial class MainWindow : Window
             _tokenService,
             App.LoggerFactory.CreateLogger<AuthHandler>(),
             OnApiUnauthorized,
-            () => _authService.RefreshTokenAsync());
+            () => _authService.RefreshTokenOutcomeAsync());
 
     private static DevToolsLoggingHandler WrapWithDevToolsLogging(HttpClientHandler inner)
         => new DevToolsLoggingHandler(inner);
@@ -113,9 +119,24 @@ public partial class MainWindow : Window
         SetDeveloperToolsVisible(!_developerToolsOpen);
     }
 
+    private void OnMessengerToastOpenConversation(Guid conversationId, bool isGroup)
+    {
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (!_authService.IsAuthenticated) return;
+            MainTabControl.SelectedIndex = AuthShellGate.SignedInDefaultTabIndex;
+            if (_messengerViewModel == null)
+                ShowMessengerContent();
+            _messengerViewModel?.TryOpenConversation(conversationId, isGroup);
+            if (WindowState == WindowState.Minimized)
+                WindowState = WindowState.Normal;
+            Activate();
+        });
+    }
+
     private void Window_Activated(object sender, EventArgs e)
     {
-        if (_messengerViewModel != null)
+        if (_messengerViewModel != null && WindowState != WindowState.Minimized)
             _messengerViewModel.IsAppForeground = true;
         // AT-N12: restore Notes airspace Popups that still have desired-open state.
         _notesView.ResumeAirspacePopupsForForeground();
@@ -128,10 +149,31 @@ public partial class MainWindow : Window
         // AT-N12 / E5b: close Popup HWNDs so Folder files / format bar / Share sheet
         // do not stay desktop-topmost over other apps.
         _notesView.SuspendAirspacePopupsForBackground();
+        // NBS1 AT-NBS-3: Alt-Tab / OS leave while Notes has unsaved/pending work → flush.
+        _ = _notesView.FlushUnsavedWorkAsync();
+    }
+
+    private void Window_StateChanged(object sender, EventArgs e)
+    {
+        // Minimize often keeps Activated=true until focus moves — treat Minimized / Win32 iconic
+        // as background so AT-UN-4 toast gate sees !IsAppForeground while in the taskbar.
+        if (_messengerViewModel == null) return;
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+            _messengerViewModel.IsAppForeground = MessengerAppForeground.IsForegroundHwnd(hwnd);
+        else if (WindowState == WindowState.Minimized)
+            _messengerViewModel.IsAppForeground = false;
+        else if (IsActive)
+            _messengerViewModel.IsAppForeground = true;
+        // Soft re-bind only when the hub already dropped — never Disconnect a live socket on minimize
+        // (ConnectAsync tears down first; that was a SIGNALR_LIVE_NO_HANDLER risk).
+        if (!_realtime.IsConnected)
+            _ = EnsureRealtimeConnectedAsync();
     }
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        CommunicatorCleanExit.BeginShutdown();
         try
         {
             _cloudViewModel?.StopAutoSync();
@@ -141,13 +183,35 @@ public partial class MainWindow : Window
                 if (child is CloudView cloud)
                     cloud.ShutdownForAppExit();
             }
-            _ = _realtime.DisconnectAsync();
+
+            _messengerViewModel?.SyncBackgroundUnreadWatch(false);
+            MessengerToastNotifier.Unregister();
+
+            // Bounded wait — fire-and-forget DisconnectAsync can leave the process pumping.
+            try
+            {
+                if (!_realtime.DisconnectAsync().Wait(CommunicatorCleanExit.RealtimeDisconnectTimeout))
+                    _logger.LogWarning("SignalR disconnect timed out during exit");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "SignalR disconnect failed during exit");
+            }
+
             TaskbarUnreadBadge.Apply(this, 0);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Shutdown cleanup failed");
         }
+    }
+
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        if (!CommunicatorCleanExit.MustForceApplicationShutdownAfterMainClosed)
+            return;
+        // OnLastWindowClose can miss modeless ErrorDetailDialog / toast-activated leftovers → zombie.
+        CommunicatorCleanExit.CloseLeftoverWindowsAndShutdown();
     }
 
     private void SetDeveloperToolsVisible(bool visible)
@@ -174,6 +238,17 @@ public partial class MainWindow : Window
 
     private void OnApiUnauthorized()
     {
+        // Defense in depth: never ClearToken during exit (zombie/hang races wiped sessions
+        // and made Messenger/Cloud → Settings look like a nav bug).
+        if (!AuthSessionDurability.ShouldClearSessionOnUnauthorized(
+                CommunicatorCleanExit.IsShuttingDown, TokenRefreshOutcome.Rejected))
+        {
+            _logger.LogWarning(
+                "Skipping session clear during shutdown — preserving {Token}",
+                AuthSessionDurability.TokenFileName);
+            return;
+        }
+
         _authService.Logout();
         lock (_unauthorizedLock)
         {
@@ -220,7 +295,7 @@ public partial class MainWindow : Window
                 Dispatcher.InvokeAsync(() =>
                     ProtoLink.Communicator.Windows.Dialogs.ErrorDetailDialog.Show("Sync error", ex));
             },
-            OpenSettingsForLogin,
+            () => OpenSettingsForLogin(),
             () =>
             {
                 _notesViewModel?.RefreshTree();
@@ -247,10 +322,16 @@ public partial class MainWindow : Window
         _notesViewModel.RefreshMapToCloudNudge();
     }
 
-    private void OpenSettingsForLogin()
+    private void OpenSettingsForLogin(string? loginRequiredBanner = null, string? loginRequiredTitle = null)
     {
-        if (!_authService.IsAuthenticated)
-            Settings_Click(this, new RoutedEventArgs());
+        if (_authService.IsAuthenticated)
+            return;
+
+        _pendingLoginRequiredBanner = loginRequiredBanner
+            ?? AuthShellGate.LoginRequiredMessageForTab(AuthShellGate.MessengerTabIndex);
+        _pendingLoginRequiredTitle = loginRequiredTitle
+            ?? AuthShellGate.LoginRequiredSettingsTitle;
+        Settings_Click(this, new RoutedEventArgs());
     }
 
     private void MainTabControl_Loaded(object sender, RoutedEventArgs e)
@@ -267,21 +348,32 @@ public partial class MainWindow : Window
                 if (_authTabRedirecting)
                     return;
 
+                // NBS1 AT-NBS-2: leaving Notes surface flushes dirty/pending HTML first.
+                if (_previousMainTabIndex == AuthShellGate.NotesTabIndex
+                    && MainTabControl.SelectedIndex != AuthShellGate.NotesTabIndex)
+                    _ = _notesView.FlushUnsavedWorkAsync();
+
                 // Notes-without-login: Messenger/Cloud stay login-gated.
-                if (AuthShellGate.ShouldPromptLoginForTab(
-                        _authService.IsAuthenticated, MainTabControl.SelectedIndex))
+                // Signed-in: never open Settings here (AuthShellGate.ShouldOpenSettingsForLogin).
+                var requestedTab = MainTabControl.SelectedIndex;
+                if (AuthShellGate.ShouldOpenSettingsForLogin(
+                        _authService.IsAuthenticated, requestedTab))
                 {
                     _authTabRedirecting = true;
                     try
                     {
-                        MainTabControl.SelectedIndex = AuthShellGate.UnsignedDefaultTabIndex;
+                        MainTabControl.SelectedIndex = AuthShellGate.ResolveTabAfterLoginGate(
+                            _authService.IsAuthenticated, requestedTab);
                     }
                     finally
                     {
                         _authTabRedirecting = false;
                     }
-                    OpenSettingsForLogin();
+                    OpenSettingsForLogin(
+                        AuthShellGate.LoginRequiredMessageForTab(requestedTab),
+                        AuthShellGate.LoginRequiredSettingsTitle);
                     UpdateTabToolbar(toolbarPanel);
+                    _previousMainTabIndex = MainTabControl.SelectedIndex;
                     _notesView.ActivateNotesTab();
                     return;
                 }
@@ -291,6 +383,7 @@ public partial class MainWindow : Window
                 UpdateTabToolbar(toolbarPanel);
                 if (MainTabControl.SelectedIndex == AuthShellGate.NotesTabIndex)
                     _notesView.ActivateNotesTab();
+                _previousMainTabIndex = MainTabControl.SelectedIndex;
             };
             ApplyUnsignedDefaultTabIfNeeded();
             UpdateTabToolbar(toolbarPanel);
@@ -482,7 +575,14 @@ public partial class MainWindow : Window
             InnerHandler = WrapWithDevToolsLogging(new HttpClientHandler())
         };
         var settingsClient = new HttpClient(handler) { BaseAddress = new Uri(settings.ApiBaseAddress) };
-        var vm = new SettingsViewModel(_settingsService, _authService, _tokenService, settingsClient, _logger);
+        var loginBanner = _pendingLoginRequiredBanner;
+        var loginTitle = _pendingLoginRequiredTitle;
+        _pendingLoginRequiredBanner = null;
+        _pendingLoginRequiredTitle = null;
+        var vm = new SettingsViewModel(
+            _settingsService, _authService, _tokenService, settingsClient, _logger,
+            loginRequiredBanner: loginBanner,
+            headerTitle: loginTitle);
         vm.OnLoginSuccess += () =>
         {
             // After login land on Messenger (main signed-in tab); then rebuild content.
@@ -513,14 +613,37 @@ public partial class MainWindow : Window
 
     private void OnRealtimeRefreshRequested(string? commandType, System.Text.Json.JsonElement? parameters)
     {
-        // Messenger realtime: message_sent / message_read — fast path, include sound/unread/ticks.
-        if ((IsMessageSentCommand(commandType) || IsMessageReadCommand(commandType)) && _messengerViewModel != null)
+        // Messenger realtime: message_sent / message_read / M15 edit+delete — fast path.
+        if ((IsMessageSentCommand(commandType)
+             || IsMessageReadCommand(commandType)
+             || IsMessageEditedOrDeletedCommand(commandType))
+            && _messengerViewModel != null)
         {
+            // Capture Win32 foreground on the SignalR thread before Dispatcher hop.
+            // External SW_MINIMIZE + late Invoke after restore would otherwise see foreground
+            // and suppress toast while chatOpen (wide Contacts[0]) — AT-UN-4.
+            bool? foregroundSnapshot = null;
+            if (IsMessageSentCommand(commandType))
+            {
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                    foregroundSnapshot = MessengerAppForeground.IsForegroundHwnd(hwnd);
+                else
+                    foregroundSnapshot = IsActive && WindowState != WindowState.Minimized;
+            }
+
+            var fgSnap = foregroundSnapshot;
             _ = Dispatcher.InvokeAsync(async () =>
             {
-                try { await _messengerViewModel.HandleRealtimeCommandAsync(commandType, parameters); }
-                catch (Exception ex) { _logger.LogWarning(ex, "messenger realtime failed ({CommandType})", commandType); }
-            });
+                try
+                {
+                    await _messengerViewModel.HandleRealtimeCommandAsync(commandType, parameters, fgSnap);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "messenger realtime failed ({CommandType})", commandType);
+                }
+            }, System.Windows.Threading.DispatcherPriority.Send);
             return;
         }
 
@@ -575,6 +698,10 @@ public partial class MainWindow : Window
     private static bool IsMessageReadCommand(string? commandType) =>
         string.Equals(commandType, "message_read", StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsMessageEditedOrDeletedCommand(string? commandType) =>
+        string.Equals(commandType, "message_edited", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(commandType, "message_deleted", StringComparison.OrdinalIgnoreCase);
+
     private async Task EnsureRealtimeConnectedAsync()
     {
         if (!_authService.IsAuthenticated) return;
@@ -593,6 +720,7 @@ public partial class MainWindow : Window
 
     private void ShowMessengerContent()
     {
+        _messengerViewModel?.SyncBackgroundUnreadWatch(false);
         MessengerTabContent.Children.Clear();
         _messengerViewModel = null;
         if (!_authService.IsAuthenticated)
@@ -620,6 +748,15 @@ public partial class MainWindow : Window
             Timeout = TimeSpan.FromSeconds(45)
         };
         var vm = new MessengerViewModel(_authService, client, _settingsService);
+        // Live Win32 foreground for AT-UN-4 — external ShowWindow(SW_MINIMIZE) can leave WPF
+        // WindowState/IsActive stale while IsIconic=true (wide layout auto-selects Contacts[0]).
+        vm.IsAppForegroundProbe = () =>
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+                return MessengerAppForeground.IsForegroundHwnd(hwnd);
+            return IsActive && WindowState != WindowState.Minimized;
+        };
         vm.UnreadChanged += count => TaskbarUnreadBadge.Apply(this, count);
         vm.TryOpenEntityInAppAsync = async entityId =>
         {

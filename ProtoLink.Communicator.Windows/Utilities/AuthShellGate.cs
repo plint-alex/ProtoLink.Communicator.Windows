@@ -4,6 +4,8 @@ namespace ProtoLink.Communicator.Windows.Utilities;
 /// Notes-without-login shell policy (<c>#notes-without-login</c>) + signed-in Messenger main tab
 /// (<c>#messenger-startup-priority</c>).
 /// Unsigned users keep the tab shell; Messenger / Cloud require login (Settings/Auth).
+/// Signed-in users must land on the chosen tab — never Settings
+/// (<c>#windows-communicator-messenger-cloud-opens-settings</c>).
 /// </summary>
 public static class AuthShellGate
 {
@@ -21,6 +23,25 @@ public static class AuthShellGate
 
     public static bool ShouldPromptLoginForTab(bool isAuthenticated, int tabIndex) =>
         !isAuthenticated && TabRequiresLogin(tabIndex);
+
+    /// <summary>
+    /// When authenticated, Messenger/Cloud selection must stay on that tab (never open Settings).
+    /// </summary>
+    public static bool ShouldOpenSettingsForLogin(bool isAuthenticated, int tabIndex) =>
+        ShouldPromptLoginForTab(isAuthenticated, tabIndex);
+
+    /// <summary>Settings chrome title when login is required for a gated tab.</summary>
+    public static string LoginRequiredSettingsTitle => "Sign in required";
+
+    /// <summary>Honest banner so Settings open is not mistaken for wrong-tab navigation.</summary>
+    public static string LoginRequiredMessageForTab(int tabIndex) => tabIndex switch
+    {
+        MessengerTabIndex =>
+            "Sign in to open Messenger. Notes stay available without login.",
+        CloudTabIndex =>
+            "Sign in to open Cloud. Notes stay available without login.",
+        _ => "Sign in required for this feature. Notes stay available without login.",
+    };
 
     public static int UnsignedDefaultTabIndex => NotesTabIndex;
 
@@ -42,4 +63,13 @@ public static class AuthShellGate
         ShouldPromptLoginForTab(isAuthenticated, currentTabIndex)
             ? UnsignedDefaultTabIndex
             : currentTabIndex;
+
+    /// <summary>
+    /// Tab index that remains selected after a login-gated click:
+    /// signed-in → requested tab; unsigned → Notes (Settings opens separately with banner).
+    /// </summary>
+    public static int ResolveTabAfterLoginGate(bool isAuthenticated, int requestedTabIndex) =>
+        ShouldPromptLoginForTab(isAuthenticated, requestedTabIndex)
+            ? UnsignedDefaultTabIndex
+            : requestedTabIndex;
 }

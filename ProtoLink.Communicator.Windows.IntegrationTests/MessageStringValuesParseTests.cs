@@ -76,4 +76,22 @@ public class MessageStringValuesParseTests
         Assert.Equal(string.Empty, body);
         Assert.Equal(new[] { AttachmentId }, ids);
     }
+
+    [Fact]
+    public void EditedPrefix_IsSkippedNotBody()
+    {
+        var values = new[]
+        {
+            "sender:11111111-1111-1111-1111-111111111111",
+            "edited:2026-12-02T04:18:00.0000000Z",
+            "hello body"
+        };
+
+        var (body, ids) = MessageStringValues.Parse(values);
+
+        Assert.Equal("hello body", body);
+        Assert.Empty(ids);
+        Assert.True(MessageStringValues.IsEdited(values));
+        Assert.False(MessageStringValues.IsDeleted(values));
+    }
 }

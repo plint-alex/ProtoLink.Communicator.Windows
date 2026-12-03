@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR.Client;
+using ProtoLink.Communicator.Windows.Utilities;
 
 namespace ProtoLink.Communicator.Windows.Services;
 
@@ -32,6 +33,10 @@ public sealed class SignalRService : IAsyncDisposable
             })
             .WithAutomaticReconnect()
             .Build();
+        // Keepalive while iconic — default 15s/30s is tight if the process is EcoQoS-throttled
+        // after SW_MINIMIZE (AT-UN-4 SIGNALR_LIVE_NO_HANDLER).
+        _connection.KeepAliveInterval = TimeSpan.FromSeconds(10);
+        _connection.ServerTimeout = TimeSpan.FromSeconds(60);
 
         // Server sends a CommandMessage object (not a raw string).
         _connection.On<JsonElement>("ReceiveCommand", OnReceiveCommand);
@@ -60,19 +65,28 @@ public sealed class SignalRService : IAsyncDisposable
         JsonElement? parameters = null;
         try
         {
-            if (payload.ValueKind == JsonValueKind.String)
-                commandType = payload.GetString();
-            else if (payload.ValueKind == JsonValueKind.Object)
+            // Own the payload before this handler returns — SignalR releases the invocation
+            // buffer afterward, and MainWindow Dispatcher.InvokeAsync reads parameters later
+            // (AT-UN-4: disposed JsonElement → missing senderId → fromOther=false → no toast).
+            var owned = payload.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+                ? payload
+                : payload.Clone();
+            if (owned.ValueKind == JsonValueKind.String)
+                commandType = owned.GetString();
+            else if (owned.ValueKind == JsonValueKind.Object)
             {
-                if (payload.TryGetProperty("commandType", out var ct) ||
-                    payload.TryGetProperty("CommandType", out ct))
+                if (owned.TryGetProperty("commandType", out var ct) ||
+                    owned.TryGetProperty("CommandType", out ct))
                     commandType = ct.GetString();
-                if (payload.TryGetProperty("parameters", out var p) ||
-                    payload.TryGetProperty("Parameters", out p))
-                    parameters = p;
+                if (owned.TryGetProperty("parameters", out var p) ||
+                    owned.TryGetProperty("Parameters", out p))
+                    parameters = p.Clone();
             }
         }
         catch { /* treat as generic refresh */ }
+
+        if (string.Equals(commandType, "message_sent", StringComparison.OrdinalIgnoreCase))
+            MessengerRealtimeInbound.WriteReceiveMarker(commandType);
 
         RefreshRequested?.Invoke(commandType, parameters);
     }

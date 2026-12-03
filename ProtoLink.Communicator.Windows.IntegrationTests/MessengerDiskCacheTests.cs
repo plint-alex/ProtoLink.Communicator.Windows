@@ -98,4 +98,72 @@ public class MessengerDiskCacheTests : IDisposable
         Assert.Equal(att, loaded[0].AttachmentIds[0]);
         Assert.Empty(_cache.TryLoadMessages(owner, Guid.NewGuid()));
     }
+
+    [Fact]
+    public void Messages_GroupNamespace_DoesNotCollideWithPeer()
+    {
+        var owner = Guid.NewGuid();
+        var sharedId = Guid.NewGuid();
+        var peerMsg = Guid.NewGuid();
+        var groupMsg = Guid.NewGuid();
+        _cache.SaveMessagesAsap(owner, sharedId, new[]
+        {
+            new MessengerDiskCache.CachedMessage(
+                peerMsg, "peer", "A", DateTime.UtcNow, false, false, "", "", Array.Empty<Guid>())
+        }, isGroup: false);
+        _cache.SaveMessagesAsap(owner, sharedId, new[]
+        {
+            new MessengerDiskCache.CachedMessage(
+                groupMsg, "group", "B", DateTime.UtcNow, false, false, "", "", Array.Empty<Guid>())
+        }, isGroup: true);
+
+        var peer = _cache.TryLoadMessages(owner, sharedId, isGroup: false);
+        var group = _cache.TryLoadMessages(owner, sharedId, isGroup: true);
+        Assert.Single(peer);
+        Assert.Equal(peerMsg, peer[0].EntityId);
+        Assert.Single(group);
+        Assert.Equal(groupMsg, group[0].EntityId);
+    }
+
+    [Fact]
+    public void Contacts_RoundTrip_PreservesIsGroup()
+    {
+        var owner = Guid.NewGuid();
+        var peer = Guid.NewGuid();
+        var group = Guid.Parse("0506d4b3-3a74-4a84-9c8b-4687b6ca7ba9");
+        _cache.SaveContactsAsap(owner, new[]
+        {
+            new MessengerDiskCache.CachedContact(peer, "Tina", IsGroup: false),
+            new MessengerDiskCache.CachedContact(group, "alex+owner+Tina", IsGroup: true)
+        });
+        var loaded = _cache.TryLoadContacts(owner);
+        Assert.Contains(loaded, c => c.Id == peer && !c.IsGroup);
+        Assert.Contains(loaded, c => c.Id == group && c.IsGroup && c.Name == "alex+owner+Tina");
+    }
+
+    [Fact]
+    public void HiddenPeers_SaveAsap_ThenLoad_RoundTrips()
+    {
+        var owner = Guid.NewGuid();
+        var alex = Guid.Parse("a52b6095-7952-4535-90a1-ce8bdaf7f9c7");
+        _cache.SaveHiddenPeerIdsAsap(owner, new[] { alex });
+        var loaded = _cache.TryLoadHiddenPeerIds(owner);
+        Assert.Contains(alex, loaded);
+        Assert.Empty(_cache.TryLoadHiddenPeerIds(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void DeleteGroupMessagesAsap_RemovesGroupNamespaceFile()
+    {
+        var owner = Guid.NewGuid();
+        var group = Guid.Parse("0506d4b3-3a74-4a84-9c8b-4687b6ca7ba9");
+        _cache.SaveMessagesAsap(owner, group, new[]
+        {
+            new MessengerDiskCache.CachedMessage(
+                Guid.NewGuid(), "ghost", "A", DateTime.UtcNow, false, false, "", "", Array.Empty<Guid>())
+        }, isGroup: true);
+        Assert.Single(_cache.TryLoadMessages(owner, group, isGroup: true));
+        _cache.DeleteGroupMessagesAsap(owner, group);
+        Assert.Empty(_cache.TryLoadMessages(owner, group, isGroup: true));
+    }
 }

@@ -35,6 +35,37 @@ public class AuthShellGateTests
     }
 
     [Fact]
+    public void SignedIn_MessengerOrCloud_NeverOpensSettingsForLogin()
+    {
+        Assert.False(AuthShellGate.ShouldOpenSettingsForLogin(true, AuthShellGate.MessengerTabIndex));
+        Assert.False(AuthShellGate.ShouldOpenSettingsForLogin(true, AuthShellGate.CloudTabIndex));
+        Assert.False(AuthShellGate.ShouldOpenSettingsForLogin(true, AuthShellGate.NotesTabIndex));
+        Assert.Equal(
+            AuthShellGate.MessengerTabIndex,
+            AuthShellGate.ResolveTabAfterLoginGate(true, AuthShellGate.MessengerTabIndex));
+        Assert.Equal(
+            AuthShellGate.CloudTabIndex,
+            AuthShellGate.ResolveTabAfterLoginGate(true, AuthShellGate.CloudTabIndex));
+    }
+
+    [Fact]
+    public void Unsigned_MessengerOrCloud_StillPromptsLoginWithHonestBanner()
+    {
+        Assert.True(AuthShellGate.ShouldOpenSettingsForLogin(false, AuthShellGate.MessengerTabIndex));
+        Assert.True(AuthShellGate.ShouldOpenSettingsForLogin(false, AuthShellGate.CloudTabIndex));
+        Assert.Equal(
+            AuthShellGate.NotesTabIndex,
+            AuthShellGate.ResolveTabAfterLoginGate(false, AuthShellGate.MessengerTabIndex));
+        Assert.Equal(
+            AuthShellGate.NotesTabIndex,
+            AuthShellGate.ResolveTabAfterLoginGate(false, AuthShellGate.CloudTabIndex));
+        Assert.Contains("Sign in", AuthShellGate.LoginRequiredSettingsTitle, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Messenger", AuthShellGate.LoginRequiredMessageForTab(AuthShellGate.MessengerTabIndex));
+        Assert.Contains("Cloud", AuthShellGate.LoginRequiredMessageForTab(AuthShellGate.CloudTabIndex));
+        Assert.Contains("Notes", AuthShellGate.LoginRequiredMessageForTab(AuthShellGate.MessengerTabIndex));
+    }
+
+    [Fact]
     public void ResolveTabAfterAuthChange_BouncesLoginTabsToNotesWhenUnsigned()
     {
         Assert.Equal(

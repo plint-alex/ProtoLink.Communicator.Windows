@@ -76,8 +76,16 @@ public static class PreferOnlineUiCache
         onlineContactCount >= paintedContactCount;
 
     /// <summary>
-    /// Persist contacts cache only when the new list is not a shrink vs last-good disk.
+    /// Persist contacts cache when the peer list is not a shrink vs last-good disk.
+    /// Group-only shrink (Prefer Api omit / leave — NDC1 CACHE1) is allowed; Tina thin-bag
+    /// peer wipe is not. Compare peer counts, not total rows (groups may drop).
     /// </summary>
-    public static bool ShouldReplaceContactsCache(int incomingCount, int existingCachedCount) =>
-        incomingCount >= existingCachedCount;
+    public static bool ShouldReplaceContactsCache(int incomingPeerCount, int existingPeerCount) =>
+        incomingPeerCount >= existingPeerCount;
+
+    /// <summary>
+    /// Count peer rows (non-group) for <see cref="ShouldReplaceContactsCache"/>.
+    /// </summary>
+    public static int CountPeerContacts<T>(IEnumerable<T> contacts, Func<T, bool> isGroup) =>
+        contacts.Count(c => !isGroup(c));
 }

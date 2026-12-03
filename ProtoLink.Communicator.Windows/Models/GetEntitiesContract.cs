@@ -16,10 +16,16 @@ public class GetEntitiesContract
     public bool ParentIdsMatchAny { get; set; }
 
     /// <summary>
-    /// Optional conversation scope for Message entities: 1 id (self-chat) or 2 ids (pair).
+    /// Optional 1:1 conversation scope for Message entities: 1 id (self-chat) or 2 ids (pair).
     /// Server filters sender:/receiver: both directions, newest-first. Omit for legacy global list.
+    /// XOR with <see cref="ConversationGroupId"/> (NFR-GRAPH-MGC1 / CHATS1).
     /// </summary>
     public Guid[]? ConversationUserIds { get; set; }
+
+    /// <summary>
+    /// Optional group conversation scope (MGC1). XOR with <see cref="ConversationUserIds"/>.
+    /// </summary>
+    public Guid? ConversationGroupId { get; set; }
 
     /// <summary>S6 Shared with me: list caller's direct share roots (no parentIds).</summary>
     public bool SharedWithMe { get; set; }

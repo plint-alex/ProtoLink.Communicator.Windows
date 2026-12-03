@@ -259,6 +259,35 @@ public partial class NotesViewModel : ViewModelBase
         _pendingDebouncedSave = false;
     }
 
+    /// <summary>
+    /// NBS1: write dirty/pending HTML for the open page, then clear debounce.
+    /// Pass <paramref name="editorHtml"/> when the live WebView buffer is available;
+    /// otherwise the in-memory buffer is used. Same-page flush does not remount the editor.
+    /// </summary>
+    public async Task FlushUnsavedWorkAsync(string? editorHtml = null)
+    {
+        var folderPath = CurrentPagePath;
+        if (string.IsNullOrEmpty(folderPath))
+        {
+            CancelPendingSave();
+            return;
+        }
+
+        var html = NotesBlurLeaveSave.NormalizeHtmlForFlush(editorHtml ?? _currentHtml);
+        if (editorHtml != null)
+            _currentHtml = html;
+
+        if (!NotesBlurLeaveSave.MustFlushBeforeCancel(HasUnsavedWork))
+        {
+            CancelPendingSave();
+            return;
+        }
+
+        // Cancel debounce first so a racing idle save cannot overwrite the flush target.
+        CancelPendingSave();
+        await SavePageContentAsync(folderPath, html);
+    }
+
     public async Task RestoreDeletedPageFromUnsavedAsync()
     {
         if (string.IsNullOrEmpty(CurrentPagePath))

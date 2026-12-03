@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using Microsoft.Extensions.Logging;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services.Messenger;
+using ProtoLink.Communicator.Windows.Utilities;
 using Newtonsoft.Json;
 
 namespace ProtoLink.Communicator.Windows.Services;
@@ -127,11 +128,18 @@ public class AuthService : IAuthService
         }
     }
 
-    public async Task<bool> RefreshTokenAsync()
+    public async Task<bool> RefreshTokenAsync() =>
+        await RefreshTokenOutcomeAsync() == TokenRefreshOutcome.Success;
+
+    /// <summary>
+    /// Refresh with durability classification — transient failures must not ClearToken.
+    /// </summary>
+    public async Task<TokenRefreshOutcome> RefreshTokenOutcomeAsync()
     {
         // Prefer in-memory token; fall back to disk (AuthHandler may call us after LoadToken).
         _currentToken ??= _tokenService.LoadToken();
-        if (_currentToken?.RefreshToken == null) return false;
+        if (_currentToken?.RefreshToken == null)
+            return TokenRefreshOutcome.Rejected;
 
         var contract = new RefreshTokenContract
         {
@@ -142,12 +150,13 @@ public class AuthService : IAuthService
         try
         {
             var response = await _httpClient.PostAsJsonAsync("api/Authentication/refreshtoken", contract);
-            if (!response.IsSuccessStatusCode) return false;
+            if (!response.IsSuccessStatusCode)
+                return AuthSessionDurability.ClassifyRefreshHttpStatus((int)response.StatusCode);
 
             var responseContent = await response.Content.ReadAsStringAsync();
             if (string.IsNullOrWhiteSpace(responseContent) ||
                 string.Equals(responseContent.Trim(), "null", StringComparison.OrdinalIgnoreCase))
-                return false;
+                return TokenRefreshOutcome.Rejected;
 
             var result = JsonConvert.DeserializeObject<RefreshTokenResult>(responseContent);
             if (result != null && !string.IsNullOrEmpty(result.AccessToken))
@@ -156,15 +165,21 @@ public class AuthService : IAuthService
                 _currentToken.RefreshToken = result.RefreshToken;
                 _currentToken.ExpirationTime = result.ExpirationTime;
                 _tokenService.SaveToken(_currentToken);
-                return true;
+                return TokenRefreshOutcome.Success;
             }
+
+            return TokenRefreshOutcome.Rejected;
+        }
+        catch (Exception ex) when (ApiExceptionHelper.IsExpectedConnectivityFailure(ex))
+        {
+            _logger.LogWarning(ex, "Token refresh transient failure — keeping durable session");
+            return TokenRefreshOutcome.TransientFailure;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Token refresh failed");
+            _logger.LogError(ex, "Token refresh failed — treating as transient to preserve token.dat");
+            return TokenRefreshOutcome.TransientFailure;
         }
-
-        return false;
     }
 
     public void Logout()

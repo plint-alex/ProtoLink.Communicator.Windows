@@ -75,6 +75,7 @@ public class SettingsViewModelChangePasswordTests
             Task.FromResult(new ChangePasswordResult { Success = true });
 
         public Task<bool> RefreshTokenAsync() => Task.FromResult(false);
+        public Task<ProtoLink.Communicator.Windows.Utilities.TokenRefreshOutcome> RefreshTokenOutcomeAsync() => Task.FromResult(ProtoLink.Communicator.Windows.Utilities.TokenRefreshOutcome.Rejected);
 
         public void Logout() => _token = null;
     }

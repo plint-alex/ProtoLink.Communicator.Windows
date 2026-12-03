@@ -75,6 +75,12 @@ public static class MessengerAtomicSend
 
     public static IReadOnlyList<PendingAttachmentDraft> CollectNewUploads(IEnumerable<PendingAttachmentDraft> drafts) =>
         drafts.Where(d => !d.IsCloudPick).ToList();
+
+    /// <summary>
+    /// Text-only (or cloud-pick-only) sends need no chat folder — Api creates cube message without uploads.
+    /// </summary>
+    public static bool NeedsChatFolder(IEnumerable<PendingAttachmentDraft> drafts) =>
+        CollectNewUploads(drafts).Count > 0;
 }
 
 public sealed class MessengerSendWithAttachmentsResult

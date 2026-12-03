@@ -151,6 +151,7 @@ public class CloudApiService
                 ParentIdsMatchAny = template.ParentIdsMatchAny,
                 SharedWithMe = template.SharedWithMe,
                 ConversationUserIds = template.ConversationUserIds,
+                ConversationGroupId = template.ConversationGroupId,
                 Skip = skip,
                 Take = take
             });
@@ -482,9 +483,11 @@ public class CloudApiService
     /// <summary>
     /// Cycle-2 atomic messenger media send (client-contract §9). Server creates CloudFiles + Message
     /// and emits <c>message_sent</c>; mid-flight failure rolls back so the peer sees nothing.
+    /// Exactly one of <paramref name="partnerUserId"/> / <paramref name="conversationGroupId"/> (MGC1 XOR).
     /// </summary>
     public async Task<MessengerSendWithAttachmentsResult> SendWithAttachmentsAsync(
-        Guid partnerUserId,
+        Guid? partnerUserId,
+        Guid? conversationGroupId,
         Guid? chatFolderId,
         string? bodyText,
         IReadOnlyList<Guid> existingAttachmentIds,
@@ -492,8 +495,14 @@ public class CloudApiService
         IProgress<CloudUploadProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        if (!MessengerConversationScope.IsValidXorSelection(partnerUserId, conversationGroupId))
+            throw new InvalidOperationException("Provide exactly one of PartnerUserId or ConversationGroupId.");
+
         using var form = new MultipartFormDataContent();
-        form.Add(new StringContent(partnerUserId.ToString("D")), "partnerUserId");
+        if (partnerUserId is Guid peer && peer != Guid.Empty)
+            form.Add(new StringContent(peer.ToString("D")), "partnerUserId");
+        if (conversationGroupId is Guid group && group != Guid.Empty)
+            form.Add(new StringContent(group.ToString("D")), "conversationGroupId");
         if (chatFolderId is { } folder && folder != Guid.Empty)
             form.Add(new StringContent(folder.ToString("D")), "chatFolderId");
         if (!string.IsNullOrWhiteSpace(bodyText))

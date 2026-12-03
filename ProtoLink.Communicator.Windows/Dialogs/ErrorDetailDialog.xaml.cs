@@ -2,6 +2,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 using ProtoLink.Communicator.Windows.Services;
+using ProtoLink.Communicator.Windows.Utilities;
 
 namespace ProtoLink.Communicator.Windows.Dialogs;
 
@@ -21,6 +22,8 @@ public partial class ErrorDetailDialog : Window
     /// <summary>Shows a modeless window so the main window stays usable and the app can be closed.</summary>
     public static void Show(string title, Exception ex)
     {
+        if (CommunicatorCleanExit.ShouldSuppressErrorUi)
+            return;
         if (ApiExceptionHelper.IndicatesUnauthorizedHttp(ex))
             return;
         Show(title, ex.ToString());
@@ -29,8 +32,13 @@ public partial class ErrorDetailDialog : Window
     /// <summary>Shows a modeless window so the main window stays usable and the app can be closed.</summary>
     public static void Show(string title, string fullErrorText)
     {
+        if (CommunicatorCleanExit.ShouldSuppressErrorUi)
+            return;
+
         void ShowCore()
         {
+            if (CommunicatorCleanExit.ShouldSuppressErrorUi)
+                return;
             if (System.Windows.Application.Current.Windows.OfType<ErrorDetailDialog>().Any(w => w.IsVisible))
                 return;
 

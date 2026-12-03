@@ -66,7 +66,7 @@ public class HttpContentBufferingTests
             tryRefresh: () =>
             {
                 tokens.AccessToken = "good";
-                return Task.FromResult(true);
+                return Task.FromResult(ProtoLink.Communicator.Windows.Utilities.TokenRefreshOutcome.Success);
             })
         {
             InnerHandler = new DevToolsLoggingHandler(new HttpClientHandler())

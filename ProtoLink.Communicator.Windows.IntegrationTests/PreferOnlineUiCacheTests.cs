@@ -108,6 +108,32 @@ public class PreferOnlineUiCacheTests
     [InlineData(2, 2, true)]
     [InlineData(1, 2, false)]
     [InlineData(3, 1, true)]
-    public void ReplaceContactsCache_BlocksShrink(int incoming, int existing, bool expected) =>
-        Assert.Equal(expected, PreferOnlineUiCache.ShouldReplaceContactsCache(incoming, existing));
+    public void ReplaceContactsCache_BlocksPeerShrink(int incomingPeers, int existingPeers, bool expected) =>
+        Assert.Equal(expected, PreferOnlineUiCache.ShouldReplaceContactsCache(incomingPeers, existingPeers));
+
+    /// <summary>
+    /// NDC1 CACHE1: Prefer Api omit / leave may drop groups while peers stay — disk must shrink.
+    /// Tina thin-bag (fewer peers) must still be blocked.
+    /// </summary>
+    [Fact]
+    public void ReplaceContactsCache_AllowsGroupOnlyShrink_BlocksTinaPeerWipe()
+    {
+        const int peersStable = 2;
+        Assert.True(PreferOnlineUiCache.ShouldReplaceContactsCache(peersStable, peersStable));
+        Assert.False(PreferOnlineUiCache.ShouldReplaceContactsCache(
+            incomingPeerCount: 1,
+            existingPeerCount: peersStable));
+    }
+
+    [Fact]
+    public void CountPeerContacts_IgnoresGroups()
+    {
+        var rows = new[]
+        {
+            (Id: Guid.NewGuid(), IsGroup: false),
+            (Id: Guid.NewGuid(), IsGroup: true),
+            (Id: Guid.NewGuid(), IsGroup: false)
+        };
+        Assert.Equal(2, PreferOnlineUiCache.CountPeerContacts(rows, r => r.IsGroup));
+    }
 }

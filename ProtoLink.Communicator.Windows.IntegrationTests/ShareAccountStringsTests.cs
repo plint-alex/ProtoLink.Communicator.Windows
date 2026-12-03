@@ -65,6 +65,25 @@ public class ShareAccountStringsTests
     }
 
     [Fact]
+    public void M15_EditDeleteLabels_EnglishAndRussian()
+    {
+        Assert.Equal("Edit", ShareAccountStrings.EditMessageLabel("en-US"));
+        Assert.Equal("Редактировать", ShareAccountStrings.EditMessageLabel("ru-RU"));
+        Assert.Equal("Delete", ShareAccountStrings.DeleteMessageLabel("en-US"));
+        Assert.Equal("Удалить", ShareAccountStrings.DeleteMessageLabel("ru-RU"));
+        Assert.Equal("edited", ShareAccountStrings.EditedMarkerLabel("en-US"));
+        Assert.Equal("изменено", ShareAccountStrings.EditedMarkerLabel("ru-RU"));
+        Assert.Equal("Message deleted", ShareAccountStrings.MessageDeletedTombstone("en-US"));
+        Assert.Equal("Сообщение удалено", ShareAccountStrings.MessageDeletedTombstone("ru-RU"));
+        Assert.Equal(
+            "Delete this message for everyone?",
+            ShareAccountStrings.DeleteMessageConfirm("en-US"));
+        Assert.Equal(
+            "Удалить это сообщение у всех?",
+            ShareAccountStrings.DeleteMessageConfirm("ru-RU"));
+    }
+
+    [Fact]
     public void FormatUserIdForClipboard_DFormatOrNull()
     {
         var id = Guid.Parse("8f3a1111-2222-3333-4444-555555555555");

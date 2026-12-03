@@ -1511,9 +1511,13 @@ public partial class CloudViewModel : ViewModelBase
 
     /// <summary>
     /// Update <see cref="Items"/> in place so ListBox does not flash empty and selection stays on the same row.
+    /// Dedupe fresh by Id first — duplicate Soft Ready RemoteIds otherwise Insert past Count
+    /// (ArgumentOutOfRangeException, tip 1.1.26 Notes map collapse).
     /// </summary>
     private void MergeListing(List<CloudItemViewModel> fresh, Guid? selectedId, bool reset)
     {
+        fresh = CloudInteractiveListing.DedupeByIdKeepOrder(fresh, x => x.Id);
+
         if (reset)
             Items.Clear();
 

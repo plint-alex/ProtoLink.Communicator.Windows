@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.IO;
-using System.Net.Http.Json;
 using System.Net.NetworkInformation;
 using System.Windows.Input;
 using ProtoLink.Communicator.Windows.Core;
@@ -41,10 +40,10 @@ public partial class MessengerViewModel
     {
         AttachFromDiskCommand = new RelayCommand(
             _ => AttachFromDisk(),
-            _ => SelectedContact != null);
+            _ => SelectedContact != null && !IsEditingMessage);
         ChooseFromCloudCommand = new RelayCommand(
             _ => _ = ChooseFromCloudAsync(),
-            _ => SelectedContact != null && _authService.CurrentToken != null);
+            _ => SelectedContact != null && !IsEditingMessage && _authService.CurrentToken != null);
         RemovePendingAttachmentCommand = new RelayCommand(
             p => RemovePendingAttachment(p as PendingAttachmentDraft),
             p => p is PendingAttachmentDraft);
@@ -65,7 +64,7 @@ public partial class MessengerViewModel
     private void AttachFromDisk()
     {
         AttachStatusMessage = null;
-        if (SelectedContact == null) return;
+        if (SelectedContact == null || IsEditingMessage) return;
 
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
@@ -82,7 +81,7 @@ public partial class MessengerViewModel
     private async Task ChooseFromCloudAsync()
     {
         AttachStatusMessage = null;
-        if (SelectedContact == null || _authService.CurrentToken == null) return;
+        if (SelectedContact == null || IsEditingMessage || _authService.CurrentToken == null) return;
 
         var myUserId = _authService.CurrentToken.UserId;
         var partnerId = SelectedContact.Id;
@@ -217,7 +216,8 @@ public partial class MessengerViewModel
         if (string.IsNullOrWhiteSpace(MessageText) && PendingAttachments.Count == 0) return;
 
         var myUserId = _authService.CurrentToken.UserId;
-        var partnerUserId = SelectedContact.Id;
+        var conversationId = SelectedContact.Id;
+        var isGroup = SelectedContact.IsGroup;
         var partnerName = SelectedContact.Name;
         var text = MessageText?.Trim() ?? string.Empty;
         var drafts = PendingAttachments.ToList();
@@ -237,14 +237,15 @@ public partial class MessengerViewModel
             var batch = batches[i].ToList();
             // Caption only on the first batch (one logical send from the user).
             var batchText = i == 0 ? text : string.Empty;
-            await SendOneOptimisticAsync(myUserId, partnerUserId, partnerName, batchText, batch)
+            await SendOneOptimisticAsync(myUserId, conversationId, isGroup, partnerName, batchText, batch)
                 .ConfigureAwait(true);
         }
     }
 
     private async Task SendOneOptimisticAsync(
         Guid myUserId,
-        Guid partnerUserId,
+        Guid conversationId,
+        bool isGroup,
         string partnerName,
         string text,
         List<PendingAttachmentDraft> drafts)
@@ -257,15 +258,16 @@ public partial class MessengerViewModel
             Timestamp = now,
             IsFromMe = true,
             SenderName = await GetUserLoginAsync(myUserId),
-            PartnerUserId = partnerUserId,
+            PartnerUserId = isGroup ? Guid.Empty : conversationId,
+            ConversationGroupId = isGroup ? conversationId : Guid.Empty,
             PendingLocalAttachments = drafts,
             AttachmentIds = Array.Empty<Guid>(),
             DeliveryStatus = MessengerSendStateMachine.OnBubbleCreated(hasAttachments)
         };
 
-        if (!_cachedMessages.ContainsKey(partnerUserId))
-            _cachedMessages[partnerUserId] = new List<MessageViewModel>();
-        _cachedMessages[partnerUserId].Add(optimistic);
+        if (!_cachedMessages.ContainsKey(conversationId))
+            _cachedMessages[conversationId] = new List<MessageViewModel>();
+        _cachedMessages[conversationId].Add(optimistic);
         AppendMessageToChat(optimistic);
 
         if (!IsNetworkAvailable())
@@ -280,11 +282,11 @@ public partial class MessengerViewModel
             return;
         }
 
-        var gate = GateFor(partnerUserId);
+        var gate = GateFor(conversationId);
         await gate.WaitAsync().ConfigureAwait(true);
         try
         {
-            await ExecuteSendPipelineAsync(optimistic, myUserId, partnerUserId, partnerName, text, drafts, allowFolderReresolve: true)
+            await ExecuteSendPipelineAsync(optimistic, myUserId, conversationId, isGroup, partnerName, text, drafts, allowFolderReresolve: true)
                 .ConfigureAwait(true);
         }
         finally
@@ -310,113 +312,37 @@ public partial class MessengerViewModel
     private async Task ExecuteSendPipelineAsync(
         MessageViewModel optimistic,
         Guid myUserId,
-        Guid partnerUserId,
+        Guid conversationId,
+        bool isGroup,
         string partnerName,
         string text,
         List<PendingAttachmentDraft> drafts,
         bool allowFolderReresolve)
     {
-        try
-        {
-            if (drafts.Count > 0)
-            {
-                await ExecuteAtomicMediaSendAsync(
-                        optimistic,
-                        myUserId,
-                        partnerUserId,
-                        partnerName,
-                        text,
-                        drafts,
-                        allowFolderReresolve)
-                    .ConfigureAwait(true);
-                return;
-            }
-
-            // Text-only: cycle-1 AddEntity Message + message_sent (no attachments).
-            optimistic.DeliveryStatus = MessageDeliveryStatus.Sending;
-
-            var sentTask = GetOrCreateUserContainer(SystemEntities.Sent, myUserId, "Sent");
-            var receivedTask = GetOrCreateUserContainer(SystemEntities.Received, partnerUserId, "Received", grantWrite: true);
-            await Task.WhenAll(sentTask, receivedTask).ConfigureAwait(true);
-            var sentId = await sentTask.ConfigureAwait(true);
-            var receivedId = await receivedTask.ConfigureAwait(true);
-            if (sentId == Guid.Empty || receivedId == Guid.Empty)
-            {
-                MarkFailed(optimistic, MessengerMediaLimits.UploadFailedEn);
-                return;
-            }
-
-            var values = new List<AddValueContract>
-            {
-                new() { Type = TypeOfValue.DateTime, Value = optimistic.Timestamp, ParentIds = new[] { SystemEntities.Message } },
-                new() { Type = TypeOfValue.String, Value = $"sender:{myUserId}", ParentIds = new[] { SystemEntities.Sent } },
-                new() { Type = TypeOfValue.String, Value = $"receiver:{partnerUserId}", ParentIds = new[] { SystemEntities.Received } }
-            };
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                values.Insert(0, new AddValueContract
-                {
-                    Type = TypeOfValue.String,
-                    Value = text,
-                    ParentIds = new[] { SystemEntities.Message }
-                });
-            }
-
-            var addMsg = await _httpClient.PostAsJsonAsync("api/Entities/AddEntity", new AddEntityContract
-            {
-                Code = "Message",
-                ParentIds = new[] { SystemEntities.Message },
-                Values = values,
-                Permissions = partnerUserId != myUserId
-                    ? new List<AddPermissionContract> { new() { PermissionForId = partnerUserId, CanWrite = false } }
-                    : null
-            }).ConfigureAwait(true);
-
-            if (!addMsg.IsSuccessStatusCode)
-            {
-                MarkFailed(optimistic, MessengerMediaLimits.UploadFailedEn);
-                return;
-            }
-
-            try
-            {
-                var created = await addMsg.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>().ConfigureAwait(true);
-                if (created.TryGetProperty("id", out var idEl) && idEl.TryGetGuid(out var newId))
-                    optimistic.EntityId = newId;
-            }
-            catch
-            {
-                /* keep local id empty */
-            }
-
-            optimistic.StatusLine = null;
-            optimistic.DeliveryStatus = MessengerSendStateMachine.OnMessageCommitted();
-
-            var payload = new
-            {
-                senderId = myUserId.ToString(),
-                messageText = text,
-                timestamp = optimistic.Timestamp
-            };
-            await NotifyRealtimeAsync("message_sent", partnerUserId.ToString(), payload).ConfigureAwait(true);
-            if (partnerUserId != myUserId)
-                await NotifyRealtimeAsync("message_sent", myUserId.ToString(), payload).ConfigureAwait(true);
-        }
-        catch (Exception ex)
-        {
-            MarkFailed(optimistic, MessengerMediaLimits.UploadFailedEn);
-            System.Diagnostics.Debug.WriteLine(ex);
-        }
+        // Text-only and media: one cube create via sendWithAttachments (MessagesFromMe+MessagesToMe / MessagesToGroup).
+        // Do not AddEntity under legacy SystemEntities.Message / Sent / Received — that path never
+        // lands in CONV1 dual-AND listing (LEGACY_SENT_PATH / send disappears).
+        await ExecuteAtomicMediaSendAsync(
+                optimistic,
+                myUserId,
+                conversationId,
+                isGroup,
+                partnerName,
+                text,
+                drafts,
+                allowFolderReresolve)
+            .ConfigureAwait(true);
     }
 
     /// <summary>
-    /// Cycle-2: one <c>POST api/Messenger/sendWithAttachments</c> for new uploads and/or M3 picks.
-    /// Peer never sees a message until the Api commits (grants + attachment: wire + message_sent).
+    /// One <c>POST api/Messenger/sendWithAttachments</c> for text-only, new uploads, and/or M3 picks.
+    /// Peer never sees a message until the Api commits (cube parents + grants + message_sent).
     /// </summary>
     private async Task ExecuteAtomicMediaSendAsync(
         MessageViewModel optimistic,
         Guid myUserId,
-        Guid partnerUserId,
+        Guid conversationId,
+        bool isGroup,
         string partnerName,
         string text,
         List<PendingAttachmentDraft> drafts,
@@ -440,10 +366,17 @@ public partial class MessengerViewModel
             }
         }
 
-        var needsUpload = newUploads.Count > 0;
+        var needsUpload = MessengerAtomicSend.NeedsChatFolder(drafts);
         optimistic.DeliveryStatus = needsUpload
             ? MessageDeliveryStatus.Uploading
             : MessageDeliveryStatus.Sending;
+
+        // Group media chat-folder / grants Remaining (NFR-ACL-MGC-MEDIA1) — text-only is MGC1 v1.
+        if (needsUpload && isGroup)
+        {
+            MarkFailed(optimistic, "Group media attachments are not available yet.");
+            return;
+        }
 
         Guid? chatFolderId = null;
         if (needsUpload)
@@ -453,7 +386,7 @@ public partial class MessengerViewModel
 
             try
             {
-                chatFolderId = await _chatFolders.ResolveOrCreateAsync(myUserId, partnerUserId, partnerName)
+                chatFolderId = await _chatFolders.ResolveOrCreateAsync(myUserId, conversationId, partnerName)
                     .ConfigureAwait(true);
             }
             catch (Exception ex)
@@ -469,17 +402,18 @@ public partial class MessengerViewModel
             try
             {
                 await PostAtomicSendAsync(
-                        optimistic, partnerUserId, chatFolderId, text, existingIds, newUploads, drafts)
+                        optimistic, conversationId, isGroup, chatFolderId, text, existingIds, newUploads, drafts)
                     .ConfigureAwait(true);
             }
             catch (Exception ex) when (allowFolderReresolve
                                        && needsUpload
+                                       && !isGroup
                                        && MessengerChatFolderResolver.IsStaleFolderFailure(ex))
             {
-                chatFolderId = await _chatFolders!.ReResolveAndCreateAsync(myUserId, partnerUserId, partnerName)
+                chatFolderId = await _chatFolders!.ReResolveAndCreateAsync(myUserId, conversationId, partnerName)
                     .ConfigureAwait(true);
                 await PostAtomicSendAsync(
-                        optimistic, partnerUserId, chatFolderId, text, existingIds, newUploads, drafts)
+                        optimistic, conversationId, isGroup, chatFolderId, text, existingIds, newUploads, drafts)
                     .ConfigureAwait(true);
             }
         }
@@ -498,7 +432,8 @@ public partial class MessengerViewModel
 
     private async Task PostAtomicSendAsync(
         MessageViewModel optimistic,
-        Guid partnerUserId,
+        Guid conversationId,
+        bool isGroup,
         Guid? chatFolderId,
         string text,
         IReadOnlyList<Guid> existingIds,
@@ -523,7 +458,8 @@ public partial class MessengerViewModel
             });
 
             var result = await _cloudApi.SendWithAttachmentsAsync(
-                    partnerUserId,
+                    isGroup ? null : conversationId,
+                    isGroup ? conversationId : null,
                     chatFolderId,
                     string.IsNullOrWhiteSpace(text) ? null : text,
                     existingIds,
@@ -589,10 +525,16 @@ public partial class MessengerViewModel
         if (_authService.CurrentToken == null) return;
 
         var myUserId = _authService.CurrentToken.UserId;
-        var partnerUserId = optimistic.PartnerUserId != Guid.Empty
-            ? optimistic.PartnerUserId
-            : SelectedContact?.Id ?? Guid.Empty;
-        if (partnerUserId == Guid.Empty) return;
+        var isGroup = optimistic.ConversationGroupId != Guid.Empty
+                      || (SelectedContact?.IsGroup == true && optimistic.PartnerUserId == Guid.Empty);
+        var conversationId = isGroup
+            ? (optimistic.ConversationGroupId != Guid.Empty
+                ? optimistic.ConversationGroupId
+                : SelectedContact?.Id ?? Guid.Empty)
+            : (optimistic.PartnerUserId != Guid.Empty
+                ? optimistic.PartnerUserId
+                : SelectedContact?.Id ?? Guid.Empty);
+        if (conversationId == Guid.Empty) return;
 
         if (!IsNetworkAvailable())
         {
@@ -600,9 +542,9 @@ public partial class MessengerViewModel
             return;
         }
 
-        var partnerName = SelectedContact?.Id == partnerUserId
+        var partnerName = SelectedContact?.Id == conversationId
             ? SelectedContact.Name
-            : (Contacts.FirstOrDefault(c => c.Id == partnerUserId)?.Name ?? "Chat");
+            : (Contacts.FirstOrDefault(c => c.Id == conversationId)?.Name ?? "Chat");
 
         optimistic.StatusLine = null;
         optimistic.DeliveryStatus = MessengerSendStateMachine.OnRetry();
@@ -611,14 +553,15 @@ public partial class MessengerViewModel
         // Atomic Api: new uploads get fresh CloudFile ids — full re-send. Cloud picks keep ids.
         MessengerAtomicSend.PrepareDraftsForAtomicRetry(drafts);
 
-        var gate = GateFor(partnerUserId);
+        var gate = GateFor(conversationId);
         await gate.WaitAsync().ConfigureAwait(true);
         try
         {
             await ExecuteSendPipelineAsync(
                     optimistic,
                     myUserId,
-                    partnerUserId,
+                    conversationId,
+                    isGroup,
                     partnerName,
                     optimistic.Text ?? string.Empty,
                     drafts,
@@ -650,9 +593,12 @@ public partial class MessengerViewModel
             }
         }
 
-        RemoveOptimisticMessage(optimistic.PartnerUserId != Guid.Empty
-            ? optimistic.PartnerUserId
-            : SelectedContact?.Id ?? Guid.Empty, optimistic);
+        var removeKey = optimistic.ConversationGroupId != Guid.Empty
+            ? optimistic.ConversationGroupId
+            : optimistic.PartnerUserId != Guid.Empty
+                ? optimistic.PartnerUserId
+                : SelectedContact?.Id ?? Guid.Empty;
+        RemoveOptimisticMessage(removeKey, optimistic);
     }
 
     /// <summary>Keep in-flight / Failed outgoing bubbles across poll refresh (AT-M29: Failed does not survive process restart).</summary>

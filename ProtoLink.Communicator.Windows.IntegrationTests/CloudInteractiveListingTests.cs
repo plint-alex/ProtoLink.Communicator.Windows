@@ -266,6 +266,44 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
+    public void BuildSoftReadyRows_DuplicateRemoteId_RefusesPaint()
+    {
+        var parent = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var dup = Guid.Parse("45103757-b713-4304-a6d7-b81339f96869");
+        var rows = CloudInteractiveListing.BuildSoftReadyRows(
+            parent,
+            new[]
+            {
+                new SyncItemMeta
+                {
+                    RemoteId = dup,
+                    ParentRemoteId = parent,
+                    RelativePath = "a/instructions",
+                    IsFolder = true
+                },
+                new SyncItemMeta
+                {
+                    RemoteId = dup,
+                    ParentRemoteId = parent,
+                    RelativePath = "b/instructions",
+                    IsFolder = true
+                }
+            },
+            maxRows: 10);
+        Assert.Empty(rows);
+    }
+
+    [Fact]
+    public void DedupeByIdKeepOrder_DropsLaterDuplicates()
+    {
+        var id = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var items = new[] { (id, "a"), (id, "b"), (Guid.NewGuid(), "c") };
+        var deduped = CloudInteractiveListing.DedupeByIdKeepOrder(items, x => x.Item1);
+        Assert.Equal(2, deduped.Count);
+        Assert.Equal("a", deduped[0].Item2);
+    }
+
+    [Fact]
     public void BuildSoftReadyRowsFromMappings_CloudRootPaintsMappedFolders()
     {
         var cloudRoot = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");

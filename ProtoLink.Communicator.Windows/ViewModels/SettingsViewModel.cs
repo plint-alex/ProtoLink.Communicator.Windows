@@ -29,17 +29,28 @@ public class SettingsViewModel : ViewModelBase
     private string? _uiLanguage;
     private string _apiVersionText = "Loading…";
     private string? _copyMyIdFeedback;
+    private readonly string _headerTitle;
+    private readonly string? _loginRequiredBanner;
 
     public IReadOnlyList<string> ThemeOptions { get; } = new[] { ThemeManager.Light, ThemeManager.Dark };
     public ObservableCollection<string> NotesRootPaths { get; } = new();
 
-    public SettingsViewModel(ISettingsService settingsService, IAuthService authService, ITokenService tokenService, HttpClient httpClient, ILogger logger)
+    public SettingsViewModel(
+        ISettingsService settingsService,
+        IAuthService authService,
+        ITokenService tokenService,
+        HttpClient httpClient,
+        ILogger logger,
+        string? loginRequiredBanner = null,
+        string? headerTitle = null)
     {
         _settingsService = settingsService;
         _authService = authService;
         _tokenService = tokenService;
         _httpClient = httpClient;
         _logger = logger;
+        _loginRequiredBanner = string.IsNullOrWhiteSpace(loginRequiredBanner) ? null : loginRequiredBanner.Trim();
+        _headerTitle = string.IsNullOrWhiteSpace(headerTitle) ? "Settings" : headerTitle.Trim();
         var settings = _settingsService.LoadSettings();
         _apiBaseAddress = settings.ApiBaseAddress;
         _publicSiteBaseUrl = settings.PublicSiteBaseUrl;
@@ -75,6 +86,9 @@ public class SettingsViewModel : ViewModelBase
     }
 
     public string AppVersion => AppVersionInfo.Current;
+    public string HeaderTitle => _headerTitle;
+    public string? LoginRequiredBanner => _loginRequiredBanner;
+    public bool ShowLoginRequiredBanner => !string.IsNullOrEmpty(_loginRequiredBanner);
     public string ApiVersionText
     {
         get => _apiVersionText;

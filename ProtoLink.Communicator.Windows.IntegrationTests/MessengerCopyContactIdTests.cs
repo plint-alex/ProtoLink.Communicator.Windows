@@ -42,6 +42,7 @@ public class MessengerCopyContactIdTests
             throw new NotSupportedException();
 
         public Task<bool> RefreshTokenAsync() => Task.FromResult(false);
+        public Task<ProtoLink.Communicator.Windows.Utilities.TokenRefreshOutcome> RefreshTokenOutcomeAsync() => Task.FromResult(ProtoLink.Communicator.Windows.Utilities.TokenRefreshOutcome.Rejected);
 
         public void Logout() { }
     }

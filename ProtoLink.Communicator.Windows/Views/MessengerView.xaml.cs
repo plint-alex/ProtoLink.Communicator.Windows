@@ -1,9 +1,11 @@
 using System.Collections.Specialized;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using ProtoLink.Communicator.Windows.Utilities;
 using ProtoLink.Communicator.Windows.ViewModels;
 
 namespace ProtoLink.Communicator.Windows.Views;
@@ -15,6 +17,7 @@ public partial class MessengerView : System.Windows.Controls.UserControl
 
     private DispatcherTimer? _stickyHideTimer;
     private bool _stickToBottom = true;
+    private bool _loadingOlderHistory;
     private MessengerViewModel? _boundVm;
     private int _dragDepth;
 
@@ -134,14 +137,32 @@ public partial class MessengerView : System.Windows.Controls.UserControl
 
     private void OnMessagesScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (e.ExtentHeightChange != 0 && _stickToBottom)
+        // Stick-to-bottom settle: extent growth leaves VerticalOffset=0 until ScrollIntoView
+        // runs — do not sample that stale top as "user left the bottom" or auto LoadOlder.
+        var stickingThroughLayout = e.ExtentHeightChange != 0 && _stickToBottom;
+        if (stickingThroughLayout)
             ScrollMessagesToEnd();
 
         var viewer = FindScrollViewer(MessagesList);
         if (viewer != null)
         {
-            var distanceFromBottom = viewer.ExtentHeight - viewer.VerticalOffset - viewer.ViewportHeight;
-            _stickToBottom = distanceFromBottom < 40;
+            if (!stickingThroughLayout)
+            {
+                var distanceFromBottom = viewer.ExtentHeight - viewer.VerticalOffset - viewer.ViewportHeight;
+                _stickToBottom = distanceFromBottom < 40;
+            }
+
+            // Near top after real upward scroll → next older page (never on open/layout alone).
+            if (DataContext is MessengerViewModel loadVm
+                && MessengerMessageHistoryPage.ShouldRequestOlderOnScroll(
+                    stickToBottom: _stickToBottom,
+                    loadingOlder: _loadingOlderHistory,
+                    canLoadOlder: loadVm.CanLoadOlderHistory,
+                    verticalOffset: viewer.VerticalOffset,
+                    verticalChange: e.VerticalChange))
+            {
+                _ = LoadOlderHistoryPreservingScrollAsync(loadVm, viewer);
+            }
         }
 
         // Sticky date only while the user is actively scrolling (Android parity).
@@ -155,6 +176,27 @@ public partial class MessengerView : System.Windows.Controls.UserControl
         _stickyHideTimer.Tick += OnStickyHideTick;
         _stickyHideTimer.Stop();
         _stickyHideTimer.Start();
+    }
+
+    private async Task LoadOlderHistoryPreservingScrollAsync(MessengerViewModel vm, ScrollViewer viewer)
+    {
+        if (_loadingOlderHistory || !vm.CanLoadOlderHistory) return;
+        _loadingOlderHistory = true;
+        var beforeExtent = viewer.ExtentHeight;
+        var beforeOffset = viewer.VerticalOffset;
+        try
+        {
+            var added = await vm.LoadOlderHistoryAsync().ConfigureAwait(true);
+            if (!added) return;
+            // Prepend grew extent — keep the same messages under the viewport.
+            var delta = viewer.ExtentHeight - beforeExtent;
+            if (delta > 0)
+                viewer.ScrollToVerticalOffset(beforeOffset + delta);
+        }
+        finally
+        {
+            _loadingOlderHistory = false;
+        }
     }
 
     private void OnStickyHideTick(object? sender, EventArgs e)
@@ -215,6 +257,18 @@ public partial class MessengerView : System.Windows.Controls.UserControl
 
     private void OnComposerPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (MessengerComposerKeys.IsEnterKey(e.Key))
+        {
+            var shiftDown = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+            if (!MessengerComposerKeys.ShouldSendOnEnter(isEnterKey: true, shiftDown))
+                return; // Shift+Enter → AcceptsReturn inserts newline
+
+            if (DataContext is MessengerViewModel sendVm && sendVm.SendCommand.CanExecute(null))
+                sendVm.SendCommand.Execute(null);
+            e.Handled = true; // suppress newline even when empty-guard blocks send
+            return;
+        }
+
         if (e.Key != Key.V) return;
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control) return;
         if (DataContext is not MessengerViewModel vm) return;

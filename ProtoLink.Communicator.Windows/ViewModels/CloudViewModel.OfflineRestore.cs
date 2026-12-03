@@ -159,9 +159,10 @@ public partial class CloudViewModel
             return true;
         }
 
-        _myCloudRootId = lastOpenId;
-        _knownCloudRootIds.Add(lastOpenId);
-        _folderTreeCodes[lastOpenId] = CloudEntityCodes.CloudRoot;
+        // Paint Soft Ready listing, but do NOT crown LastOpen as canonical My Cloud / known
+        // CloudRoot. Tip 1.1.22 live AT-MAP-2: Drive-child edbcd1ad… became _myCloudRootId + sole
+        // known root → EnsureWizardCloudRootAsync fast-path → create-new nested under LastOpen.
+        _folderTreeCodes.TryAdd(lastOpenId, CloudEntityCodes.CloudFolder);
 
         var open = CloudEntityRestore.BuildOfflineMyCloudOpen(
             lastOpenId,

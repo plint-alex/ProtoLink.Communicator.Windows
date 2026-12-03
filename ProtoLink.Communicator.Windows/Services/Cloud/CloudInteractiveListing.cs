@@ -94,8 +94,43 @@ public static class CloudInteractiveListing
     }
 
     /// <summary>
+    /// True when the same non-empty id appears more than once (Soft Ready / MergeListing crash class).
+    /// </summary>
+    public static bool HasDuplicateIds(IEnumerable<Guid> ids)
+    {
+        var seen = new HashSet<Guid>();
+        foreach (var id in ids)
+        {
+            if (id == Guid.Empty) continue;
+            if (!seen.Add(id))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Keep first occurrence of each id (MergeListing must not Insert past Count on duplicate Soft Ready).
+    /// </summary>
+    public static List<T> DedupeByIdKeepOrder<T>(IEnumerable<T> items, Func<T, Guid> idOf)
+    {
+        var seen = new HashSet<Guid>();
+        var list = new List<T>();
+        foreach (var item in items)
+        {
+            var id = idOf(item);
+            if (id != Guid.Empty && !seen.Add(id))
+                continue;
+            list.Add(item);
+        }
+
+        return list;
+    }
+
+    /// <summary>
     /// Soft Ready rows from sync-meta children of <paramref name="folderRemoteId"/> (mapped Notes).
     /// Empty when mappings/meta are absent — caller still needs GetEntities for unmapped folders.
+    /// Refuses paint when sibling RemoteIds collide (Notes map Soft Ready crash tip 1.1.26).
     /// </summary>
     public static IReadOnlyList<(Guid Id, string Name, bool IsFolder, DateTime UpdateTime)> BuildSoftReadyRows(
         Guid folderRemoteId,
@@ -105,8 +140,13 @@ public static class CloudInteractiveListing
         if (folderRemoteId == Guid.Empty || maxRows < 1)
             return Array.Empty<(Guid, string, bool, DateTime)>();
 
-        return children
+        var matched = children
             .Where(c => c.ParentRemoteId == folderRemoteId && c.RemoteId != Guid.Empty)
+            .ToList();
+        if (HasDuplicateIds(matched.Select(c => c.RemoteId)))
+            return Array.Empty<(Guid, string, bool, DateTime)>();
+
+        return matched
             .Select(c => (
                 c.RemoteId,
                 string.IsNullOrWhiteSpace(c.RelativePath) ? c.RemoteId.ToString("N")[..8] : LeafName(c.RelativePath),

@@ -45,7 +45,10 @@ public sealed class MessengerDiskCache
                     return Array.Empty<CachedContact>();
                 return dto.Contacts
                     .Where(c => c.Id != Guid.Empty)
-                    .Select(c => new CachedContact(c.Id, string.IsNullOrWhiteSpace(c.Name) ? c.Id.ToString("D") : c.Name))
+                    .Select(c => new CachedContact(
+                        c.Id,
+                        string.IsNullOrWhiteSpace(c.Name) ? c.Id.ToString("D") : c.Name,
+                        c.IsGroup || MessengerConversationScope.IsGroupKind(c.Kind)))
                     .ToList();
             }
             catch
@@ -105,7 +108,15 @@ public sealed class MessengerDiskCache
                     UserContactsBagId = bagId,
                     Contacts = contacts
                         .Where(c => c.Id != Guid.Empty)
-                        .Select(c => new ContactDto { Id = c.Id, Name = c.Name ?? "" })
+                        .Select(c => new ContactDto
+                        {
+                            Id = c.Id,
+                            Name = c.Name ?? "",
+                            IsGroup = c.IsGroup,
+                            Kind = c.IsGroup
+                                ? MessengerConversationScope.KindGroup
+                                : MessengerConversationScope.KindPeer
+                        })
                         .ToList()
                 };
                 File.WriteAllText(ContactsPath(ownerUserId), JsonSerializer.Serialize(dto, JsonOptions));
@@ -117,19 +128,32 @@ public sealed class MessengerDiskCache
         }
     }
 
-    public IReadOnlyList<CachedMessage> TryLoadMessages(Guid ownerUserId, Guid partnerUserId)
+    public IReadOnlyList<CachedMessage> TryLoadMessages(
+        Guid ownerUserId,
+        Guid conversationId,
+        bool isGroup = false)
     {
         lock (_io)
         {
             try
             {
-                var path = MessagesPath(ownerUserId, partnerUserId);
+                var path = MessagesPath(ownerUserId, conversationId, isGroup);
                 if (!File.Exists(path)) return Array.Empty<CachedMessage>();
                 var dto = JsonSerializer.Deserialize<MessagesFile>(File.ReadAllText(path), JsonOptions);
-                if (dto?.Messages == null
-                    || dto.OwnerUserId != ownerUserId
-                    || dto.PartnerUserId != partnerUserId)
+                if (dto?.Messages == null || dto.OwnerUserId != ownerUserId)
                     return Array.Empty<CachedMessage>();
+                if (isGroup)
+                {
+                    if (dto.ConversationGroupId != conversationId
+                        || dto.Kind == MessengerConversationScope.KindPeer)
+                        return Array.Empty<CachedMessage>();
+                }
+                else if (dto.PartnerUserId != conversationId
+                         || dto.Kind == MessengerConversationScope.KindGroup)
+                {
+                    return Array.Empty<CachedMessage>();
+                }
+
                 return dto.Messages
                     .Where(m => m.EntityId != Guid.Empty || m.IsDateSeparator)
                     .Select(m => new CachedMessage(
@@ -143,7 +167,9 @@ public sealed class MessengerDiskCache
                         m.IsDateSeparator,
                         m.TimeLabel ?? "",
                         m.DayLabel ?? "",
-                        m.AttachmentIds ?? Array.Empty<Guid>()))
+                        m.AttachmentIds ?? Array.Empty<Guid>(),
+                        m.IsDeleted,
+                        m.IsEdited))
                     .ToList();
             }
             catch
@@ -153,7 +179,11 @@ public sealed class MessengerDiskCache
         }
     }
 
-    public void SaveMessagesAsap(Guid ownerUserId, Guid partnerUserId, IEnumerable<CachedMessage> messages)
+    public void SaveMessagesAsap(
+        Guid ownerUserId,
+        Guid conversationId,
+        IEnumerable<CachedMessage> messages,
+        bool isGroup = false)
     {
         if (!PreferOnlineUiCache.ShouldWriteCacheAsap(onlineFetchSucceeded: true)) return;
         lock (_io)
@@ -164,7 +194,11 @@ public sealed class MessengerDiskCache
                 var dto = new MessagesFile
                 {
                     OwnerUserId = ownerUserId,
-                    PartnerUserId = partnerUserId,
+                    PartnerUserId = isGroup ? Guid.Empty : conversationId,
+                    ConversationGroupId = isGroup ? conversationId : Guid.Empty,
+                    Kind = isGroup
+                        ? MessengerConversationScope.KindGroup
+                        : MessengerConversationScope.KindPeer,
                     SavedUtc = DateTime.UtcNow,
                     Messages = messages.Select(m => new MessageDto
                     {
@@ -178,12 +212,81 @@ public sealed class MessengerDiskCache
                         IsDateSeparator = m.IsDateSeparator,
                         TimeLabel = m.TimeLabel,
                         DayLabel = m.DayLabel,
-                        AttachmentIds = m.AttachmentIds.ToArray()
+                        AttachmentIds = m.AttachmentIds.ToArray(),
+                        IsDeleted = m.IsDeleted,
+                        IsEdited = m.IsEdited
                     }).ToList()
                 };
                 File.WriteAllText(
-                    MessagesPath(ownerUserId, partnerUserId),
+                    MessagesPath(ownerUserId, conversationId, isGroup),
                     JsonSerializer.Serialize(dto, JsonOptions));
+            }
+            catch
+            {
+                // Best-effort.
+            }
+        }
+    }
+
+    /// <summary>NDC1 1:1 hide-for-me — durable partner omit keyed by owner.</summary>
+    public IReadOnlySet<Guid> TryLoadHiddenPeerIds(Guid ownerUserId)
+    {
+        if (ownerUserId == Guid.Empty) return new HashSet<Guid>();
+        lock (_io)
+        {
+            try
+            {
+                var path = HiddenPeersPath(ownerUserId);
+                if (!File.Exists(path)) return new HashSet<Guid>();
+                var dto = JsonSerializer.Deserialize<HiddenPeersFile>(File.ReadAllText(path), JsonOptions);
+                if (dto == null || dto.OwnerUserId != ownerUserId)
+                    return new HashSet<Guid>();
+                return dto.PartnerUserIds?
+                    .Where(id => id != Guid.Empty)
+                    .ToHashSet()
+                    ?? new HashSet<Guid>();
+            }
+            catch
+            {
+                return new HashSet<Guid>();
+            }
+        }
+    }
+
+    public void SaveHiddenPeerIdsAsap(Guid ownerUserId, IEnumerable<Guid> partnerUserIds)
+    {
+        if (ownerUserId == Guid.Empty) return;
+        lock (_io)
+        {
+            try
+            {
+                Directory.CreateDirectory(_root);
+                var dto = new HiddenPeersFile
+                {
+                    OwnerUserId = ownerUserId,
+                    SavedUtc = DateTime.UtcNow,
+                    PartnerUserIds = partnerUserIds.Where(id => id != Guid.Empty).Distinct().ToList()
+                };
+                File.WriteAllText(HiddenPeersPath(ownerUserId), JsonSerializer.Serialize(dto, JsonOptions));
+            }
+            catch
+            {
+                // Best-effort.
+            }
+        }
+    }
+
+    /// <summary>CACHE1/NDC1 — wipe local group message page after Prefer Api omit or leave.</summary>
+    public void DeleteGroupMessagesAsap(Guid ownerUserId, Guid conversationGroupId)
+    {
+        if (ownerUserId == Guid.Empty || conversationGroupId == Guid.Empty) return;
+        lock (_io)
+        {
+            try
+            {
+                var path = MessagesPath(ownerUserId, conversationGroupId, isGroup: true);
+                if (File.Exists(path))
+                    File.Delete(path);
             }
             catch
             {
@@ -205,10 +308,15 @@ public sealed class MessengerDiskCache
     private string ContactsPath(Guid ownerUserId) =>
         Path.Combine(_root, $"contacts-{ownerUserId:N}.json");
 
-    private string MessagesPath(Guid ownerUserId, Guid partnerUserId) =>
-        Path.Combine(_root, $"messages-{ownerUserId:N}-{partnerUserId:N}.json");
+    private string HiddenPeersPath(Guid ownerUserId) =>
+        Path.Combine(_root, $"hidden-peers-{ownerUserId:N}.json");
 
-    public readonly record struct CachedContact(Guid Id, string Name);
+    private string MessagesPath(Guid ownerUserId, Guid conversationId, bool isGroup) =>
+        Path.Combine(
+            _root,
+            MessengerConversationScope.MessagesDiskFileName(ownerUserId, isGroup, conversationId));
+
+    public readonly record struct CachedContact(Guid Id, string Name, bool IsGroup = false);
 
     public readonly record struct CachedMessage(
         Guid EntityId,
@@ -219,7 +327,16 @@ public sealed class MessengerDiskCache
         bool IsDateSeparator,
         string TimeLabel,
         string DayLabel,
-        IReadOnlyList<Guid> AttachmentIds);
+        IReadOnlyList<Guid> AttachmentIds,
+        bool IsDeleted = false,
+        bool IsEdited = false);
+
+    private sealed class HiddenPeersFile
+    {
+        public Guid OwnerUserId { get; set; }
+        public DateTime SavedUtc { get; set; }
+        public List<Guid>? PartnerUserIds { get; set; }
+    }
 
     private sealed class ContactsFile
     {
@@ -233,12 +350,16 @@ public sealed class MessengerDiskCache
     {
         public Guid Id { get; set; }
         public string Name { get; set; } = "";
+        public bool IsGroup { get; set; }
+        public string? Kind { get; set; }
     }
 
     private sealed class MessagesFile
     {
         public Guid OwnerUserId { get; set; }
         public Guid PartnerUserId { get; set; }
+        public Guid ConversationGroupId { get; set; }
+        public string? Kind { get; set; }
         public DateTime SavedUtc { get; set; }
         public List<MessageDto>? Messages { get; set; }
     }
@@ -254,5 +375,7 @@ public sealed class MessengerDiskCache
         public string TimeLabel { get; set; } = "";
         public string DayLabel { get; set; } = "";
         public Guid[]? AttachmentIds { get; set; }
+        public bool IsDeleted { get; set; }
+        public bool IsEdited { get; set; }
     }
 }

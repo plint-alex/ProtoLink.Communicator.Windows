@@ -34,6 +34,26 @@ public static class ShareAccountStrings
     public static string CopyTextLabel(string? uiLanguage) =>
         IsRussian(uiLanguage) ? "Копировать текст" : "Copy text";
 
+    /// <summary>M15 lasting-message menu — Edit (sender).</summary>
+    public static string EditMessageLabel(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "Редактировать" : "Edit";
+
+    /// <summary>M15 lasting-message menu — Delete (sender).</summary>
+    public static string DeleteMessageLabel(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "Удалить" : "Delete";
+
+    /// <summary>M15 muted bubble marker near time/ticks.</summary>
+    public static string EditedMarkerLabel(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "изменено" : "edited";
+
+    /// <summary>M15 soft tombstone (≠ File removed).</summary>
+    public static string MessageDeletedTombstone(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "Сообщение удалено" : "Message deleted";
+
+    /// <summary>M15 confirm before Prefer Api soft delete.</summary>
+    public static string DeleteMessageConfirm(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "Удалить это сообщение у всех?" : "Delete this message for everyone?";
+
     /// <summary>D-format Guid for Add contact / Share paste / Cloud Copy id; null when unresolved.</summary>
     public static string? FormatUserIdForClipboard(Guid userId) =>
         userId == Guid.Empty ? null : userId.ToString("D");

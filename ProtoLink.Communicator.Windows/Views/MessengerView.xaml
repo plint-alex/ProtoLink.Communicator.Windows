@@ -66,6 +66,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,0,0,1"
                     Padding="12,10" Background="{DynamicResource ToolbarBackground}">
@@ -74,6 +75,11 @@
                             Command="{Binding RefreshContactsCommand}"
                             Background="Transparent" BorderThickness="0"
                             Foreground="{DynamicResource ForegroundBrush}"/>
+                    <Button DockPanel.Dock="Right" Content="New group" Padding="10,4" Margin="0,0,4,0"
+                            Command="{Binding CreateGroupCommand}"
+                            Background="Transparent" BorderThickness="0"
+                            Foreground="{DynamicResource ForegroundBrush}"
+                            AutomationProperties.Name="New group"/>
                     <TextBlock Text="Chats" FontSize="18" FontWeight="SemiBold"
                                VerticalAlignment="Center"
                                Foreground="{DynamicResource ForegroundBrush}"/>
@@ -98,6 +104,14 @@
                                       Command="{Binding PlacementTarget.DataContext.CopyContactIdCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                       CommandParameter="{Binding PlacementTarget.SelectedItem, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                       AutomationProperties.Name="Copy contact id"/>
+                            <MenuItem Header="Leave group"
+                                      Command="{Binding PlacementTarget.DataContext.LeaveGroupCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.SelectedItem, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      AutomationProperties.Name="Leave group"/>
+                            <MenuItem Header="Hide chat"
+                                      Command="{Binding PlacementTarget.DataContext.HidePeerChatCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.SelectedItem, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      AutomationProperties.Name="Hide chat"/>
                         </ContextMenu>
                     </ListBox.ContextMenu>
                     <ListBox.ItemTemplate>
@@ -134,13 +148,6 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <TextBlock Text="Loading…"
-                           FontSize="14"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource ForegroundBrush}"
-                           AutomationProperties.Name="Contacts loading"
-                           Visibility="{Binding IsContactsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                 <TextBlock Text="{Binding ContactsEmptyHint}"
                            FontSize="14"
                            TextWrapping="Wrap"
@@ -152,6 +159,17 @@
                            AutomationProperties.Name="Contacts empty"
                            Visibility="{Binding ShowContactsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
             </Grid>
+            <!-- MLS1: contacts load/sync in reserved bottom strip — no center Loading overlay -->
+            <Border x:Name="ContactsStatusStrip" Grid.Row="2"
+                    Padding="12,6" MinHeight="28"
+                    Background="{DynamicResource ToolbarBackground}"
+                    BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0"
+                    Visibility="{Binding ShowBottomStatusStrip, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <TextBlock Text="{Binding BottomStatusText}" FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource ChatBubbleTimeBrush}"
+                           AutomationProperties.Name="Contacts loading"/>
+            </Border>
         </Grid>
 
         <!-- Chat pane -->
@@ -160,6 +178,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
@@ -219,6 +238,10 @@
                          Background="{DynamicResource ChatBackgroundBrush}"
                          BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel"
                          ScrollViewer.ScrollChanged="OnMessagesScrollChanged"
                          ItemContainerStyle="{StaticResource ChatListBoxItemStyle}">
                     <ListBox.ItemTemplate>
@@ -265,6 +288,14 @@
                                     </Grid.Style>
                                     <Grid.ContextMenu>
                                         <ContextMenu>
+                                            <MenuItem Header="{Binding PlacementTarget.Tag.EditMessageLabel, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      Command="{Binding PlacementTarget.Tag.EditMessageCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      AutomationProperties.Name="Edit"/>
+                                            <MenuItem Header="{Binding PlacementTarget.Tag.DeleteMessageLabel, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      Command="{Binding PlacementTarget.Tag.DeleteMessageCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                      AutomationProperties.Name="Delete"/>
                                             <MenuItem Header="{Binding PlacementTarget.Tag.CopyTextLabel, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                       Command="{Binding PlacementTarget.Tag.CopyTextCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                       CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
@@ -367,6 +398,10 @@
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
 
+                                            <TextBlock Text="{Binding DeletedTombstoneText}"
+                                                       TextWrapping="Wrap" FontStyle="Italic"
+                                                       Foreground="{DynamicResource ChatBubbleTimeBrush}"
+                                                       Visibility="{Binding ShowDeletedTombstone, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                             <TextBlock Text="{Binding Text}"
                                                        TextWrapping="Wrap"
                                                        Foreground="{DynamicResource ChatBubbleTextBrush}"
@@ -430,6 +465,11 @@
                                                         CommandParameter="{Binding}"/>
                                             </StackPanel>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,0">
+                                                <TextBlock Text="{Binding DataContext.EditedMarkerLabel, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                           FontSize="11"
+                                                           Margin="0,0,6,0"
+                                                           Foreground="{DynamicResource ChatBubbleTimeBrush}"
+                                                           Visibility="{Binding ShowEditedMarker, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 <TextBlock Text="{Binding TimeLabel}"
                                                            FontSize="11"
                                                            Foreground="{DynamicResource ChatBubbleTimeBrush}"/>
@@ -488,14 +528,6 @@
                            HorizontalAlignment="Center" VerticalAlignment="Center"
                            Foreground="{DynamicResource ChatBubbleTimeBrush}"
                            Visibility="{Binding SelectedContact, Converter={StaticResource NullToVisibilityConverter}, ConverterParameter=Inverse}"/>
-
-                <TextBlock Text="Loading…"
-                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                           FontSize="14"
-                           Foreground="{DynamicResource ChatBubbleTimeBrush}"
-                           IsHitTestVisible="False"
-                           Visibility="{Binding IsChatLoading, Converter={StaticResource BooleanToVisibilityConverter}}"
-                           AutomationProperties.Name="Chat loading"/>
 
                 <!-- M9 Media gallery -->
                 <Grid Background="{DynamicResource ContentBackground}"
@@ -571,7 +603,19 @@
                 </Grid>
             </Grid>
 
-            <Border Grid.Row="2" Background="{DynamicResource ContentBackground}"
+            <!-- MLS1: chat load/sync in reserved bottom strip above composer — no center Loading overlay -->
+            <Border x:Name="ChatStatusStrip" Grid.Row="2"
+                    Padding="12,6" MinHeight="28"
+                    Background="{DynamicResource ToolbarBackground}"
+                    BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0"
+                    Visibility="{Binding ShowBottomStatusStrip, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <TextBlock Text="{Binding BottomStatusText}" FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource ChatBubbleTimeBrush}"
+                           AutomationProperties.Name="Chat loading"/>
+            </Border>
+
+            <Border Grid.Row="3" Background="{DynamicResource ContentBackground}"
                     BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0"
                     Padding="8,6"
                     Visibility="{Binding SelectedContact, Converter={StaticResource NullToVisibilityConverter}}">
@@ -580,8 +624,21 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                    <DockPanel Grid.Row="0" Margin="0,0,0,4"
+                               Visibility="{Binding IsEditingMessage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <Button DockPanel.Dock="Right" Content="{Binding CancelEditLabel}"
+                                Padding="8,2" Margin="8,0,0,0"
+                                Command="{Binding CancelEditMessageCommand}"
+                                Background="Transparent" BorderThickness="0"
+                                Foreground="{DynamicResource ChatBubbleTimeBrush}"
+                                AutomationProperties.Name="Cancel edit"/>
+                        <TextBlock Text="{Binding EditingBannerText}" FontSize="12"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ChatBubbleTimeBrush}"/>
+                    </DockPanel>
+                    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
                                   Margin="0,0,0,4">
                         <ItemsControl ItemsSource="{Binding PendingAttachments}">
                             <ItemsControl.ItemsPanel>
@@ -628,10 +685,10 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
-                    <TextBlock Grid.Row="1" Text="{Binding AttachStatusMessage}" FontSize="12" Margin="0,0,0,4"
+                    <TextBlock Grid.Row="2" Text="{Binding AttachStatusMessage}" FontSize="12" Margin="0,0,0,4"
                                Foreground="#FFC62828"
                                Visibility="{Binding AttachStatusMessage, Converter={StaticResource NullToVisibilityConverter}}"/>
-                    <Grid Grid.Row="2">
+                    <Grid Grid.Row="3">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
@@ -641,6 +698,16 @@
                                 Margin="0,0,6,0" MinWidth="36" Padding="8,6" ToolTip="Attach"
                                 Background="Transparent" BorderThickness="0"
                                 Click="OnAttachMenuClick">
+                            <Button.Style>
+                                <Style TargetType="Button">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsEditingMessage}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
                             <Button.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem Header="File…" Command="{Binding AttachFromDiskCommand}"/>
@@ -654,7 +721,7 @@
                                  VerticalContentAlignment="Center"
                                  Padding="10,6"
                                  PreviewKeyDown="OnComposerPreviewKeyDown"/>
-                        <Button Content="Send" Command="{Binding SendCommand}" Grid.Column="2"
+                        <Button Content="{Binding ComposerSendLabel}" Command="{Binding SendCommand}" Grid.Column="2"
                                 MinWidth="64" Padding="12,6"
                                 Background="#FF2AABEE" Foreground="White" BorderThickness="0"/>
                     </Grid>

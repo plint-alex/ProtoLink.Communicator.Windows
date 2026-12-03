@@ -34,5 +34,7 @@ public class MapLocalFolderStringsTests
         Assert.Contains("мастера", MapLocalFolderStrings.WizardOpening("ru"), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Could not open", MapLocalFolderStrings.WizardOpenFailed("en"), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("мастер", MapLocalFolderStrings.WizardOpenFailed("ru"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("mapping was not saved", MapLocalFolderStrings.WizardMapPersistFailed("en"), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("сопоставление", MapLocalFolderStrings.WizardMapPersistFailed("ru"), StringComparison.OrdinalIgnoreCase);
     }
 }
