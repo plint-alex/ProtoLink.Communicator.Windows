@@ -161,6 +161,27 @@ public sealed partial class SyncEngine
                 {
                     listThrottle.Release();
                 }
+
+                // Successful [] / stub-only inventory ≠ proven-empty when local is populated
+                // (2026-12-04 AgentsRoot Soft Ready empty-push wipe).
+                var parentRel = waveParents
+                    .Where(p => p.FolderId == id)
+                    .Select(p => p.RelativeParent)
+                    .FirstOrDefault();
+                if (parentRel == null)
+                    continue;
+                var parentNorm = SyncPathUtil.Normalize(parentRel);
+                if (inventoryUnknownRels.Contains(parentNorm))
+                    continue;
+                if (!ShouldTreatForceInventoryAsUnknown(
+                        structureCache[id], parentRel, mapping.LocalRootPath))
+                    continue;
+                inventoryUnknownRels.Add(parentNorm);
+                SyncRemoteDownload.LogMaterializeFailed(
+                    "ForcePullMapping.InventoryEmptyLocalPopulated",
+                    string.IsNullOrEmpty(parentNorm) ? "." : parentNorm,
+                    id.ToString(),
+                    "empty/stub-only GetEntities with local children — skip prune");
             }
 
             var waveLocated = new List<RemoteLocated>();
@@ -175,7 +196,7 @@ public sealed partial class SyncEngine
 
                     var name = CloudApiService.GetDisplayName(child);
                     if (string.IsNullOrEmpty(name) ||
-                        CloudApiService.IsSyntheticCloudFileDisplayName(child, name))
+                        CloudApiService.IsSyntheticCloudDisplayName(child, name))
                         continue;
 
                     var rel = SyncPathUtil.Join(relativeParent, name);
@@ -306,6 +327,56 @@ public sealed partial class SyncEngine
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Nested Force GetEntities that returns no usable names (empty or synthetic-only) while
+    /// the local parent already has children is unknown — not a proven-empty prune warrant
+    /// (Soft Ready / SizeBytes=0 stub inventory wipe class).
+    /// </summary>
+    internal static bool ShouldTreatForceInventoryAsUnknown(
+        IReadOnlyList<GetEntitiesResult> kids,
+        string relativeParent,
+        string localRootPath)
+    {
+        var named = 0;
+        foreach (var child in kids)
+        {
+            if (!CloudEntityClassify.IsCloudFolderOrFile(child.TypeEntityId, child.Code))
+                continue;
+            var name = CloudApiService.GetDisplayName(child);
+            if (string.IsNullOrEmpty(name) ||
+                CloudApiService.IsSyntheticCloudDisplayName(child, name))
+                continue;
+            named++;
+        }
+
+        if (named > 0)
+            return false;
+
+        return LocalParentHasImmediateChildren(localRootPath, relativeParent);
+    }
+
+    internal static bool LocalParentHasImmediateChildren(string localRootPath, string relativeParent)
+    {
+        var parentNorm = SyncPathUtil.Normalize(relativeParent);
+        var parentFull = string.IsNullOrEmpty(parentNorm)
+            ? localRootPath
+            : Path.Combine(
+                localRootPath,
+                parentNorm.Replace('/', Path.DirectorySeparatorChar));
+        if (!Directory.Exists(parentFull))
+            return false;
+
+        try
+        {
+            return Directory.EnumerateFileSystemEntries(parentFull).Any();
+        }
+        catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
+        {
+            // Soft-fail: prefer keep over wipe when we cannot inspect (NFR-SYNC-1).
+            return true;
+        }
     }
 
     private async Task<int> MaterializeForceFilesAsync(

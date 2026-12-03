@@ -1035,6 +1035,18 @@ public sealed partial class SyncEngine
                 {
                     if (rem.Meta.MappingId != mapping.Id) break;
                     if (cross.Any(x => x.Entry.Id == rem.Meta.RemoteId)) break;
+                    // Walk can miss Agents when Soft Ready / empty GetEntities lists nothing —
+                    // do not delete local Agents tree (Android isUnderAgentsTree parity · 2026-12-04).
+                    if (AgentsRoleQueuePaths.IsUnderAgentsTree(rem.Meta.RelativePath) ||
+                        AgentsRoleQueuePaths.IsForcePruneProtected(rem.Meta.RelativePath, mapping.LocalRootPath))
+                    {
+                        SyncRemoteDownload.LogMaterializeFailed(
+                            "ApplyRemotePhase.AgentsTreeSkipRemoved",
+                            rem.Meta.RelativePath,
+                            rem.Meta.RemoteId.ToString("D"),
+                            "skip Sync Removed under Agents tree");
+                        break;
+                    }
                     var full = ToFull(mapping.LocalRootPath, rem.Meta.RelativePath);
                     if (rem.Meta.IsFolder) await MappedFolderIoGate.DeleteDirectoryAsync(full);
                     else await MappedFolderIoGate.DeleteFileAsync(full);

@@ -11,6 +11,9 @@ namespace ProtoLink.Communicator.Windows.Services.Sync;
 /// task shells; local done content stays prune-protected.
 /// Incident 2026-11-21: role-only exclude left <c>Agents/inbox</c> wipeable — mailbox queues
 /// are the same Force class as role queues.
+/// Incident 2026-12-04: empty Soft Ready / stub inventory wiped AgentsRoot — Force prune and
+/// Sync ApplyRemote.Removed protect the <strong>entire</strong> Agents tree (docs/output too),
+/// not only role/mailbox queues (Android <c>isUnderAgentsTree</c> parity).
 /// </summary>
 internal static class AgentsRoleQueuePaths
 {
@@ -24,11 +27,13 @@ internal static class AgentsRoleQueuePaths
     private static readonly string[] MailboxExcludedQueues = { "todo", "done" };
 
     /// <summary>
-    /// Skip destructive Force prune for excluded-queue paths, their role/mailbox/Agents ancestors,
+    /// Skip destructive Force prune for the whole Agents tree, excluded-queue paths,
     /// and any directory that contains such a queue on disk (e.g. <c>Protolink.ru</c>).
     /// </summary>
     public static bool IsForcePruneProtected(string relativePath, string? localRootFullPath = null)
     {
+        if (IsUnderAgentsTree(relativePath))
+            return true;
         if (MatchesOpenQueueOrAgentsRolesAncestor(relativePath))
             return true;
 
@@ -40,6 +45,18 @@ internal static class AgentsRoleQueuePaths
             return false;
 
         return DirectoryContainsAgentsExcludedQueue(full);
+    }
+
+    /// <summary>
+    /// True when <paramref name="relativePath"/> is under any <c>Agents</c> segment
+    /// (including <c>Agents/docs</c>, <c>Agents/output</c> — not only queues).
+    /// Android <c>isUnderAgentsTree</c> parity; Soft Ready empty-inventory wipe class 2026-12-04.
+    /// </summary>
+    public static bool IsUnderAgentsTree(string relativePath)
+    {
+        var parts = SyncPathUtil.Normalize(relativePath)
+            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Any(p => p.Equals("Agents", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

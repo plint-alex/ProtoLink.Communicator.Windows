@@ -826,6 +826,20 @@ public class CloudApiService
         CloudEntityClassify.IsFile(entity.TypeEntityId, entity.Code)
         && string.Equals(displayName, $"file-{entity.Id:N}", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// True when <paramref name="displayName"/> is the Values-less folder fallback (<c>folder-{id:N}</c>).
+    /// Force must not treat stub folders as proven inventory (Soft Ready empty-push wipe class).
+    /// </summary>
+    public static bool IsSyntheticCloudFolderDisplayName(GetEntitiesResult entity, string displayName) =>
+        CloudEntityClassify.IsFolder(entity.TypeEntityId, entity.Code)
+        && !CloudEntityClassify.IsCloudRootCode(entity.Code)
+        && string.Equals(displayName, $"folder-{entity.Id:N}", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>File or folder synthetic Values-less display name.</summary>
+    public static bool IsSyntheticCloudDisplayName(GetEntitiesResult entity, string displayName) =>
+        IsSyntheticCloudFileDisplayName(entity, displayName)
+        || IsSyntheticCloudFolderDisplayName(entity, displayName);
+
     private static string? ValueAsTrimmedString(object? value)
     {
         if (value == null) return null;
