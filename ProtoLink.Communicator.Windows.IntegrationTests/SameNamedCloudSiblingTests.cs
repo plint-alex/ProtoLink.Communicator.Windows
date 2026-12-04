@@ -106,4 +106,59 @@ public sealed class SameNamedCloudSiblingTests
         Assert.Null(SameNamedCloudSibling.PreferExisting(
             parent, "index.html", isFolder: false, new[] { other }));
     }
+
+    [Fact]
+    public void DecideMatchBeforeCreate_PreferExisting_AdoptsWhenSafe()
+    {
+        var sibling = new RemoteEntryInfo
+        {
+            Id = Guid.Parse("77777777-7777-4777-8777-777777777777"),
+            ParentId = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+            Name = "docs",
+            IsFolder = true,
+            UpdateTime = DateTime.UtcNow
+        };
+
+        Assert.Equal(
+            SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt,
+            SameNamedCloudSibling.DecideMatchBeforeCreate(
+                sibling, listingOk: true, wouldCollapseIfAdopted: false));
+    }
+
+    [Fact]
+    public void DecideMatchBeforeCreate_PreferExisting_Collapse_RefusesBlindCreate()
+    {
+        var sibling = new RemoteEntryInfo
+        {
+            Id = Guid.Parse("88888888-8888-4888-8888-888888888888"),
+            ParentId = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+            Name = "docs",
+            IsFolder = true,
+            UpdateTime = DateTime.UtcNow
+        };
+
+        // Regression: WouldCollapse used to null PreferExisting then AddEntity same name.
+        Assert.Equal(
+            SameNamedCloudSibling.MatchBeforeCreateDecision.Skip,
+            SameNamedCloudSibling.DecideMatchBeforeCreate(
+                sibling, listingOk: true, wouldCollapseIfAdopted: true));
+    }
+
+    [Fact]
+    public void DecideMatchBeforeCreate_ListingFailed_RefusesBlindCreate()
+    {
+        Assert.Equal(
+            SameNamedCloudSibling.MatchBeforeCreateDecision.Skip,
+            SameNamedCloudSibling.DecideMatchBeforeCreate(
+                preferExisting: null, listingOk: false, wouldCollapseIfAdopted: false));
+    }
+
+    [Fact]
+    public void DecideMatchBeforeCreate_AbsentAndListingOk_AllowsCreate()
+    {
+        Assert.Equal(
+            SameNamedCloudSibling.MatchBeforeCreateDecision.Create,
+            SameNamedCloudSibling.DecideMatchBeforeCreate(
+                preferExisting: null, listingOk: true, wouldCollapseIfAdopted: false));
+    }
 }

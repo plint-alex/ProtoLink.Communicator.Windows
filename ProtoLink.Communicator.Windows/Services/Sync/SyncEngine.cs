@@ -566,9 +566,11 @@ public sealed partial class SyncEngine
                     && SyncMetaRemoteIdUniqueness.WouldCollapse(
                         _store.GetAll(mapping.Id), mapping.Id, path, existingRemote.Entry.Id))
                 {
+                    // PreferExisting/path matched a sibling, but meta already maps that RemoteId
+                    // elsewhere — refuse create (null-and-fallthrough minted same-name siblings).
                     System.Diagnostics.Debug.WriteLine(
-                        $"[Sync] skip adopt {path}: RemoteId {existingRemote.Entry.Id:D} already backs another path");
-                    existingRemote = null;
+                        $"[Sync] skip adopt+create {path}: RemoteId {existingRemote.Entry.Id:D} already backs another path");
+                    continue;
                 }
 
                 if (existingRemote != null)
@@ -712,24 +714,20 @@ public sealed partial class SyncEngine
                     (reuse, listingOkCreate) = await ResolveExistingSiblingAsync(
                         parentId.Value, addName, a.Entry.IsFolder, remoteInMapping, siblingCache, ct);
                 }
-                if (reuse == null && !listingOkCreate)
+                var collapseReuse = reuse != null
+                    && SyncMetaRemoteIdUniqueness.WouldCollapse(
+                        _store.GetAll(mapping.Id), mapping.Id, path, reuse.Id);
+                var beforeCreate = SameNamedCloudSibling.DecideMatchBeforeCreate(
+                    reuse, listingOkCreate, collapseReuse);
+                if (beforeCreate == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip)
                 {
                     System.Diagnostics.Debug.WriteLine(
-                        $"[Sync] skip create {path}: sibling listing failed under {parentId.Value:D}");
+                        collapseReuse
+                            ? $"[Sync] skip create {path}: PreferExisting RemoteId {reuse!.Id:D} already backs another path"
+                            : $"[Sync] skip create {path}: sibling listing failed under {parentId.Value:D}");
                     continue;
                 }
-                if (reuse != null)
-                {
-                    var id = reuse.Id;
-                    if (SyncMetaRemoteIdUniqueness.WouldCollapse(
-                            _store.GetAll(mapping.Id), mapping.Id, path, id))
-                    {
-                        System.Diagnostics.Debug.WriteLine(
-                            $"[Sync] skip reuse {path}: RemoteId {id:D} already backs another path");
-                        reuse = null;
-                    }
-                }
-                if (reuse != null)
+                if (beforeCreate == SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt && reuse != null)
                 {
                     var id = reuse.Id;
                     if (!a.Entry.IsFolder)
@@ -1457,15 +1455,29 @@ public sealed partial class SyncEngine
                 if (existing != null) continue;
                 var (reuseFolder, folderListingOk) = await ResolveExistingSiblingAsync(
                     parentId.Value, name, isFolder: true, emptyWalk, siblingCache, ct);
-                if (reuseFolder == null && !folderListingOk) continue;
-                if (reuseFolder != null
+                var collapseFolder = reuseFolder != null
                     && SyncMetaRemoteIdUniqueness.WouldCollapse(
-                        _store.GetAll(mapping.Id), mapping.Id, path, reuseFolder.Id))
-                    reuseFolder = null;
-                var id = reuseFolder?.Id
-                    ?? await _api.AddEntityAsync(CloudEntityCodes.CloudFolder, new[] { parentId.Value }, name);
-                if (reuseFolder == null)
+                        _store.GetAll(mapping.Id), mapping.Id, path, reuseFolder.Id);
+                var folderDecision = SameNamedCloudSibling.DecideMatchBeforeCreate(
+                    reuseFolder, folderListingOk, collapseFolder);
+                if (folderDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip)
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[Sync] ForcePush skip folder {path}: refuse create-without-safe-match");
+                    continue;
+                }
+                Guid id;
+                if (folderDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt
+                    && reuseFolder != null)
+                {
+                    id = reuseFolder.Id;
+                }
+                else
+                {
+                    id = await _api.AddEntityAsync(
+                        CloudEntityCodes.CloudFolder, new[] { parentId.Value }, name);
                     RememberSibling(siblingCache, parentId.Value, id, name, isFolder: true);
+                }
                 if (SyncMetaRemoteIdUniqueness.WouldCollapse(
                         _store.GetAll(mapping.Id), mapping.Id, path, id))
                 {
@@ -1508,13 +1520,15 @@ public sealed partial class SyncEngine
                 {
                     var (reuseFile, fileListingOk) = await ResolveExistingSiblingAsync(
                         parentId.Value, name, isFolder: false, emptyWalk, siblingCache, ct);
-                    if (reuseFile == null && !fileListingOk)
-                        continue;
-                    if (reuseFile != null
+                    var collapseFile = reuseFile != null
                         && SyncMetaRemoteIdUniqueness.WouldCollapse(
-                            _store.GetAll(mapping.Id), mapping.Id, path, reuseFile.Id))
-                        reuseFile = null;
-                    if (reuseFile != null)
+                            _store.GetAll(mapping.Id), mapping.Id, path, reuseFile.Id);
+                    var fileDecision = SameNamedCloudSibling.DecideMatchBeforeCreate(
+                        reuseFile, fileListingOk, collapseFile);
+                    if (fileDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip)
+                        continue;
+                    if (fileDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt
+                        && reuseFile != null)
                     {
                         remoteId = reuseFile.Id;
                         await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(full, ct);

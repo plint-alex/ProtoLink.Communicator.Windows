@@ -7,6 +7,21 @@ namespace ProtoLink.Communicator.Windows.Services.Sync;
 /// </summary>
 public static class SameNamedCloudSibling
 {
+    /// <summary>
+    /// Match-before-create outcome. <see cref="MatchBeforeCreateDecision.Skip"/> must never
+    /// fall through to AddEntity — that minted same-name Cloud siblings after PreferExisting
+    /// + WouldCollapse null-and-create (MyNotesFolder regrowth / tip 1.1.26 Soft Ready class).
+    /// </summary>
+    public enum MatchBeforeCreateDecision
+    {
+        /// <summary>No same-name sibling under parent; listing proved absence.</summary>
+        Create,
+        /// <summary>Reuse PreferExisting id (update/adopt into meta).</summary>
+        Adopt,
+        /// <summary>Sibling exists but unsafe to adopt, or listing failed — refuse create.</summary>
+        Skip
+    }
+
     public static RemoteEntryInfo? PreferExisting(
         Guid parentId,
         string displayName,
@@ -34,6 +49,24 @@ public static class SameNamedCloudSibling
         }
 
         return best;
+    }
+
+    /// <summary>
+    /// Decide create vs adopt vs skip. When a same-name sibling exists but meta WouldCollapse
+    /// blocks adopt, returns Skip — never Create (no blind same-name mint).
+    /// </summary>
+    public static MatchBeforeCreateDecision DecideMatchBeforeCreate(
+        RemoteEntryInfo? preferExisting,
+        bool listingOk,
+        bool wouldCollapseIfAdopted)
+    {
+        if (preferExisting != null)
+            return wouldCollapseIfAdopted
+                ? MatchBeforeCreateDecision.Skip
+                : MatchBeforeCreateDecision.Adopt;
+        if (!listingOk)
+            return MatchBeforeCreateDecision.Skip;
+        return MatchBeforeCreateDecision.Create;
     }
 
     /// <summary>Newer UpdateTime wins; then smaller Id. Returns &lt;0 when a is preferred over b.</summary>
