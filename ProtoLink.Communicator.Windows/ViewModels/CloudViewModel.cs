@@ -197,6 +197,12 @@ public partial class CloudViewModel : ViewModelBase
             _ => _ = RunAddLocalFolderWizardAsync(),
             _ => ShowAddLocalFolderCta);
         ShowErrorDetailsCommand = new RelayCommand(_ => ShowErrorDetails(), _ => HasErrorDetails);
+        CancelCloudOpCommand = new RelayCommand(
+            _ => _ = CancelCloudOpAsync(),
+            _ => ShowCancelCloudOp);
+        RetryCloudOpCommand = new RelayCommand(
+            _ => RetryCloudOp(),
+            _ => ShowRetryCloudOp);
         InitLeaveCommands();
         InitFolderTreeCommands();
         _history.Changed += () =>
@@ -347,8 +353,17 @@ public partial class CloudViewModel : ViewModelBase
             OnPropertyChanged(nameof(ShowStatusBanner));
             // Force progress hides the network banner via ShowNetworkBanner getter.
             OnPropertyChanged(nameof(ShowNetworkBanner));
+            OnPropertyChanged(nameof(ShowCancelCloudOp));
+            OnPropertyChanged(nameof(ShowRetryCloudOp));
+            CommandManager.InvalidateRequerySuggested();
         }
     }
+
+    /// <summary>BF1: Cancel in-flight Sync/Force while busy (leaves local disk intact).</summary>
+    public bool ShowCancelCloudOp => CloudBigFolderOpControl.IsCancellableBusyStatus(_statusText);
+
+    /// <summary>BF1: Retry after Cancel/fail — re-Sync without wiping already-local success.</summary>
+    public bool ShowRetryCloudOp => CloudBigFolderOpControl.IsRetryableStatus(_statusText);
 
     /// <summary>AT-C6: shown when a folder listing fails; cleared on successful load / SignalR reconnect refresh.</summary>
     /// <remarks>
@@ -505,6 +520,8 @@ public partial class CloudViewModel : ViewModelBase
     public ICommand ForceDownloadCurrentMappingCommand { get; }
     public ICommand UnmapCurrentFolderCommand { get; }
     public ICommand ShowErrorDetailsCommand { get; }
+    public ICommand CancelCloudOpCommand { get; }
+    public ICommand RetryCloudOpCommand { get; }
 
     public CloudItemViewModel? SelectedItem
     {
@@ -1612,7 +1629,38 @@ public partial class CloudViewModel : ViewModelBase
         return status.StartsWith("Waiting for sync lock", StringComparison.OrdinalIgnoreCase)
                || status.StartsWith("Timed out waiting for sync lock", StringComparison.OrdinalIgnoreCase)
                || status.StartsWith("Force download", StringComparison.OrdinalIgnoreCase)
-               || status.StartsWith("Force upload", StringComparison.OrdinalIgnoreCase);
+               || status.StartsWith("Force upload", StringComparison.OrdinalIgnoreCase)
+               || status.StartsWith("Cancelling", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// BF1 user Cancel: stop exclusive Sync/Force; local files stay (no empty-inventory wipe).
+    /// </summary>
+    private async Task CancelCloudOpAsync()
+    {
+        StatusText = CloudBigFolderOpControl.CancellingStatus;
+        try
+        {
+            await _mappedSync.CancelUserCloudOpAsync(TimeSpan.FromSeconds(15));
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
+
+        // Do not call prune / ForcePull — Cancel must leave partial local tree intact (AT-BF1-2).
+        if (CloudBigFolderOpControl.IsCancellableBusyStatus(_statusText)
+            || string.Equals(_statusText, CloudBigFolderOpControl.CancellingStatus, StringComparison.OrdinalIgnoreCase))
+            StatusText = CloudBigFolderOpControl.CancelledStatus;
+    }
+
+    /// <summary>
+    /// BF1 Retry after Cancel/fail — RequestFullSync; Soft Ready EIN + NFR-SYNC-1 keep local success.
+    /// </summary>
+    private void RetryCloudOp()
+    {
+        StatusText = "Syncing…";
+        _ = _mappedSync.RequestFullSyncAsync();
     }
 
     /// <summary>Network strip visible only when flagged and Force progress is not owning status.</summary>

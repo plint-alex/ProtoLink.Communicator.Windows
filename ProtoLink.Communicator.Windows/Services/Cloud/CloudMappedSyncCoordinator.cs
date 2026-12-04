@@ -207,6 +207,28 @@ public sealed class CloudMappedSyncCoordinator
         CancelExclusiveWork();
     }
 
+    /// <summary>
+    /// BF1 user Cancel: stop exclusive Sync/Force, drop coalesced deferred work so Cancel does not
+    /// immediately restart, wait idle. Does <strong>not</strong> prune or wipe local disk
+    /// (AT-BF1-2 · Soft Ready EIN · NFR-SYNC-1).
+    /// </summary>
+    public async Task CancelUserCloudOpAsync(TimeSpan timeout)
+    {
+        Interlocked.Exchange(ref _deferredFullSync, 0);
+        Interlocked.Exchange(ref _deferredFolderSync, 0);
+        Interlocked.Exchange(ref _forcePreferred, 0);
+        await CancelAndWaitIdleAsync(timeout).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// BF1 exclusive lane busy — Sync/Force/push holding the map, or Cloud mutation suspend.
+    /// Soft-block concurrent Delete/Add (AT-BF1-6).
+    /// </summary>
+    public bool IsExclusiveLaneBusy =>
+        Volatile.Read(ref _syncActive) != 0
+        || Volatile.Read(ref _forcePreferred) != 0
+        || Volatile.Read(ref _cloudMutationSuspend) > 0;
+
     public void RestartFileWatchers() { }
 
     public Task RunFolderSynchronizeAsync(Guid folderId, string localPath) =>
@@ -822,6 +844,9 @@ public sealed class CloudMappedSyncCoordinator
 
     /// <summary>Test observation: exclusive lane currently held.</summary>
     internal bool IsSyncActiveForTests => Volatile.Read(ref _syncActive) != 0;
+
+    /// <summary>Test observation: Cloud mutation suspend (delete) count.</summary>
+    internal bool IsCloudMutationSuspendedForTests => Volatile.Read(ref _cloudMutationSuspend) > 0;
 
     /// <summary>Test observation: deferred full sync coalesced.</summary>
     internal bool HasDeferredFullSyncForTests => Volatile.Read(ref _deferredFullSync) != 0;

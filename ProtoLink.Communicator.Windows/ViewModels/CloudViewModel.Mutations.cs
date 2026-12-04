@@ -12,6 +12,7 @@ public partial class CloudViewModel
     private void NewSubfolder(CloudItemViewModel parentFolder)
     {
         if (!parentFolder.IsFolder) return;
+        if (TrySoftBlockMutatingOp()) return;
         if (!Dialogs.InputDialog.TryShow("Folder name:", "New subfolder", out var name) || string.IsNullOrWhiteSpace(name)) return;
         var nameTrim = name.Trim();
         var currentId = ListedFolderId!.Value;
@@ -45,6 +46,7 @@ public partial class CloudViewModel
     private void UploadHere(CloudItemViewModel targetFolder)
     {
         if (!targetFolder.IsFolder) return;
+        if (TrySoftBlockMutatingOp()) return;
         var dlg = new Microsoft.Win32.OpenFileDialog();
         if (dlg.ShowDialog() != true) return;
         var path = dlg.FileName;
@@ -81,6 +83,7 @@ public partial class CloudViewModel
     private void NewFolder()
     {
         if (ListedFolderId is not { } currentId) return;
+        if (TrySoftBlockMutatingOp()) return;
         if (!Dialogs.InputDialog.TryShow("Folder name:", "New folder", out var name) || string.IsNullOrWhiteSpace(name)) return;
         var nameTrim = name.Trim();
         var breadcrumbSnapshot = BreadcrumbPath.ToList();
@@ -111,6 +114,7 @@ public partial class CloudViewModel
     private void Upload()
     {
         if (ListedFolderId is not { } currentId) return;
+        if (TrySoftBlockMutatingOp()) return;
         var dlg = new Microsoft.Win32.OpenFileDialog();
         if (dlg.ShowDialog() != true) return;
         var path = dlg.FileName;
@@ -261,6 +265,14 @@ public partial class CloudViewModel
         return false;
     }
 
+    /// <summary>BF1 AT-BF1-6: soft-block Delete/Add while exclusive Sync/Force/mutation holds the map.</summary>
+    private bool TrySoftBlockMutatingOp()
+    {
+        if (!_mappedSync.IsExclusiveLaneBusy) return false;
+        StatusText = CloudBigFolderOpControl.SoftBlockBusyMessage;
+        return true;
+    }
+
     private async Task DeleteCloudTreeAsync(CloudItemViewModel item, bool forAllShared)
     {
         var backgroundStarted = false;
@@ -269,6 +281,13 @@ public partial class CloudViewModel
             if (!CanDeleteItem(item))
             {
                 StatusText = "You don't have permission to delete this item.";
+                return;
+            }
+
+            // Soft-block while Sync/Force/another mutation owns the lane (AT-BF1-6).
+            if (_mappedSync.IsExclusiveLaneBusy)
+            {
+                StatusText = CloudBigFolderOpControl.SoftBlockBusyMessage;
                 return;
             }
 

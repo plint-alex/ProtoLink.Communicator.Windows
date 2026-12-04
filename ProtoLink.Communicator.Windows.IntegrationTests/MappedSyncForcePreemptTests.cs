@@ -365,6 +365,78 @@ public class MappedSyncForcePreemptTests
         }
     }
 
+    /// <summary>
+    /// BF1 AT-BF1-2/3/6: user Cancel stops Sync, clears deferred so Retry does not wipe,
+    /// and exclusive lane reports busy for soft-block while Sync holds.
+    /// </summary>
+    [Fact]
+    public async Task CancelUserCloudOp_WhileSyncActive_ClearsDeferredAndIdles_NoWipe()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pl-bf1-cancel-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var sentinel = Path.Combine(root, "already-synced.txt");
+        await File.WriteAllTextAsync(sentinel, "keep-me");
+        try
+        {
+            var fake = new ForcePreemptFake { HangSynchronizeAll = true };
+            var mapping = new CloudSyncMapping
+            {
+                CloudFolderId = Guid.NewGuid(),
+                LocalPath = root,
+                CloudFolderName = "test-map"
+            };
+            var mappings = new ObservableCollection<CloudSyncMapping> { mapping };
+
+            var coordinator = new CloudMappedSyncCoordinator(
+                fake,
+                new CloudApiService(new HttpClient()),
+                mappings,
+                reloadCurrentFolderAsync: () => Task.CompletedTask,
+                setStatus: _ => { },
+                syncFullErrorReporter: null,
+                dispatcher: null,
+                isAuthenticated: () => true,
+                getUserId: () => null,
+                onAuthRequired: null,
+                onSyncCompleted: null,
+                startInterval: false);
+
+            var fullTask = coordinator.RequestFullSyncAsync();
+            await fake.FullStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(coordinator.IsSyncActiveForTests);
+            Assert.True(coordinator.IsExclusiveLaneBusy);
+
+            // Coalesce another full while hanging — Cancel must drop deferred (no restart wipe).
+            var coalesced = coordinator.RequestFullSyncAsync();
+            Assert.True(coalesced.IsCompleted);
+            Assert.True(coordinator.HasDeferredFullSyncForTests);
+
+            await coordinator.CancelUserCloudOpAsync(TimeSpan.FromSeconds(5));
+
+            Assert.True(fake.FullWasCancelled);
+            Assert.False(coordinator.HasDeferredFullSyncForTests);
+            Assert.False(coordinator.IsForcePreferredForTests);
+            await WaitUntilAsync(() => !coordinator.IsSyncActiveForTests, TimeSpan.FromSeconds(5));
+            Assert.False(coordinator.IsExclusiveLaneBusy);
+
+            // Local already-synced file must survive Cancel (AT-BF1-2 / Retry no-wipe).
+            Assert.True(File.Exists(sentinel));
+            Assert.Equal("keep-me", await File.ReadAllTextAsync(sentinel));
+
+            // Retry path: RequestFullSync again without deleting local success.
+            fake.HangSynchronizeAll = false;
+            await coordinator.RequestFullSyncAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(File.Exists(sentinel));
+            Assert.True(fake.SynchronizeAllCount >= 2);
+
+            await fullTask.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
