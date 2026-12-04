@@ -1697,8 +1697,6 @@ public class MessageViewModel : ViewModelBase
             if (_deliveryStatus == value) return;
             _deliveryStatus = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(TicksText));
-            OnPropertyChanged(nameof(ShowTicks));
             OnPropertyChanged(nameof(ShowFailedActions));
             OnPropertyChanged(nameof(IsFailed));
             OnPropertyChanged(nameof(ShowUploadProgress));
@@ -1738,17 +1736,7 @@ public class MessageViewModel : ViewModelBase
         && DeliveryStatus is MessageDeliveryStatus.Uploading or MessageDeliveryStatus.Sending;
     public double BubbleOpacity => DeliveryStatus == MessageDeliveryStatus.Failed ? 0.7 : 1.0;
 
-    /// <summary>Ticks only after Sent (M7); Uploading / Sending / Failed hide them.</summary>
-    public bool ShowTicks =>
-        IsFromMe
-        && !IsDateSeparator
-        && DeliveryStatus is MessageDeliveryStatus.Sent or MessageDeliveryStatus.Read;
-
-    public string TicksText => DeliveryStatus switch
-    {
-        MessageDeliveryStatus.Read => "✓✓",
-        _ => "✓"
-    };
+    // MS1: no per-message ✓/✓✓ chrome — unread/status stays on Chats; DeliveryStatus.Read still drives receipts.
 
     public static MessageViewModel DateHeader(string label) => new()
     {

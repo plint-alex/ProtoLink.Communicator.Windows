@@ -473,25 +473,6 @@
                                                 <TextBlock Text="{Binding TimeLabel}"
                                                            FontSize="11"
                                                            Foreground="{DynamicResource ChatBubbleTimeBrush}"/>
-                                                <TextBlock Text="{Binding TicksText}"
-                                                           FontSize="11"
-                                                           Margin="4,0,0,0"
-                                                           VerticalAlignment="Center">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                                            <Setter Property="Foreground" Value="#FF667781"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding ShowTicks}" Value="True">
-                                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding DeliveryStatus}" Value="Read">
-                                                                    <Setter Property="Foreground" Value="#FF53BDEB"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
