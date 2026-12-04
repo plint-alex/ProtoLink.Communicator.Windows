@@ -56,8 +56,10 @@ public static class SyncMetaRemoteIdUniqueness
     }
 
     /// <summary>
-    /// Parent for a local create: empty parent path → map root; non-empty missing parent → null
-    /// (caller must skip — do not hoist under map root or same-named leaves collapse).
+    /// Parent for a local create/rename/ForcePush: empty parent path → map root;
+    /// non-empty missing parent → null (caller must skip — do not hoist under map root,
+    /// which flattens nested disk folders to Cloud root and can PreferExisting-match
+    /// a same-named sibling under the wrong parent).
     /// </summary>
     public static Guid? ResolveCreateParentId(
         Guid mapRootId,

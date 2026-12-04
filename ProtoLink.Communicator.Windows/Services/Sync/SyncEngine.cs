@@ -467,11 +467,19 @@ public sealed partial class SyncEngine
         {
             ct.ThrowIfCancellationRequested();
             var newParentPath = SyncPathUtil.ParentOf(r.NewRelativePath);
-            var newParentId = ResolveParentId(mapping, newParentPath) ?? mapping.CloudFolderId;
+            // Missing nested parent meta → skip (do not hoist under map root / flatten-to-root).
+            var newParentId = SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
+                mapping.CloudFolderId, newParentPath, ResolveParentId(mapping, newParentPath));
+            if (newParentId == null)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[Sync] skip rename {r.Meta.RelativePath} → {r.NewRelativePath}: missing parent '{newParentPath}'");
+                continue;
+            }
             if (newParentId != r.Meta.ParentRemoteId)
             {
                 await _api.RemoveParentAsync(r.Meta.RemoteId, r.Meta.ParentRemoteId);
-                await _api.AddParentAsync(r.Meta.RemoteId, newParentId);
+                await _api.AddParentAsync(r.Meta.RemoteId, newParentId.Value);
             }
             if (!string.Equals(SyncPathUtil.NameOf(r.Meta.RelativePath), r.NewName, StringComparison.OrdinalIgnoreCase))
                 await _api.AddValueAsync(r.Meta.RemoteId, r.NewName);
@@ -480,7 +488,7 @@ public sealed partial class SyncEngine
             {
                 MappingId = mapping.Id,
                 RemoteId = r.Meta.RemoteId,
-                ParentRemoteId = newParentId,
+                ParentRemoteId = newParentId.Value,
                 RelativePath = r.NewRelativePath,
                 IsFolder = r.Meta.IsFolder,
                 SizeBytes = r.Meta.SizeBytes,

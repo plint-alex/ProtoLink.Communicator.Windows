@@ -107,6 +107,27 @@ public sealed class SameNamedCloudSiblingTests
             parent, "index.html", isFolder: false, new[] { other }));
     }
 
+    /// <summary>
+    /// Same display name under a different parent must not match (flatten / wrong-parent class).
+    /// </summary>
+    [Fact]
+    public void PreferExisting_IgnoresSameNameUnderDifferentParent()
+    {
+        var wantedParent = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var otherParent = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        var atRoot = new RemoteEntryInfo
+        {
+            Id = Guid.Parse("33333333-3333-4333-8333-333333333333"),
+            ParentId = otherParent,
+            Name = "docs",
+            IsFolder = true,
+            UpdateTime = DateTime.UtcNow
+        };
+
+        Assert.Null(SameNamedCloudSibling.PreferExisting(
+            wantedParent, "docs", isFolder: true, new[] { atRoot }));
+    }
+
     [Fact]
     public void DecideMatchBeforeCreate_PreferExisting_AdoptsWhenSafe()
     {

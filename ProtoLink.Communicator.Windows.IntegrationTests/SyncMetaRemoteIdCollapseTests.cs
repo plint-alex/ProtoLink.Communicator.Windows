@@ -69,6 +69,23 @@ public class SyncMetaRemoteIdCollapseTests
             root, "protolink.ru/agents/roles/frontend-developer", parent));
     }
 
+    /// <summary>
+    /// Flatten-to-root regression: nested rename/create must never fall back to map root
+    /// when parent meta is missing (?? CloudFolderId hoist class).
+    /// </summary>
+    [Fact]
+    public void ResolveCreateParentId_NestedMissing_DoesNotHoistToMapRoot()
+    {
+        var root = Guid.Parse("756506b1-fe65-4121-8bc4-448acc5c3b16");
+        Assert.Null(SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
+            root, "child/nested", null));
+        // Empty Guid pending must not count as resolved parent (would hoist to root if coerced).
+        Assert.Null(SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
+            root, "child/nested", Guid.Empty));
+        Assert.Null(SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
+            root, "child", Guid.Empty));
+    }
+
     [Fact]
     public void BuildSoftReadyRows_DuplicateRemoteId_RefusesPaint()
     {
