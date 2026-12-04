@@ -58,6 +58,36 @@ public static class MessengerReadReceiptPersist
     }
 
     /// <summary>
+    /// MRA1: named readers = distinct user Parents on reader-scoped <c>status:read</c> values.
+    /// Excludes Message/Sent/Received/Contacts system parents and Empty.
+    /// </summary>
+    public static IReadOnlyList<Guid> ListReaderUserIds(IEnumerable<EntityValue>? values)
+    {
+        if (values == null) return Array.Empty<Guid>();
+        var set = new HashSet<Guid>();
+        foreach (var ev in values)
+        {
+            if (!string.Equals(ev.Type, "StringValue", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var s = ev.Value?.ToString();
+            if (s == null || !s.Equals(StatusRead, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (ev.Parents == null) continue;
+            foreach (var p in ev.Parents)
+            {
+                if (p == Guid.Empty) continue;
+                if (p == SystemEntities.Message || p == SystemEntities.Sent
+                    || p == SystemEntities.Received || p == SystemEntities.Contacts)
+                    continue;
+                set.Add(p);
+            }
+        }
+
+        if (set.Count == 0) return Array.Empty<Guid>();
+        return set.OrderBy(x => x).ToArray();
+    }
+
+    /// <summary>
     /// Build the complete <see cref="AddValueContract"/> list for UpdateEntity, preserving prior rows
     /// and ensuring exactly one <c>status:read</c> string value.
     /// </summary>

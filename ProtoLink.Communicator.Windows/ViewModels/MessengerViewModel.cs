@@ -86,6 +86,7 @@ public partial class MessengerViewModel : ViewModelBase
             p => OpenContactInformation(ResolveContactForCopy(p)),
             p => TryBuildContactInformationUrl(ResolveContactForCopy(p)) != null);
         InitEditDeleteCommands();
+        InitReadersCommands();
         InitMediaSendCommands();
         InitMediaRenderCommands();
         InitCloudPickerGalleryUnfurlCommands();
@@ -1440,12 +1441,14 @@ public partial class MessengerViewModel : ViewModelBase
     {
         if (message.Values == null) return null;
         var stringValues = new List<string?>();
+        var entityValues = new List<EntityValue>();
         var dateFromValue = DateTime.MinValue;
         var isRead = false;
         foreach (var val in message.Values)
         {
             if (val is not EntityValue ev)
                 continue;
+            entityValues.Add(ev);
             if (ev.Type == "StringValue")
             {
                 var s = ev.Value?.ToString() ?? "";
@@ -1490,6 +1493,7 @@ public partial class MessengerViewModel : ViewModelBase
             Timestamp = stamp,
             IsFromMe = isFromMe,
             SenderName = senderName,
+            ReaderUserIds = MessengerReadReceiptPersist.ListReaderUserIds(entityValues),
             IsDeleted = isDeleted,
             IsEdited = isEdited && !isDeleted,
             DeletedTombstoneText = isDeleted
@@ -1609,6 +1613,16 @@ public class MessageViewModel : ViewModelBase
     public bool IsDateSeparator { get; set; }
     public string TimeLabel { get; set; } = string.Empty;
     public string DayLabel { get; set; } = string.Empty;
+
+    /// <summary>MRA1: reader User ids from reader-scoped <c>status:read</c> Parents (group mine).</summary>
+    public IReadOnlyList<Guid> ReaderUserIds { get; set; } = Array.Empty<Guid>();
+
+    /// <summary>MRA1: peer author chrome in group threads only (1:1 uses chat title).</summary>
+    public bool ShowSenderName =>
+        !IsDateSeparator
+        && !IsFromMe
+        && ConversationGroupId != Guid.Empty
+        && !string.IsNullOrWhiteSpace(SenderName);
 
     /// <summary>M15 soft tombstone (<c>status:deleted</c>) — hide body/attachment chrome.</summary>
     public bool IsDeleted

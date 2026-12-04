@@ -54,6 +54,18 @@ public static class ShareAccountStrings
     public static string DeleteMessageConfirm(string? uiLanguage) =>
         IsRussian(uiLanguage) ? "Удалить это сообщение у всех?" : "Delete this message for everyone?";
 
+    /// <summary>MRA1 on-demand readers detail menu (my group messages).</summary>
+    public static string WhoReadLabel(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "Кто прочитал" : "Who read";
+
+    /// <summary>MRA1 readers detail title.</summary>
+    public static string WhoReadTitle(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "Прочитали" : "Read by";
+
+    /// <summary>MRA1 empty readers detail.</summary>
+    public static string NoOneHasReadYet(string? uiLanguage) =>
+        IsRussian(uiLanguage) ? "Пока никто не прочитал" : "No one has read yet";
+
     /// <summary>D-format Guid for Add contact / Share paste / Cloud Copy id; null when unresolved.</summary>
     public static string? FormatUserIdForClipboard(Guid userId) =>
         userId == Guid.Empty ? null : userId.ToString("D");
