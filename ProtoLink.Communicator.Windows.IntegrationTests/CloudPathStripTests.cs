@@ -40,16 +40,17 @@ public class CloudPathStripTests
         Assert.Contains("Cloud breadcrumb {0}", xaml, StringComparison.Ordinal);
         Assert.Contains("Binding=\"{Binding IsLeading}\"", xaml, StringComparison.Ordinal);
 
-        // Path strip lives in list pane header (Grid.Row="0"); CSB1 docks status at bottom after listing.
+        // Path strip lives in list pane header (Grid.Row="0"); CSB2 docks status under MainColumn (not ListPane).
         var listPane = Regex.Match(
             xaml,
-            @"x:Name=""ListPane"".*?<!-- CSB1: Offline / status banners",
+            @"x:Name=""ListPane""[\s\S]*?</Grid>\s*<GridSplitter x:Name=""EntityPaneSplitter""",
             RegexOptions.Singleline);
-        Assert.True(listPane.Success, "ListPane header region missing");
+        Assert.True(listPane.Success, "ListPane region missing");
         Assert.Contains("Cloud path strip", listPane.Value, StringComparison.Ordinal);
         Assert.Contains("NavigateParentCommand", listPane.Value, StringComparison.Ordinal);
         Assert.Contains("PathStripBreadcrumbPath", listPane.Value, StringComparison.Ordinal);
         Assert.Contains("<!-- Listing + column headers (Grid.Row=1)", listPane.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("CloudStatusStrip", listPane.Value, StringComparison.Ordinal);
     }
 
     [Fact]

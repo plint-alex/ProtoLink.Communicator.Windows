@@ -273,7 +273,8 @@ public partial class CloudView : System.Windows.Controls.UserControl
         MainColumn.Width = new GridLength(1, GridUnitType.Star);
     }
 
-    /// <summary>Empty-tree / compact: contents | info as two columns inside MainPanesGrid.</summary>
+    /// <summary>Empty-tree / compact: contents | info as two columns inside MainPanesGrid.
+    /// CSB2: BrowseRowStatus (CloudStatusStrip) stays Auto under both panes — do not collapse it.</summary>
     private void ApplySideBySideBrowsePanes(bool compactToggle)
     {
         RememberStackedRowHeightsIfActive();
@@ -318,7 +319,8 @@ public partial class CloudView : System.Windows.Controls.UserControl
         EntityColumn.Width = new GridLength(1, GridUnitType.Star);
     }
 
-    /// <summary>Populated tree (E9e): stack contents above info inside one main pane.</summary>
+    /// <summary>Populated tree (E9e): stack contents above info inside one main pane.
+    /// CSB2: CloudStatusStrip remains BrowseRowStatus under Entity (full MainColumn width).</summary>
     private void ApplyStackedBrowsePanes()
     {
         ListColumn.MinWidth = 0;
