@@ -150,8 +150,8 @@
                   Visibility="{Binding ShowListPane, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- CNT1: Explorer-style path strip at top of contents (Up + clickable crumbs).
@@ -217,41 +217,8 @@
                     </DockPanel>
                 </Border>
 
-                <!-- Offline / status banners (UX Pattern 5): reserved status row — quiet Ready stays
-                     visible so Grid.Row=2 listing does not jump idle↔busy (approach A). Network strip
-                     swaps with status when offline; Force progress still beats network. -->
-                <StackPanel Grid.Row="1">
-                    <Border Padding="12,8" Background="{DynamicResource AccentSoftBrush}"
-                            BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1"
-                            Visibility="{Binding ShowNetworkBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
-                        <TextBlock Text="Waiting for network…" FontSize="12"
-                                   Foreground="{DynamicResource ForegroundBrush}"/>
-                    </Border>
-                    <Border Padding="12,8" Background="{DynamicResource ToolbarBackground}"
-                            BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1"
-                            Visibility="{Binding ShowStatusBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
-                        <DockPanel LastChildFill="True">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                <Button Content="Cancel" Margin="8,0,0,0" Padding="8,2"
-                                        Style="{DynamicResource GhostButton}"
-                                        Command="{Binding CancelCloudOpCommand}"
-                                        Visibility="{Binding ShowCancelCloudOp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                <Button Content="Retry" Margin="8,0,0,0" Padding="8,2"
-                                        Style="{DynamicResource GhostButton}"
-                                        Command="{Binding RetryCloudOpCommand}"
-                                        Visibility="{Binding ShowRetryCloudOp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                <Button Content="Details" Margin="8,0,0,0" Padding="8,2"
-                                        Style="{DynamicResource GhostButton}"
-                                        Command="{Binding ShowErrorDetailsCommand}"
-                                        Visibility="{Binding HasErrorDetails, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                            </StackPanel>
-                            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource ForegroundMutedBrush}" FontSize="12"/>
-                        </DockPanel>
-                    </Border>
-                </StackPanel>
-
-                <Grid Grid.Row="2">
+                <!-- Listing + column headers (Grid.Row=1). Status chrome docks below at Row=2 (CSB1). -->
+                <Grid Grid.Row="1">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
@@ -405,6 +372,42 @@
                     </Button>
                     </Grid>
                 </Grid>
+
+                <!-- CSB1: Offline / status banners (UX Pattern 5) docked at list-pane bottom
+                     (Messenger ContactsStatusStrip pattern). Quiet Ready stays visible so listing
+                     height does not jump idle↔busy; network strip swaps with status when offline;
+                     Force progress still beats network. -->
+                <StackPanel x:Name="CloudStatusStrip" Grid.Row="2" MinHeight="28"
+                            AutomationProperties.Name="Cloud status strip">
+                    <Border Padding="12,6" Background="{DynamicResource AccentSoftBrush}"
+                            BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,1,0,0"
+                            Visibility="{Binding ShowNetworkBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="Waiting for network…" FontSize="12"
+                                   Foreground="{DynamicResource ForegroundBrush}"/>
+                    </Border>
+                    <Border Padding="12,6" Background="{DynamicResource ToolbarBackground}"
+                            BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,1,0,0"
+                            Visibility="{Binding ShowStatusBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <DockPanel LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="Cancel" Margin="8,0,0,0" Padding="8,2"
+                                        Style="{DynamicResource GhostButton}"
+                                        Command="{Binding CancelCloudOpCommand}"
+                                        Visibility="{Binding ShowCancelCloudOp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                <Button Content="Retry" Margin="8,0,0,0" Padding="8,2"
+                                        Style="{DynamicResource GhostButton}"
+                                        Command="{Binding RetryCloudOpCommand}"
+                                        Visibility="{Binding ShowRetryCloudOp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                <Button Content="Details" Margin="8,0,0,0" Padding="8,2"
+                                        Style="{DynamicResource GhostButton}"
+                                        Command="{Binding ShowErrorDetailsCommand}"
+                                        Visibility="{Binding HasErrorDetails, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ForegroundMutedBrush}" FontSize="12"/>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
             </Grid>
 
             <GridSplitter x:Name="EntityPaneSplitter" Grid.Row="0" Grid.Column="1" Width="4" HorizontalAlignment="Stretch"

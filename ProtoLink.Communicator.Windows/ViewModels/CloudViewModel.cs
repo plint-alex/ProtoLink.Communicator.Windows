@@ -1673,8 +1673,8 @@ public partial class CloudViewModel : ViewModelBase
         networkBannerFlag && !IsForceProgressStatus(statusText);
 
     /// <summary>
-    /// Reserved status strip: visible for Ready/idle so layout height stays stable; yields to
-    /// network banner unless Force progress must stay painted.
+    /// Reserved bottom status strip (CSB1): visible for Ready/idle so listing height stays stable;
+    /// yields to network banner unless Force progress must stay painted.
     /// </summary>
     internal static bool ComputeShowStatusBanner(string? statusText, bool networkBannerFlag) =>
         !networkBannerFlag || IsForceProgressStatus(statusText);
