@@ -18,8 +18,6 @@ public sealed class CloudPickerViewModel : ViewModelBase
     private string _headerSubtitle = "Cloud";
     private string? _statusText;
     private bool _isLoading;
-    private string _filterText = string.Empty;
-    private List<CloudPickerItemViewModel> _allItems = new();
 
     public CloudPickerViewModel(CloudApiService api, Guid myUserId, Guid recipientUserId)
     {
@@ -68,18 +66,6 @@ public sealed class CloudPickerViewModel : ViewModelBase
             if (_isLoading == value) return;
             _isLoading = value;
             OnPropertyChanged();
-        }
-    }
-
-    public string FilterText
-    {
-        get => _filterText;
-        set
-        {
-            if (_filterText == value) return;
-            _filterText = value;
-            OnPropertyChanged();
-            ApplyFilter();
         }
     }
 
@@ -176,8 +162,9 @@ public sealed class CloudPickerViewModel : ViewModelBase
                 }
             })).ConfigureAwait(true);
 
-            _allItems = rows;
-            ApplyFilter();
+            Items.Clear();
+            foreach (var i in rows)
+                Items.Add(i);
         }
         catch (Exception ex)
         {
@@ -188,17 +175,6 @@ public sealed class CloudPickerViewModel : ViewModelBase
         {
             IsLoading = false;
         }
-    }
-
-    private void ApplyFilter()
-    {
-        Items.Clear();
-        var q = FilterText.Trim();
-        IEnumerable<CloudPickerItemViewModel> src = _allItems;
-        if (q.Length > 0)
-            src = src.Where(i => i.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
-        foreach (var i in src)
-            Items.Add(i);
     }
 
     private async Task<Guid> ResolveCloudRootAsync()
