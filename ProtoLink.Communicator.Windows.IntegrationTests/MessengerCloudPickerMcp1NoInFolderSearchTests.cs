@@ -52,4 +52,26 @@ public class MessengerCloudPickerMcp1NoInFolderSearchTests
         Assert.DoesNotContain("ApplyFilter", cs, StringComparison.Ordinal);
         Assert.DoesNotContain("_allItems", cs, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Empty Cloud-root list class: bare PickCanonical crowns earliest Drive; picker must use richness + LastOpen.
+    /// </summary>
+    [Fact]
+    public void CloudPickerViewModel_ResolveCloudRoot_UsesRichnessAndLastOpen()
+    {
+        var cs = PickerViewModel();
+        Assert.Contains("PickCanonicalPreferringRichness", cs, StringComparison.Ordinal);
+        Assert.Contains("ResolvePreferredCloudRootId", cs, StringComparison.Ordinal);
+        Assert.Contains("FolderChildCount", cs, StringComparison.Ordinal);
+        Assert.Contains("_lastOpenCloudEntityId", cs, StringComparison.Ordinal);
+        // Do not resolve with bare PickCanonical alone (earliest empty Drive).
+        Assert.DoesNotContain(
+            "CloudRootSelection.PickCanonical(byId",
+            cs,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "CloudRootSelection.PickCanonical(roots",
+            cs,
+            StringComparison.Ordinal);
+    }
 }

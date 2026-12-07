@@ -85,7 +85,8 @@ public partial class MessengerViewModel
 
         var myUserId = _authService.CurrentToken.UserId;
         var partnerId = SelectedContact.Id;
-        var pickerVm = new CloudPickerViewModel(_cloudApi, myUserId, partnerId);
+        var lastOpen = _settingsService?.LoadSettings().LastOpenCloudEntityId;
+        var pickerVm = new CloudPickerViewModel(_cloudApi, myUserId, partnerId, lastOpen);
         var window = new Views.CloudPickerWindow(pickerVm)
         {
             Owner = System.Windows.Application.Current?.MainWindow

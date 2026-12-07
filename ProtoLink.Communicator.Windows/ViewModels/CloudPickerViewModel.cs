@@ -14,16 +14,22 @@ public sealed class CloudPickerViewModel : ViewModelBase
     private readonly CloudApiService _api;
     private readonly Guid _myUserId;
     private readonly Guid _recipientUserId;
+    private readonly Guid? _lastOpenCloudEntityId;
     private readonly Stack<(Guid Id, string Name)> _folderStack = new();
     private string _headerSubtitle = "Cloud";
     private string? _statusText;
     private bool _isLoading;
 
-    public CloudPickerViewModel(CloudApiService api, Guid myUserId, Guid recipientUserId)
+    public CloudPickerViewModel(
+        CloudApiService api,
+        Guid myUserId,
+        Guid recipientUserId,
+        Guid? lastOpenCloudEntityId = null)
     {
         _api = api;
         _myUserId = myUserId;
         _recipientUserId = recipientUserId;
+        _lastOpenCloudEntityId = lastOpenCloudEntityId;
         Items = new ObservableCollection<CloudPickerItemViewModel>();
         ActivateItemCommand = new RelayCommand(
             p => _ = ActivateAsync(p as CloudPickerItemViewModel),
@@ -177,6 +183,11 @@ public sealed class CloudPickerViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// Same multi-CloudRoot pick as Cloud hub / Android picker: LastOpen when it is a known
+    /// CloudRoot, else richness (folder-child counts). Bare <see cref="CloudRootSelection.PickCanonical"/>
+    /// crowns earliest CreationTime Drive and shows an empty Choose-from-Cloud list.
+    /// </summary>
     private async Task<Guid> ResolveCloudRootAsync()
     {
         var byId = new Dictionary<Guid, CloudRootSelection.Candidate>();
@@ -185,15 +196,19 @@ public sealed class CloudPickerViewModel : ViewModelBase
         foreach (var e in underUser)
         {
             if (!CloudEntityClassify.IsCloudRootCode(e.Code)) continue;
-            byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime);
+            byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, e.MainParentId);
         }
 
         try
         {
-            foreach (var e in await _api.GetMyCloudRootsAsync(_myUserId).ConfigureAwait(true))
+            foreach (var e in await _api.GetMyCloudRootsAsync(_myUserId, includeValues: false)
+                         .ConfigureAwait(true))
             {
-                if (e.Id == Guid.Empty || byId.ContainsKey(e.Id)) continue;
-                byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime);
+                if (e.Id == Guid.Empty) continue;
+                if (!byId.ContainsKey(e.Id))
+                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, e.MainParentId);
+                else if (byId[e.Id].MainParentId is null && e.MainParentId is { } mp)
+                    byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, mp);
             }
         }
         catch
@@ -201,11 +216,44 @@ public sealed class CloudPickerViewModel : ViewModelBase
             // Soft-fail: legacy Code filter alone.
         }
 
-        var picked = CloudRootSelection.PickCanonical(byId.Values.ToList());
+        var roots = byId.Values.ToList();
+        if (roots.Count == 0)
+        {
+            return await _api.AddEntityAsync(CloudEntityCodes.CloudRoot, new[] { _myUserId })
+                .ConfigureAwait(true);
+        }
+
+        Dictionary<Guid, int>? counts = null;
+        if (roots.Count > 1)
+        {
+            counts = new Dictionary<Guid, int>();
+            foreach (var r in roots)
+            {
+                try
+                {
+                    var kids = await _api.GetEntitiesAsync(
+                        new[] { r.Id },
+                        includeValues: false,
+                        maxPages: 1,
+                        pageSize: CloudApiService.InteractiveListingPageSize).ConfigureAwait(true);
+                    counts[r.Id] = CloudInteractiveListing.FolderChildCount(
+                        kids ?? new List<GetEntitiesResult>());
+                }
+                catch
+                {
+                    counts[r.Id] = 0;
+                }
+            }
+        }
+
+        var known = new HashSet<Guid>(byId.Keys);
+        var preferred = CloudRootSelection.ResolvePreferredCloudRootId(
+            known, _lastOpenCloudEntityId, Guid.Empty);
+        var picked = CloudRootSelection.PickCanonicalPreferringRichness(
+            roots, preferredId: preferred, folderChildCountByRemoteId: counts);
         if (picked is { } id && id != Guid.Empty)
             return id;
-        return await _api.AddEntityAsync(CloudEntityCodes.CloudRoot, new[] { _myUserId })
-            .ConfigureAwait(true);
+        return roots.OrderBy(c => c.CreationTime).ThenBy(c => c.Id).First().Id;
     }
 
     private static string TypeSubtitle(GetEntitiesResult e)

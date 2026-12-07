@@ -395,6 +395,31 @@ public class CloudRootSelectionTests
             folderChildCountByRemoteId: new Dictionary<Guid, int> { [emptyTwin] = 2, [healthy] = 24 }));
     }
 
+    /// <summary>
+    /// Choose-from-Cloud empty-list class (MCP1 Win FAIL): bare PickCanonical crowns earliest
+    /// empty Drive; richness (+ LastOpen when known) opens the folder-rich My Cloud humans see in hub.
+    /// </summary>
+    [Fact]
+    public void PickerCloudRoot_EmptyDriveLosesToRichMyCloud()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var drive = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(drive, new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Utc)),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc))
+        };
+        var mappedEmpty = new HashSet<Guid>();
+        Assert.Equal(drive, CloudRootSelection.PickCanonical(roots, mappedEmpty));
+        var counts = new Dictionary<Guid, int> { [drive] = 0, [healthy] = 12 };
+        Assert.Equal(healthy, CloudRootSelection.PickCanonicalPreferringRichness(
+            roots, mappedEmpty, preferredId: null, folderChildCountByRemoteId: counts));
+        Assert.Equal(healthy, CloudRootSelection.PickCanonicalPreferringRichness(
+            roots, mappedEmpty, preferredId: healthy, folderChildCountByRemoteId: counts));
+        Assert.Equal(healthy, CloudRootSelection.PickCanonicalPreferringRichness(
+            roots, mappedEmpty, preferredId: drive, folderChildCountByRemoteId: counts));
+    }
+
     [Fact]
     public void ShouldSkipLastOpenCloudRoot_KnownRootWithoutLegacyCode()
     {
