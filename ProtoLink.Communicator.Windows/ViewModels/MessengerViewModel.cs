@@ -1499,9 +1499,8 @@ public partial class MessengerViewModel : ViewModelBase
             DeletedTombstoneText = isDeleted
                 ? ShareAccountStrings.MessageDeletedTombstone(_uiLanguage)
                 : null,
-            DeliveryStatus = isFromMe
-                ? (isRead ? MessageDeliveryStatus.Read : MessageDeliveryStatus.Sent)
-                : MessageDeliveryStatus.Sent
+            // MS2: honest Prefer Api status:read drives ✓✓ for mine and peer bubbles.
+            DeliveryStatus = isRead ? MessageDeliveryStatus.Read : MessageDeliveryStatus.Sent
         };
     }
 
@@ -1614,7 +1613,7 @@ public class MessageViewModel : ViewModelBase
     public string TimeLabel { get; set; } = string.Empty;
     public string DayLabel { get; set; } = string.Empty;
 
-    /// <summary>MRA1: reader User ids from reader-scoped <c>status:read</c> Parents (group mine).</summary>
+    /// <summary>MRA1/MS2: reader User ids from reader-scoped <c>status:read</c> Parents (group mine + peer).</summary>
     public IReadOnlyList<Guid> ReaderUserIds { get; set; } = Array.Empty<Guid>();
 
     /// <summary>MRA1: peer author chrome in group threads only (1:1 uses chat title).</summary>
@@ -1711,6 +1710,8 @@ public class MessageViewModel : ViewModelBase
             if (_deliveryStatus == value) return;
             _deliveryStatus = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(TicksText));
+            OnPropertyChanged(nameof(ShowTicks));
             OnPropertyChanged(nameof(ShowFailedActions));
             OnPropertyChanged(nameof(IsFailed));
             OnPropertyChanged(nameof(ShowUploadProgress));
@@ -1750,7 +1751,19 @@ public class MessageViewModel : ViewModelBase
         && DeliveryStatus is MessageDeliveryStatus.Uploading or MessageDeliveryStatus.Sending;
     public double BubbleOpacity => DeliveryStatus == MessageDeliveryStatus.Failed ? 0.7 : 1.0;
 
-    // MS1: no per-message ✓/✓✓ chrome — unread/status stays on Chats; DeliveryStatus.Read still drives receipts.
+    /// <summary>
+    /// MS2: ticks after Sent/Read for mine and peer when Prefer Api graph is honest.
+    /// Uploading / Sending / Failed hide them (ops chrome stays).
+    /// </summary>
+    public bool ShowTicks =>
+        !IsDateSeparator
+        && DeliveryStatus is MessageDeliveryStatus.Sent or MessageDeliveryStatus.Read;
+
+    public string TicksText => DeliveryStatus switch
+    {
+        MessageDeliveryStatus.Read => "✓✓",
+        _ => "✓"
+    };
 
     public static MessageViewModel DateHeader(string label) => new()
     {

@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Text.RegularExpressions;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Utilities;
@@ -9,7 +8,7 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// MRA1 — group sender chrome + on-demand readers parse; MS1 no-ticks still stands.
+/// MRA1 — group sender chrome + on-demand readers; MS2 Who-read extends to peer when readers exist.
 /// </summary>
 [Trait("Category", "Offline")]
 public class MessengerMra1AuthorshipReadersTests
@@ -80,7 +79,7 @@ public class MessengerMra1AuthorshipReadersTests
     }
 
     [Fact]
-    public void CanShowMessageReaders_MineGroupOnly()
+    public void CanShowMessageReaders_MineGroup_OrPeerWithReaders()
     {
         var mine = new MessageViewModel
         {
@@ -96,6 +95,15 @@ public class MessengerMra1AuthorshipReadersTests
             IsFromMe = false,
             ConversationGroupId = GroupId
         }));
+
+        Assert.True(MessengerViewModel.CanShowMessageReaders(new MessageViewModel
+        {
+            EntityId = mine.EntityId,
+            IsFromMe = false,
+            ConversationGroupId = GroupId,
+            ReaderUserIds = new[] { ReaderA }
+        }));
+
         Assert.False(MessengerViewModel.CanShowMessageReaders(new MessageViewModel
         {
             EntityId = mine.EntityId,
@@ -115,7 +123,7 @@ public class MessengerMra1AuthorshipReadersTests
     }
 
     [Fact]
-    public void MessengerView_BindsSenderName_AndWhoRead_NoTicks()
+    public void MessengerView_BindsSenderName_WhoRead_AndTicks()
     {
         var path = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Views", "MessengerView.xaml");
         var text = File.ReadAllText(path);
@@ -124,18 +132,16 @@ public class MessengerMra1AuthorshipReadersTests
         Assert.Contains("ShowSenderName", text, StringComparison.Ordinal);
         Assert.Contains("ShowMessageReadersCommand", text, StringComparison.Ordinal);
         Assert.Contains("WhoReadLabel", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("TicksText", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("ShowTicks", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("✓✓", text, StringComparison.Ordinal);
-        Assert.DoesNotMatch(@"Text=""✓""", text);
+        Assert.Contains("TicksText", text, StringComparison.Ordinal);
+        Assert.Contains("ShowTicks", text, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void MessageViewModel_StillHasNoTickChrome()
+    public void MessageViewModel_KeepsTickAndReaderChrome()
     {
         var type = typeof(MessageViewModel);
-        Assert.Null(type.GetProperty("ShowTicks", BindingFlags.Instance | BindingFlags.Public));
-        Assert.Null(type.GetProperty("TicksText", BindingFlags.Instance | BindingFlags.Public));
+        Assert.NotNull(type.GetProperty("ShowTicks", BindingFlags.Instance | BindingFlags.Public));
+        Assert.NotNull(type.GetProperty("TicksText", BindingFlags.Instance | BindingFlags.Public));
         Assert.NotNull(type.GetProperty("ShowSenderName", BindingFlags.Instance | BindingFlags.Public));
         Assert.NotNull(type.GetProperty("ReaderUserIds", BindingFlags.Instance | BindingFlags.Public));
     }
