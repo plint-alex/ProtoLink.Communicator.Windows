@@ -276,6 +276,7 @@ public partial class CloudViewModel
     private async Task DeleteCloudTreeAsync(CloudItemViewModel item, bool forAllShared)
     {
         var backgroundStarted = false;
+        CancellationTokenSource? mutationCts = null;
         try
         {
             if (!CanDeleteItem(item))
@@ -296,13 +297,16 @@ public partial class CloudViewModel
             CloudSyncMappingsMerge.UnionFromStore(SyncMappings, _syncStore.Load());
             var localMirror = CloudMappingMirrorPaths.GetLocalPathForCloudItem(item, BreadcrumbPath, SyncMappings);
             var wasMappedRoot = item.IsFolder && IsFolderSynced(item.Id);
-            // Known local subtree ids (UI tree / Soft Ready meta / listing) — purge after
-            // single-root delete; do not N+1 GetEntities+DeleteEntity (Api cascade).
-            var deletedIds = new HashSet<Guid>();
+            // Known local subtree ids (UI tree / Soft Ready meta / listing) — for purge + progressive scale.
+            var knownIds = new HashSet<Guid>();
             if (item.IsFolder)
-                CollectKnownLocalSubtreeIds(item.Id, deletedIds);
+                CollectKnownLocalSubtreeIds(item.Id, knownIds);
             else
-                deletedIds.Add(item.Id);
+                knownIds.Add(item.Id);
+
+            mutationCts = new CancellationTokenSource();
+            _userMutationCts = mutationCts;
+            var ct = mutationCts.Token;
 
             _mappedSync.SuspendMappedRootWatchers();
             try
@@ -310,18 +314,39 @@ public partial class CloudViewModel
                 // Fail-closed: if this throws, do not pretend gone / purge as success.
                 // Do not await Sync idle / Soft Ready / LoadCurrent before chrome Done —
                 // those padded Win UI wall ~4× Api (1.0.134: 20.71s vs Api 4.8s).
+                var deletedIds = new HashSet<Guid>();
                 if (forAllShared)
                 {
                     await _api.DeleteSharedForAllAsync(item.Id);
                     deletedIds.Add(item.Id);
                 }
+                else if (item.IsFolder
+                         && CloudBigFolderOpControl.ShouldUseProgressiveDelete(knownIds.Count))
+                {
+                    // BF1-R: progressive known-subtree deletes stay under interactive timeout;
+                    // Cancel aborts between steps; Api cascade on folders covers remote-only leftovers.
+                    await CloudFolderDelete.DeleteKnownSubtreeProgressiveAsync(
+                        item.Id,
+                        id => EnumerateKnownChildrenForDelete(id),
+                        (id, token) => _api.DeleteEntityAsync(id, token),
+                        deletedIds,
+                        (done, total) =>
+                        {
+                            StatusText = CloudBigFolderOpControl.FormatDeletingProgress(done, total);
+                        },
+                        ct);
+                }
                 else
                 {
                     await CloudFolderDelete.DeleteSingleRootAsync(
                         item.Id,
-                        id => _api.DeleteEntityAsync(id),
+                        id => _api.DeleteEntityAsync(id, ct),
                         deletedIds);
                 }
+
+                // Union known locals so Soft Ready purge covers kids even after single-root cascade.
+                foreach (var id in knownIds)
+                    deletedIds.Add(id);
 
                 _outboundShareRootIds.Remove(item.Id);
                 _shareRootCaptions.Remove(item.Id);
@@ -351,14 +376,59 @@ public partial class CloudViewModel
             }
             finally
             {
+                if (ReferenceEquals(_userMutationCts, mutationCts))
+                    _userMutationCts = null;
+                mutationCts.Dispose();
                 if (!backgroundStarted)
                     _mappedSync.ResumeMappedRootWatchers();
             }
+        }
+        catch (OperationCanceledException oce)
+        {
+            // AT-BF1-4: user Cancel mid-flight — local disk intact; no optimistic purge as success.
+            // HttpClient timeout also surfaces as TaskCanceledException — paint fail, not Cancelled.
+            if (mutationCts?.IsCancellationRequested == true)
+                StatusText = CloudBigFolderOpControl.CancelledStatus;
+            else
+                ReportCaughtException(oce);
         }
         catch (Exception ex)
         {
             ReportCaughtException(ex);
         }
+    }
+
+    private IEnumerable<CloudFolderDelete.ChildRef> EnumerateKnownChildrenForDelete(Guid parentId)
+    {
+        var list = new List<CloudFolderDelete.ChildRef>();
+        if (_folderTreeChildren.TryGetValue(parentId, out var nodes) && nodes != null)
+        {
+            foreach (var n in nodes)
+                list.Add(new CloudFolderDelete.ChildRef(
+                    n.Id, CloudEntityCodes.CloudFolder, CloudEntityCodes.TypeCloudFolderId));
+        }
+
+        foreach (var m in _listingMetaStore.FindChildrenByParentRemoteId(parentId))
+        {
+            if (m.RemoteId == Guid.Empty) continue;
+            list.Add(new CloudFolderDelete.ChildRef(
+                m.RemoteId,
+                m.IsFolder ? CloudEntityCodes.CloudFolder : CloudEntityCodes.CloudFile,
+                m.IsFolder ? CloudEntityCodes.TypeCloudFolderId : CloudEntityCodes.TypeCloudFileId));
+        }
+
+        if (ListedFolderId == parentId)
+        {
+            foreach (var row in Items)
+            {
+                list.Add(new CloudFolderDelete.ChildRef(
+                    row.Id,
+                    row.IsFolder ? CloudEntityCodes.CloudFolder : CloudEntityCodes.CloudFile,
+                    row.IsFolder ? CloudEntityCodes.TypeCloudFolderId : CloudEntityCodes.TypeCloudFileId));
+            }
+        }
+
+        return list;
     }
 
     /// <summary>

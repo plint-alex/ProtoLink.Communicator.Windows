@@ -3,12 +3,12 @@ using ProtoLink.Communicator.Windows.Core;
 namespace ProtoLink.Communicator.Windows.Services;
 
 /// <summary>
-/// E10 Cloud folder delete — production path is <strong>single-root</strong>
-/// <c>DeleteEntity</c> (Api cascade soft-hides the Cloud subtree). Local Soft Ready /
-/// listing meta / tombstones are purged from <em>known UI/cache</em> ids — never via
-/// extra DeleteEntity RTTs. After Api success, chrome Done is optimistic local purge only
-/// (Soft Ready poll / full listing refresh / mapped-mirror IO are background).
-/// Recursive helper remains for offline unit tests only. Mirrors Android <c>CloudFolderDelete</c>.
+/// E10 / BF1-R Cloud folder delete — small trees use <strong>single-root</strong>
+/// <c>DeleteEntity</c> (Api cascade). MyNotesFolder-class known subtrees use
+/// <see cref="DeleteKnownSubtreeProgressiveAsync"/> so each call stays under interactive
+/// HttpClient timeout with Cancel + progress. Local Soft Ready / listing meta / tombstones
+/// are purged from known UI/cache ids. Recursive HTTP-list helper remains for offline unit
+/// tests only. Mirrors Android <c>CloudFolderDelete</c>.
 /// </summary>
 public static class CloudFolderDelete
 {
@@ -36,9 +36,10 @@ public static class CloudFolderDelete
             or "HydrateListingValues";
 
     /// <summary>
-    /// Production delete: one DeleteEntity on <paramref name="rootId"/>; Api cascade
+    /// Production delete (small trees): one DeleteEntity on <paramref name="rootId"/>; Api cascade
     /// owns the Cloud subtree. Adds <paramref name="rootId"/> to <paramref name="deletedIds"/>.
     /// Fail-closed: if delete throws, caller must not pretend gone / soft-hide locally alone.
+    /// Large trees: prefer <see cref="DeleteKnownSubtreeProgressiveAsync"/> (BF1-R).
     /// </summary>
     public static async Task DeleteSingleRootAsync(
         Guid rootId,
@@ -47,6 +48,84 @@ public static class CloudFolderDelete
     {
         await deleteEntity(rootId).ConfigureAwait(false);
         deletedIds?.Add(rootId);
+    }
+
+    /// <summary>
+    /// BF1-R MyNotesFolder-scale delete: leaf-first DeleteEntity over <em>known</em> local
+    /// subtree (no GetEntities walk). Each call stays under interactive HttpClient timeout;
+    /// Api cascade on folders only covers leftover remote-only kids. Progress + Cancel between items.
+    /// </summary>
+    public static async Task DeleteKnownSubtreeProgressiveAsync(
+        Guid rootId,
+        Func<Guid, IEnumerable<ChildRef>> knownChildren,
+        Func<Guid, CancellationToken, Task> deleteEntity,
+        ICollection<Guid>? deletedIds = null,
+        Action<int, int>? reportProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(knownChildren);
+        ArgumentNullException.ThrowIfNull(deleteEntity);
+
+        var order = BuildLeafFirstKnownOrder(rootId, knownChildren);
+        var total = order.Count;
+        var done = 0;
+        reportProgress?.Invoke(done, total);
+
+        foreach (var id in order)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await deleteEntity(id, cancellationToken).ConfigureAwait(false);
+            deletedIds?.Add(id);
+            done++;
+            reportProgress?.Invoke(done, total);
+        }
+    }
+
+    /// <summary>
+    /// Leaf-first order from local known children only (files before nested folders before parent).
+    /// </summary>
+    public static IReadOnlyList<Guid> BuildLeafFirstKnownOrder(
+        Guid rootId,
+        Func<Guid, IEnumerable<ChildRef>> knownChildren)
+    {
+        ArgumentNullException.ThrowIfNull(knownChildren);
+
+        var order = new List<Guid>();
+        var visiting = new HashSet<Guid>();
+
+        void Walk(Guid nodeId)
+        {
+            if (!visiting.Add(nodeId)) return;
+
+            IEnumerable<ChildRef> kids;
+            try { kids = knownChildren(nodeId) ?? Array.Empty<ChildRef>(); }
+            catch { kids = Array.Empty<ChildRef>(); }
+
+            var files = new List<Guid>();
+            var folders = new List<Guid>();
+            foreach (var c in kids)
+            {
+                if (c.Id == Guid.Empty || c.Id == nodeId) continue;
+                if (CloudEntityClassify.IsFile(c.TypeEntityId, c.Code))
+                    files.Add(c.Id);
+                else if (CloudEntityClassify.IsFolder(c.TypeEntityId, c.Code))
+                    folders.Add(c.Id);
+            }
+
+            foreach (var fileId in files)
+            {
+                if (visiting.Add(fileId))
+                    order.Add(fileId);
+            }
+
+            foreach (var folderId in folders)
+                Walk(folderId);
+
+            order.Add(nodeId);
+        }
+
+        Walk(rootId);
+        return order;
     }
 
     /// <summary>

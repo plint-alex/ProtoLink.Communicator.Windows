@@ -107,6 +107,13 @@ public partial class CloudViewModel
         string? cloudFolderName = null,
         bool ignoreNavigationAncestorGuard = false)
     {
+        // BF1-R: soft-block Map while exclusive Sync/Delete/Add holds the lane (AT-BF1-6).
+        if (_mappedSync.IsExclusiveLaneBusy)
+        {
+            StatusText = CloudBigFolderOpControl.SoftBlockBusyMessage;
+            return false;
+        }
+
         var mappedIds = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
         var dirOk = !string.IsNullOrWhiteSpace(localPath) && Directory.Exists(localPath);
         if (!MapLocalFolderPersist.ShouldPersistMapping(
@@ -137,6 +144,7 @@ public partial class CloudViewModel
             return false;
         }
 
+        StatusText = CloudBigFolderOpControl.MappingStatus;
         SyncMappings.Add(new CloudSyncMapping { CloudFolderId = cloudFolderId, LocalPath = localPath.Trim(), CloudFolderName = cloudFolderName ?? "" });
         _syncStore.Save(SyncMappings);
         StatusText = "Mapped — syncing into existing cloud folder…";
@@ -158,6 +166,12 @@ public partial class CloudViewModel
         if (!_authService.IsAuthenticated)
         {
             _onAuthRequired?.Invoke();
+            return;
+        }
+
+        if (_mappedSync.IsExclusiveLaneBusy)
+        {
+            StatusText = CloudBigFolderOpControl.SoftBlockBusyMessage;
             return;
         }
 

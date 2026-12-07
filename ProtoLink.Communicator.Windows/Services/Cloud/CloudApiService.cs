@@ -326,10 +326,16 @@ public class CloudApiService
         await EnsureSuccessAsync(response);
     }
 
-    public async Task DeleteEntityAsync(Guid id)
+    public Task DeleteEntityAsync(Guid id) =>
+        DeleteEntityAsync(id, CancellationToken.None);
+
+    public async Task DeleteEntityAsync(Guid id, CancellationToken cancellationToken)
     {
-        var response = await _http.PostAsJsonAsync("api/Entities/DeleteEntity", new DeleteEntityContract { Id = id });
-        await EnsureSuccessAsync(response);
+        var response = await _http.PostAsJsonAsync(
+            "api/Entities/DeleteEntity",
+            new DeleteEntityContract { Id = id },
+            cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(response).ConfigureAwait(false);
     }
 
     /// <summary>Stream file content by entity id (one entity = one file).</summary>

@@ -28,6 +28,59 @@ public class CloudFolderDeleteTests
     }
 
     [Fact]
+    public async Task DeleteKnownSubtreeProgressive_LeafFirst_WithProgressAndCancel()
+    {
+        var root = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        var file1 = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+        var sub = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        var file2 = Guid.Parse("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
+        var tree = new Dictionary<Guid, List<CloudFolderDelete.ChildRef>>
+        {
+            [root] =
+            [
+                new(file1, CloudEntityCodes.CloudFile, CloudEntityCodes.TypeCloudFileId),
+                new(sub, CloudEntityCodes.CloudFolder, CloudEntityCodes.TypeCloudFolderId),
+            ],
+            [sub] = [new(file2, CloudEntityCodes.CloudFile, CloudEntityCodes.TypeCloudFileId)]
+        };
+
+        var order = new List<Guid>();
+        var progress = new List<(int Done, int Total)>();
+        var deleted = new HashSet<Guid>();
+        await CloudFolderDelete.DeleteKnownSubtreeProgressiveAsync(
+            root,
+            id => tree.TryGetValue(id, out var kids) ? kids : Array.Empty<CloudFolderDelete.ChildRef>(),
+            (id, _) =>
+            {
+                order.Add(id);
+                return Task.CompletedTask;
+            },
+            deleted,
+            (done, total) => progress.Add((done, total)));
+
+        Assert.Equal(new[] { file1, file2, sub, root }, order);
+        Assert.Equal(new HashSet<Guid> { root, file1, sub, file2 }, deleted);
+        Assert.Contains(progress, p => p.Done == 0 && p.Total == 4);
+        Assert.Contains(progress, p => p.Done == 4 && p.Total == 4);
+
+        using var cts = new CancellationTokenSource();
+        var midOrder = new List<Guid>();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CloudFolderDelete.DeleteKnownSubtreeProgressiveAsync(
+                root,
+                id => tree.TryGetValue(id, out var kids) ? kids : Array.Empty<CloudFolderDelete.ChildRef>(),
+                (id, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    midOrder.Add(id);
+                    return Task.CompletedTask;
+                },
+                cancellationToken: cts.Token));
+        Assert.Empty(midOrder);
+    }
+
+    [Fact]
     public void CollectKnownSubtreeIds_WalksLocalCacheOnly()
     {
         var root = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");

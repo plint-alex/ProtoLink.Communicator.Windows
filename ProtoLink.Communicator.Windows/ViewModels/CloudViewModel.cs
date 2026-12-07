@@ -63,6 +63,8 @@ public partial class CloudViewModel : ViewModelBase
     private readonly HashSet<Guid> _outboundShareRootIds = new();
     /// <summary>Session tombstones after Cloud delete — Soft Ready must not resurrect them.</summary>
     private readonly HashSet<Guid> _deletedRemoteIds = new();
+    /// <summary>BF1-R: Cancel aborts in-flight Delete/Add mutation HTTP between progressive steps.</summary>
+    private CancellationTokenSource? _userMutationCts;
     private string? _folderSizeSummary;
     private int _folderSizeGeneration;
 
@@ -1634,13 +1636,16 @@ public partial class CloudViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// BF1 user Cancel: stop exclusive Sync/Force; local files stay (no empty-inventory wipe).
+    /// BF1 / BF1-R user Cancel: abort in-flight Delete/Add mutation CTS + exclusive Sync/Force;
+    /// local files stay (no empty-inventory wipe).
     /// </summary>
     private async Task CancelCloudOpAsync()
     {
         StatusText = CloudBigFolderOpControl.CancellingStatus;
         try
         {
+            try { _userMutationCts?.Cancel(); }
+            catch (ObjectDisposedException) { /* raced dispose */ }
             await _mappedSync.CancelUserCloudOpAsync(TimeSpan.FromSeconds(15));
         }
         catch (Exception ex)
