@@ -31,6 +31,7 @@ public partial class CloudViewModel
             foreach (var b in trail)
                 BreadcrumbPath.Add(new CloudBreadcrumbEntry { Index = b.Index, Id = b.Id, Name = b.Name });
         }
+        SyncPathStripBreadcrumbs();
 
         // Change-then-wait: paint selection / crumbs / empty+Loading before GetEntities or settings IO.
         var previousListed = ListedFolderId;
@@ -98,6 +99,15 @@ public partial class CloudViewModel
             new CloudEntityRef(entry.Id, CloudEntityKind.Folder, entry.Name, parentId),
             BreadcrumbPath.Take(index + 1).ToList());
         EntityOpened?.Invoke();
+    }
+
+    /// <summary>CBR1: rebuild path-strip display from full trail (omit My Cloud head).</summary>
+    private void SyncPathStripBreadcrumbs()
+    {
+        var strip = CloudFolderNavigation.ForPathStrip(BreadcrumbPath.ToList(), _myCloudRootId);
+        PathStripBreadcrumbPath.Clear();
+        foreach (var b in strip)
+            PathStripBreadcrumbPath.Add(b);
     }
 
     private async Task NavigateToParentAsync()

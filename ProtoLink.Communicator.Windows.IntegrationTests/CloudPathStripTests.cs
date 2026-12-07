@@ -35,19 +35,21 @@ public class CloudPathStripTests
         Assert.Contains("AutomationProperties.Name=\"Cloud breadcrumb trail\"", xaml, StringComparison.Ordinal);
         Assert.Contains("NavigateParentCommand", xaml, StringComparison.Ordinal);
         Assert.Contains("NavigateToBreadcrumbCommand", xaml, StringComparison.Ordinal);
-        Assert.Contains("ItemsSource=\"{Binding BreadcrumbPath}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("ItemsSource=\"{Binding PathStripBreadcrumbPath}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("CommandParameter=\"{Binding Index}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Cloud breadcrumb {0}", xaml, StringComparison.Ordinal);
+        Assert.Contains("Binding=\"{Binding IsLeading}\"", xaml, StringComparison.Ordinal);
 
-        // Path strip lives in list pane header (Grid.Row="0" before status banners), not Info-only.
+        // Path strip lives in list pane header (Grid.Row="0"); CSB1 docks status at bottom after listing.
         var listPane = Regex.Match(
             xaml,
-            @"x:Name=""ListPane"".*?<!-- Offline / status banners",
+            @"x:Name=""ListPane"".*?<!-- CSB1: Offline / status banners",
             RegexOptions.Singleline);
         Assert.True(listPane.Success, "ListPane header region missing");
         Assert.Contains("Cloud path strip", listPane.Value, StringComparison.Ordinal);
         Assert.Contains("NavigateParentCommand", listPane.Value, StringComparison.Ordinal);
-        Assert.Contains("BreadcrumbPath", listPane.Value, StringComparison.Ordinal);
+        Assert.Contains("PathStripBreadcrumbPath", listPane.Value, StringComparison.Ordinal);
+        Assert.Contains("<!-- Listing + column headers (Grid.Row=1)", listPane.Value, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -83,5 +85,83 @@ public class CloudPathStripTests
     public void CanNavigateParent_Matches_Cnt1_Up_Policy(bool isFile, int crumbCount, bool expected)
     {
         Assert.Equal(expected, CloudFolderNavigation.CanNavigateParent(isFile, crumbCount));
+    }
+
+    [Fact]
+    public void ForPathStrip_AtMyCloudRoot_OmitsHead_EmptyStrip()
+    {
+        var myCloud = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var trail = new[]
+        {
+            new Models.CloudBreadcrumbEntry { Index = 0, Id = myCloud, Name = "My Cloud" }
+        };
+
+        var strip = CloudFolderNavigation.ForPathStrip(trail, myCloud);
+
+        Assert.Empty(strip);
+    }
+
+    [Fact]
+    public void ForPathStrip_NestedUnderMyCloud_OmitsHead_KeepsAbsoluteIndex()
+    {
+        var myCloud = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var docs = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        var nested = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+        var trail = new[]
+        {
+            new Models.CloudBreadcrumbEntry { Index = 0, Id = myCloud, Name = "Моё облако" },
+            new Models.CloudBreadcrumbEntry { Index = 1, Id = docs, Name = "Docs" },
+            new Models.CloudBreadcrumbEntry { Index = 2, Id = nested, Name = "Nested" }
+        };
+
+        var strip = CloudFolderNavigation.ForPathStrip(trail, myCloud);
+
+        Assert.Equal(2, strip.Count);
+        Assert.Equal(docs, strip[0].Id);
+        Assert.Equal(1, strip[0].Index);
+        Assert.True(strip[0].IsLeading);
+        Assert.Equal(nested, strip[1].Id);
+        Assert.Equal(2, strip[1].Index);
+        Assert.False(strip[1].IsLeading);
+        Assert.DoesNotContain(strip, c => c.Name is "My Cloud" or "Моё облако");
+    }
+
+    [Fact]
+    public void ForPathStrip_SharedWithMe_KeepsVirtualHead()
+    {
+        var swm = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var share = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var myCloud = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var trail = new[]
+        {
+            new Models.CloudBreadcrumbEntry { Index = 0, Id = swm, Name = "Shared with me" },
+            new Models.CloudBreadcrumbEntry { Index = 1, Id = share, Name = "Team folder" }
+        };
+
+        var strip = CloudFolderNavigation.ForPathStrip(trail, myCloud);
+
+        Assert.Equal(2, strip.Count);
+        Assert.Equal(swm, strip[0].Id);
+        Assert.Equal("Shared with me", strip[0].Name);
+        Assert.True(strip[0].IsLeading);
+    }
+
+    [Fact]
+    public void ForPathStrip_UnresolvedRootId_OmitsByCanonicalLabel()
+    {
+        var unknown = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+        var child = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+        var trail = new[]
+        {
+            new Models.CloudBreadcrumbEntry { Index = 0, Id = unknown, Name = "My Cloud" },
+            new Models.CloudBreadcrumbEntry { Index = 1, Id = child, Name = "Photos" }
+        };
+
+        var strip = CloudFolderNavigation.ForPathStrip(trail, Guid.Empty);
+
+        Assert.Single(strip);
+        Assert.Equal(child, strip[0].Id);
+        Assert.Equal(1, strip[0].Index);
+        Assert.True(strip[0].IsLeading);
     }
 }

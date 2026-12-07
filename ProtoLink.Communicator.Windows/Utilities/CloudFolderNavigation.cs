@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows.Threading;
+using ProtoLink.Communicator.Windows.Models;
 
 namespace ProtoLink.Communicator.Windows.Utilities;
 
@@ -53,6 +54,59 @@ public static class CloudFolderNavigation
     /// </summary>
     public static bool CanNavigateParent(bool isFile, int breadcrumbCount)
         => isFile ? breadcrumbCount >= 1 : breadcrumbCount >= 2;
+
+    /// <summary>
+    /// CBR1: omit canonical My Cloud from the path-strip display. Internal trail stays intact;
+    /// returned entries keep absolute <see cref="CloudBreadcrumbEntry.Index"/> for navigation.
+    /// SWM / SBM / Recent virtual heads are not My Cloud and stay painted.
+    /// </summary>
+    public static IReadOnlyList<CloudBreadcrumbEntry> ForPathStrip(
+        IReadOnlyList<CloudBreadcrumbEntry> fullTrail,
+        Guid myCloudRootId)
+    {
+        if (fullTrail == null || fullTrail.Count == 0)
+            return Array.Empty<CloudBreadcrumbEntry>();
+
+        var start = IsMyCloudPathStripHead(fullTrail[0], myCloudRootId) ? 1 : 0;
+        if (start >= fullTrail.Count)
+            return Array.Empty<CloudBreadcrumbEntry>();
+
+        var strip = new List<CloudBreadcrumbEntry>(fullTrail.Count - start);
+        for (var i = start; i < fullTrail.Count; i++)
+        {
+            var src = fullTrail[i];
+            strip.Add(new CloudBreadcrumbEntry
+            {
+                Index = src.Index >= 0 ? src.Index : i,
+                Id = src.Id,
+                Name = src.Name,
+                IsLeading = strip.Count == 0
+            });
+        }
+
+        return strip;
+    }
+
+    /// <summary>
+    /// True when the head crumb is canonical My Cloud (by id, or EN/RU label when id unknown).
+    /// </summary>
+    public static bool IsMyCloudPathStripHead(
+        CloudBreadcrumbEntry head,
+        Guid myCloudRootId)
+    {
+        if (head == null) return false;
+        if (myCloudRootId != Guid.Empty)
+            return head.Id == myCloudRootId;
+        return IsCanonicalMyCloudLabel(head.Name);
+    }
+
+    /// <summary>Canonical My Cloud display labels (EN / RU) used when root id is unresolved.</summary>
+    public static bool IsCanonicalMyCloudLabel(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        return name.Equals("My Cloud", StringComparison.OrdinalIgnoreCase)
+               || name.Equals("Моё облако", StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// Prefix existing breadcrumb crumbs that sit above the tree root, then append the tree trail

@@ -178,7 +178,8 @@
                         <ScrollViewer VerticalScrollBarVisibility="Disabled"
                                       HorizontalScrollBarVisibility="Auto"
                                       VerticalAlignment="Center">
-                            <ItemsControl ItemsSource="{Binding BreadcrumbPath}"
+                            <!-- CBR1: PathStripBreadcrumbPath omits My Cloud; Index stays absolute for Up/nav. -->
+                            <ItemsControl ItemsSource="{Binding PathStripBreadcrumbPath}"
                                           AutomationProperties.Name="Cloud breadcrumb trail">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -194,7 +195,7 @@
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Visibility" Value="Visible"/>
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Index}" Value="0">
+                                                            <DataTrigger Binding="{Binding IsLeading}" Value="True">
                                                                 <Setter Property="Visibility" Value="Collapsed"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
