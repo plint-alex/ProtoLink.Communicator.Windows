@@ -615,19 +615,8 @@
                 </Grid>
             </Grid>
 
-            <!-- MLS1: chat load/sync in reserved bottom strip above composer — no center Loading overlay -->
-            <Border x:Name="ChatStatusStrip" Grid.Row="2"
-                    Padding="12,6" MinHeight="28"
-                    Background="{DynamicResource ToolbarBackground}"
-                    BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0"
-                    Visibility="{Binding ShowBottomStatusStrip, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <TextBlock Text="{Binding BottomStatusText}" FontSize="12"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource ChatBubbleTimeBrush}"
-                           AutomationProperties.Name="Chat loading"/>
-            </Border>
-
-            <Border Grid.Row="3" Background="{DynamicResource ContentBackground}"
+            <!-- MLS3: composer (textbox+Send) above reserved chat load/sync strip — no center Loading overlay -->
+            <Border Grid.Row="2" Background="{DynamicResource ContentBackground}"
                     BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0"
                     Padding="8,6"
                     Visibility="{Binding SelectedContact, Converter={StaticResource NullToVisibilityConverter}}">
@@ -738,6 +727,18 @@
                                 Background="#FF2AABEE" Foreground="White" BorderThickness="0"/>
                     </Grid>
                 </Grid>
+            </Border>
+
+            <!-- MLS3: reserved chat load/sync strip under composer -->
+            <Border x:Name="ChatStatusStrip" Grid.Row="3"
+                    Padding="12,6" MinHeight="28"
+                    Background="{DynamicResource ToolbarBackground}"
+                    BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0"
+                    Visibility="{Binding ShowBottomStatusStrip, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <TextBlock Text="{Binding BottomStatusText}" FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource ChatBubbleTimeBrush}"
+                           AutomationProperties.Name="Chat loading"/>
             </Border>
         </Grid>
     </Grid>

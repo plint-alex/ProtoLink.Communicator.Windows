@@ -183,7 +183,7 @@ public partial class MessengerViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// MLS1 reserved bottom strip — Loading… / Updating… / Ready (no center overlay; no list jump).
+    /// MLS1/MLS3 reserved bottom strip under composer — Loading… / Updating… / blank idle (no center overlay; no list jump).
     /// </summary>
     public string BottomStatusText =>
         MessengerStatusStrip.ResolveBottomStatus(IsChatLoading, IsContactsLoading);

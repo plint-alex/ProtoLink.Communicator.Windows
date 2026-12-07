@@ -1,8 +1,9 @@
 namespace ProtoLink.Communicator.Windows.Utilities;
 
 /// <summary>
-/// MLS1 — Messenger load/sync chrome docks in a reserved bottom strip (Cloud status no-jump family).
-/// Center “Loading…” overlays over chat / chats list are forbidden; leave-Loading budget stays elsewhere.
+/// MLS1/MLS3 — Messenger load/sync chrome docks in a reserved bottom strip under the composer
+/// (Cloud status no-jump family). Center “Loading…” overlays over chat / chats list are forbidden;
+/// leave-Loading budget stays elsewhere.
 /// </summary>
 public static class MessengerStatusStrip
 {

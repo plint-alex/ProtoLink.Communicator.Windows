@@ -93,4 +93,20 @@ public class MessengerStatusStripTests
                 RegexOptions.Singleline),
             text);
     }
+
+    [Fact]
+    public void MessengerView_ChatStatusStrip_UnderComposer()
+    {
+        var path = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Views", "MessengerView.xaml");
+        var text = File.ReadAllText(path);
+
+        // MLS3: composer (ComposerBox) precedes ChatStatusStrip in ChatPane; strip is Grid.Row=3.
+        var composerIdx = text.IndexOf("x:Name=\"ComposerBox\"", StringComparison.Ordinal);
+        var stripIdx = text.IndexOf("x:Name=\"ChatStatusStrip\"", StringComparison.Ordinal);
+        Assert.True(composerIdx >= 0, "ComposerBox missing");
+        Assert.True(stripIdx >= 0, "ChatStatusStrip missing");
+        Assert.True(composerIdx < stripIdx, "MLS3: ChatStatusStrip must be under composer (after ComposerBox in XAML)");
+        Assert.Contains("x:Name=\"ChatStatusStrip\" Grid.Row=\"3\"", text, StringComparison.Ordinal);
+        Assert.Contains("MinHeight=\"28\"", text, StringComparison.Ordinal);
+    }
 }
