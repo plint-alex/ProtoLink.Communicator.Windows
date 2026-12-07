@@ -8,6 +8,7 @@ public static class MessengerStatusStrip
 {
     public const string LoadingStatus = "Loading…";
     public const string UpdatingStatus = "Updating…";
+    /// <summary>Legacy idle label (MLS1). MLS2 keeps strip height but paints blank instead.</summary>
     public const string ReadyStatus = "Ready";
 
     /// <summary>Center chat overlay must never paint (MLS1).</summary>
@@ -22,7 +23,7 @@ public static class MessengerStatusStrip
     public static bool ShowBottomStatusStrip => true;
 
     /// <summary>
-    /// Honest bottom status: chat load wins, then contacts refresh, else quiet Ready.
+    /// Honest bottom status: chat load wins, then contacts refresh, else blank (MLS2 — no idle Ready).
     /// Ephemeral soft status (Copied / soft-fail) may override when provided.
     /// </summary>
     public static string ResolveBottomStatus(
@@ -36,6 +37,6 @@ public static class MessengerStatusStrip
             return LoadingStatus;
         if (isContactsLoading)
             return UpdatingStatus;
-        return ReadyStatus;
+        return string.Empty;
     }
 }

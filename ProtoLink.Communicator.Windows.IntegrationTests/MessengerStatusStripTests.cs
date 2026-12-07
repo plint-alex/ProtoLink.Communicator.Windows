@@ -5,7 +5,7 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// MLS1 — loading ⇒ bottom status visible; center overlay absent (Cloud status no-jump family).
+/// MLS1/MLS2 — loading ⇒ bottom status visible; idle Ready text blank; center overlay absent.
 /// </summary>
 [Trait("Category", "Offline")]
 public class MessengerStatusStripTests
@@ -27,7 +27,7 @@ public class MessengerStatusStripTests
     [InlineData(true, false, null, MessengerStatusStrip.LoadingStatus)]
     [InlineData(false, true, null, MessengerStatusStrip.UpdatingStatus)]
     [InlineData(true, true, null, MessengerStatusStrip.LoadingStatus)]
-    [InlineData(false, false, null, MessengerStatusStrip.ReadyStatus)]
+    [InlineData(false, false, null, "")]
     [InlineData(false, false, "Copied", "Copied")]
     public void ResolveBottomStatus_LoadingGoesToBottom(
         bool chatLoading,
@@ -38,6 +38,14 @@ public class MessengerStatusStripTests
         Assert.Equal(
             expected,
             MessengerStatusStrip.ResolveBottomStatus(chatLoading, contactsLoading, ephemeral));
+    }
+
+    [Fact]
+    public void ResolveBottomStatus_IdleDoesNotPaintReady()
+    {
+        var idle = MessengerStatusStrip.ResolveBottomStatus(false, false);
+        Assert.Equal(string.Empty, idle);
+        Assert.NotEqual(MessengerStatusStrip.ReadyStatus, idle);
     }
 
     [Fact]
