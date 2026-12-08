@@ -88,6 +88,20 @@ public static class CloudFolderNavigation
     }
 
     /// <summary>
+    /// CIT1: Entity/info header title — empty when the open entity is canonical My Cloud root.
+    /// Nested folders/files and SWM/SBM/Recent keep their names. Display omit only.
+    /// </summary>
+    public static string ForEntityHeaderTitle(
+        Guid entityId,
+        string? name,
+        Guid myCloudRootId)
+    {
+        if (IsCanonicalMyCloudEntity(entityId, name, myCloudRootId))
+            return string.Empty;
+        return name ?? string.Empty;
+    }
+
+    /// <summary>
     /// True when the head crumb is canonical My Cloud (by id, or EN/RU label when id unknown).
     /// </summary>
     public static bool IsMyCloudPathStripHead(
@@ -95,9 +109,21 @@ public static class CloudFolderNavigation
         Guid myCloudRootId)
     {
         if (head == null) return false;
+        return IsCanonicalMyCloudEntity(head.Id, head.Name, myCloudRootId);
+    }
+
+    /// <summary>
+    /// Canonical private Cloud root by known id, else EN/RU My Cloud label when id unresolved.
+    /// Shared by CBR1 path-strip and CIT1 Entity/info title omit.
+    /// </summary>
+    public static bool IsCanonicalMyCloudEntity(
+        Guid entityId,
+        string? name,
+        Guid myCloudRootId)
+    {
         if (myCloudRootId != Guid.Empty)
-            return head.Id == myCloudRootId;
-        return IsCanonicalMyCloudLabel(head.Name);
+            return entityId == myCloudRootId;
+        return IsCanonicalMyCloudLabel(name);
     }
 
     /// <summary>Canonical My Cloud display labels (EN / RU) used when root id is unresolved.</summary>

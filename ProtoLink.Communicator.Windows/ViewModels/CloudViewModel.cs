@@ -455,7 +455,14 @@ public partial class CloudViewModel : ViewModelBase
     /// <summary>List toolbar ← on compact contents (EntityHeader carries Back when entity pane is up).</summary>
     public bool ShowCompactListBack => IsCompactLayout && CanGoBack && ShowListPane;
 
-    public string HeaderTitle => CurrentEntity?.Name ?? ShareSheetStrings.CloudHub(_settingsService.LoadSettings().UiLanguage);
+    /// <summary>CIT1: omit My Cloud at private Cloud root; nested / SWM / SBM / Recent keep names.</summary>
+    public string HeaderTitle =>
+        CurrentEntity is null
+            ? ShareSheetStrings.CloudHub(_settingsService.LoadSettings().UiLanguage)
+            : CloudFolderNavigation.ForEntityHeaderTitle(
+                CurrentEntity.Id,
+                CurrentEntity.Name,
+                _myCloudRootId);
     public string HeaderTypeGlyph =>
         CurrentEntity is null ? ""
         : CurrentEntity.Id == CloudVirtualNodes.SharedWithMeId

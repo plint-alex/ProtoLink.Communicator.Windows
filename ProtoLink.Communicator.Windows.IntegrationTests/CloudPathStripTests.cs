@@ -165,4 +165,64 @@ public class CloudPathStripTests
         Assert.Equal(1, strip[0].Index);
         Assert.True(strip[0].IsLeading);
     }
+
+    [Fact]
+    public void ForEntityHeaderTitle_AtMyCloudRoot_OmitsCanonicalLabel()
+    {
+        var myCloud = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+
+        Assert.Equal(
+            string.Empty,
+            CloudFolderNavigation.ForEntityHeaderTitle(myCloud, "My Cloud", myCloud));
+        Assert.Equal(
+            string.Empty,
+            CloudFolderNavigation.ForEntityHeaderTitle(myCloud, "Моё облако", myCloud));
+    }
+
+    [Fact]
+    public void ForEntityHeaderTitle_NestedFolder_KeepsName()
+    {
+        var myCloud = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var nested = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+
+        Assert.Equal(
+            "Docs",
+            CloudFolderNavigation.ForEntityHeaderTitle(nested, "Docs", myCloud));
+    }
+
+    [Theory]
+    [InlineData("11111111-1111-1111-1111-111111111111", "Shared with me")]
+    [InlineData("22222222-2222-2222-2222-222222222222", "Shared by me")]
+    [InlineData("33333333-3333-3333-3333-333333333333", "Recent")]
+    public void ForEntityHeaderTitle_VirtualRoots_KeepOwnTitles(string idText, string name)
+    {
+        var myCloud = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var id = Guid.Parse(idText);
+
+        Assert.Equal(
+            name,
+            CloudFolderNavigation.ForEntityHeaderTitle(id, name, myCloud));
+    }
+
+    [Fact]
+    public void ForEntityHeaderTitle_UnresolvedRootId_OmitsByCanonicalLabel()
+    {
+        var unknown = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+
+        Assert.Equal(
+            string.Empty,
+            CloudFolderNavigation.ForEntityHeaderTitle(unknown, "My Cloud", Guid.Empty));
+        Assert.Equal(
+            "Photos",
+            CloudFolderNavigation.ForEntityHeaderTitle(unknown, "Photos", Guid.Empty));
+    }
+
+    [Fact]
+    public void CloudViewModel_HeaderTitle_Uses_Cit1_ForEntityHeaderTitle()
+    {
+        var vm = ReadUnder("ProtoLink.Communicator.Windows", "ViewModels", "CloudViewModel.cs");
+        Assert.Contains("ForEntityHeaderTitle", vm, StringComparison.Ordinal);
+        Assert.Contains("_myCloudRootId", vm, StringComparison.Ordinal);
+        Assert.Contains("CIT1", vm, StringComparison.Ordinal);
+    }
 }
