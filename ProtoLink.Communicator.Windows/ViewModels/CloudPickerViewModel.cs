@@ -130,7 +130,8 @@ public sealed class CloudPickerViewModel : ViewModelBase
                 .Select(e => new CloudPickerItemViewModel
                 {
                     Id = e.Id,
-                    Name = CloudApiService.GetDisplayName(e),
+                    // CSF1: same ResolveRowName pipeline as Cloud list — never lasting folder-{guid}.
+                    Name = CloudInteractiveListing.ResolveRowName(e),
                     IsFolder = CloudEntityClassify.IsFolder(e.TypeEntityId, e.Code),
                     MimeType = CloudApiService.GetMimeType(e),
                     UpdateTime = e.UpdateTime,

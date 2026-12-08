@@ -14,8 +14,9 @@ public static class CloudInteractiveListing
 {
     /// <summary>
     /// Prefer StringValues name when present; else alternate (sync-meta leaf / mapping
-    /// <c>CloudFolderName</c> / already-hydrated UI); else synthetic
-    /// <c>folder-{id}</c> / <c>file-{id}</c> from <see cref="CloudApiService.GetDisplayName"/>.
+    /// <c>CloudFolderName</c> / already-hydrated UI); else for folders a short non-guid
+    /// placeholder (CSF1 — never lasting <c>folder-{id}</c> in Cloud UI). Files still use
+    /// <c>file-{id}</c> from <see cref="CloudApiService.GetDisplayName"/>.
     /// </summary>
     public static string ResolveRowName(
         GetEntitiesResult entity,
@@ -29,8 +30,59 @@ public static class CloudInteractiveListing
         if (!string.IsNullOrWhiteSpace(fromMeta))
             return fromMeta.Trim();
 
+        // CSF1: Cloud chrome must not lasting-paint folder-{guid}. Sync still uses GetDisplayName.
+        if (CloudEntityClassify.IsFolder(entity.TypeEntityId, entity.Code)
+            && !CloudEntityClassify.IsCloudRootCode(entity.Code))
+            return UnresolvedFolderUiPlaceholder(entity.Id);
+
         return fromValues;
     }
+
+    /// <summary>
+    /// Short non-guid UI stand-in when Name/Code/sync-meta are missing (CSF1).
+    /// Same 8-hex leaf Soft Ready uses when RelativePath is empty.
+    /// </summary>
+    public static string UnresolvedFolderUiPlaceholder(Guid folderId) =>
+        folderId == Guid.Empty ? "Folder" : folderId.ToString("N")[..8];
+
+    /// <summary>
+    /// True for Values-less <c>folder-{id:N}</c> or bare Guid-as-name matching
+    /// <paramref name="folderId"/> — never lasting in Cloud chrome (CSF1).
+    /// </summary>
+    public static bool IsSyntheticFolderUiLabel(Guid folderId, string? name)
+    {
+        if (folderId == Guid.Empty || string.IsNullOrWhiteSpace(name))
+            return false;
+        var t = name.Trim();
+        if (string.Equals(t, $"folder-{folderId:N}", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return Guid.TryParse(t, out var parsed) && parsed == folderId;
+    }
+
+    /// <summary>
+    /// Path-strip / header / crumb sanitizer: keep human names; replace synthetic folder
+    /// labels with <see cref="UnresolvedFolderUiPlaceholder"/>.
+    /// </summary>
+    public static string SanitizeFolderUiName(Guid folderId, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return UnresolvedFolderUiPlaceholder(folderId);
+        var t = name.Trim();
+        return IsSyntheticFolderUiLabel(folderId, t)
+            ? UnresolvedFolderUiPlaceholder(folderId)
+            : t;
+    }
+
+    /// <summary>
+    /// True when <paramref name="name"/> is the CSF1 short placeholder (not a lasting human Name).
+    /// Hydrate must not push this into the Folders tree as a “human” name.
+    /// </summary>
+    public static bool IsUnresolvedFolderPlaceholder(Guid folderId, string? name) =>
+        !string.IsNullOrWhiteSpace(name)
+        && string.Equals(
+            name.Trim(),
+            UnresolvedFolderUiPlaceholder(folderId),
+            StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Values-light alternate name: sync-meta leaf, then mapping <c>CloudFolderName</c>,
@@ -48,7 +100,8 @@ public static class CloudInteractiveListing
         if (!string.IsNullOrWhiteSpace(mappingCloudFolderName))
             return mappingCloudFolderName.Trim();
         if (!string.IsNullOrWhiteSpace(knownUiName)
-            && !string.Equals(knownUiName.Trim(), $"folder-{remoteId:N}", StringComparison.OrdinalIgnoreCase))
+            && !IsSyntheticFolderUiLabel(remoteId, knownUiName)
+            && !IsUnresolvedFolderPlaceholder(remoteId, knownUiName))
             return knownUiName.Trim();
         return null;
     }
@@ -57,9 +110,7 @@ public static class CloudInteractiveListing
     {
         if (CloudApiService.IsSyntheticCloudFileDisplayName(entity, displayName))
             return true;
-        return CloudEntityClassify.IsFolder(entity.TypeEntityId, entity.Code)
-               && !CloudEntityClassify.IsCloudRootCode(entity.Code)
-               && string.Equals(displayName, $"folder-{entity.Id:N}", StringComparison.OrdinalIgnoreCase);
+        return CloudApiService.IsSyntheticCloudFolderDisplayName(entity, displayName);
     }
 
     /// <summary>
@@ -229,8 +280,8 @@ public static class CloudInteractiveListing
             .Select(m => (
                 m.CloudFolderId,
                 string.IsNullOrWhiteSpace(m.CloudFolderName)
-                    ? $"folder-{m.CloudFolderId:N}"
-                    : m.CloudFolderName.Trim(),
+                    ? UnresolvedFolderUiPlaceholder(m.CloudFolderId)
+                    : SanitizeFolderUiName(m.CloudFolderId, m.CloudFolderName),
                 true,
                 DateTime.MinValue))
             .OrderBy(x => x.Item2, StringComparer.OrdinalIgnoreCase)

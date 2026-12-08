@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Utilities;
 using Xunit;
 
@@ -215,6 +216,40 @@ public class CloudPathStripTests
         Assert.Equal(
             "Photos",
             CloudFolderNavigation.ForEntityHeaderTitle(unknown, "Photos", Guid.Empty));
+    }
+
+    [Fact]
+    public void ForPathStrip_RejectsSyntheticFolderLabels_Csf1()
+    {
+        var myCloud = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var docs = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        var nested = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+        var synthetic = $"folder-{nested:N}";
+        var trail = new List<Models.CloudBreadcrumbEntry>
+        {
+            new Models.CloudBreadcrumbEntry { Index = 0, Id = myCloud, Name = "My Cloud" },
+            new Models.CloudBreadcrumbEntry { Index = 1, Id = docs, Name = "Docs" },
+            new Models.CloudBreadcrumbEntry { Index = 2, Id = nested, Name = synthetic }
+        };
+
+        var strip = CloudFolderNavigation.ForPathStrip(trail, myCloud);
+
+        Assert.Equal(2, strip.Count);
+        Assert.Equal("Docs", strip[0].Name);
+        Assert.Equal(CloudInteractiveListing.UnresolvedFolderUiPlaceholder(nested), strip[1].Name);
+        Assert.DoesNotContain(strip, b => b.Name.StartsWith("folder-", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ForEntityHeaderTitle_RejectsSyntheticFolderLabel_Csf1()
+    {
+        var myCloud = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var nested = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        var synthetic = $"folder-{nested:N}";
+
+        var title = CloudFolderNavigation.ForEntityHeaderTitle(nested, synthetic, myCloud);
+        Assert.Equal(CloudInteractiveListing.UnresolvedFolderUiPlaceholder(nested), title);
+        Assert.DoesNotContain("folder-", title, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

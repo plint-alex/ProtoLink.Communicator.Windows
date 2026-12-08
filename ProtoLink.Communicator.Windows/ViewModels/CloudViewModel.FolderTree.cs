@@ -504,7 +504,7 @@ public partial class CloudViewModel
 
         // Values-light: do not stack IncludeValues with interactive listing / hydrate (1.0.93 FAIL).
         // ResolveRowName uses sync-meta / SyncMappings.CloudFolderName / hydrated listing Names;
-        // synthetic folder-{id} is OK only until hydrate ApplyHydratedNamesToFolderTree.
+        // CSF1: never lasting folder-{id} — short placeholder until hydrate ApplyHydratedNamesToFolderTree.
         var list = await _api.GetEntitiesAsync(
             new[] { parentId },
             includeValues: false,
@@ -637,16 +637,55 @@ public partial class CloudViewModel
 
     /// <summary>
     /// Listing IncludeValues hydrate updates the contents panel but historically never touched
-    /// <see cref="_folderTreeNames"/>. Push non-synthetic folder Names into the tree cache.
+    /// <see cref="_folderTreeNames"/>. Push non-synthetic folder Names into the tree cache
+    /// and refresh path-strip / Entity header crumbs (CSF1).
     /// </summary>
     private void ApplyHydratedNamesToFolderTree(IEnumerable<CloudItemViewModel> items)
     {
         var human = items
             .Where(i => i.IsFolder && !string.IsNullOrWhiteSpace(i.Name))
-            .Where(i => !string.Equals(i.Name, $"folder-{i.Id:N}", StringComparison.OrdinalIgnoreCase))
-            .Select(i => (i.Id, i.Name));
+            .Where(i => !CloudInteractiveListing.IsSyntheticFolderUiLabel(i.Id, i.Name)
+                        && !CloudInteractiveListing.IsUnresolvedFolderPlaceholder(i.Id, i.Name))
+            .Select(i => (i.Id, i.Name.Trim()))
+            .ToList();
+        if (human.Count == 0) return;
+
         if (CloudFolderTree.ApplyHumanNames(_folderTreeNames, _folderTreeChildren, human))
             RebuildFolderTreeRows();
+        ApplyHydratedNamesToBreadcrumbsAndHeader(human);
+    }
+
+    /// <summary>CSF1: replace residual synthetic/placeholder crumbs + CurrentEntity after hydrate.</summary>
+    private void ApplyHydratedNamesToBreadcrumbsAndHeader(IReadOnlyList<(Guid Id, string Name)> human)
+    {
+        var map = new Dictionary<Guid, string>();
+        foreach (var (id, name) in human)
+        {
+            if (id == Guid.Empty || string.IsNullOrWhiteSpace(name)) continue;
+            map[id] = name;
+        }
+
+        if (map.Count == 0) return;
+
+        var crumbsChanged = false;
+        foreach (var crumb in BreadcrumbPath)
+        {
+            if (!map.TryGetValue(crumb.Id, out var name)) continue;
+            if (string.Equals(crumb.Name, name, StringComparison.Ordinal)) continue;
+            crumb.Name = name;
+            crumbsChanged = true;
+        }
+
+        if (crumbsChanged)
+            SyncPathStripBreadcrumbs();
+
+        if (CurrentEntity is { IsFolder: true } cur
+            && map.TryGetValue(cur.Id, out var entityName)
+            && !string.Equals(cur.Name, entityName, StringComparison.Ordinal))
+        {
+            CurrentEntity = cur with { Name = entityName };
+            OnPropertyChanged(nameof(HeaderTitle));
+        }
     }
 
     private void RebuildFolderTreeRows()

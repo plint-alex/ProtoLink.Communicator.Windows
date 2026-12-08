@@ -83,7 +83,7 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
-    public void ResolveRowName_FallsBackToSynthetic_WhenNoValuesOrMeta()
+    public void ResolveRowName_FallsBackToShortPlaceholder_WhenNoValuesOrMeta_Csf1()
     {
         var id = Guid.Parse("99999999-8888-7777-6666-555555555555");
         var entity = new GetEntitiesResult
@@ -93,7 +93,38 @@ public class CloudInteractiveListingTests
         };
 
         var name = CloudInteractiveListing.ResolveRowName(entity, _ => null);
-        Assert.Equal($"folder-{id:N}", name);
+        Assert.Equal(CloudInteractiveListing.UnresolvedFolderUiPlaceholder(id), name);
+        Assert.False(CloudInteractiveListing.IsSyntheticCloudDisplayName(entity, name));
+        Assert.False(CloudInteractiveListing.IsSyntheticFolderUiLabel(id, name));
+        Assert.DoesNotContain("folder-", name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void SanitizeFolderUiName_RejectsSyntheticAndBareGuid_Csf1()
+    {
+        var id = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var placeholder = CloudInteractiveListing.UnresolvedFolderUiPlaceholder(id);
+
+        Assert.Equal("Docs", CloudInteractiveListing.SanitizeFolderUiName(id, "Docs"));
+        Assert.Equal(placeholder, CloudInteractiveListing.SanitizeFolderUiName(id, $"folder-{id:N}"));
+        Assert.Equal(placeholder, CloudInteractiveListing.SanitizeFolderUiName(id, id.ToString("D")));
+        Assert.Equal(placeholder, CloudInteractiveListing.SanitizeFolderUiName(id, id.ToString("N")));
+        Assert.True(CloudInteractiveListing.IsSyntheticFolderUiLabel(id, $"folder-{id:N}"));
+        Assert.True(CloudInteractiveListing.IsSyntheticFolderUiLabel(id, id.ToString("D")));
+    }
+
+    [Fact]
+    public void ResolveRowName_FileStillUsesSynthetic_WhenNoValuesOrMeta()
+    {
+        var id = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var entity = new GetEntitiesResult
+        {
+            Id = id,
+            Code = CloudEntityCodes.CloudFile
+        };
+
+        var name = CloudInteractiveListing.ResolveRowName(entity, _ => null);
+        Assert.Equal($"file-{id:N}", name);
         Assert.True(CloudInteractiveListing.IsSyntheticCloudDisplayName(entity, name));
     }
 

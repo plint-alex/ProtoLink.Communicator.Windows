@@ -4,6 +4,7 @@ using System.Windows.Input;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Navigation;
+using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Utilities;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
@@ -23,19 +24,40 @@ public partial class CloudViewModel
         if (pushHistory && CurrentEntity != null)
             _history.Push(new NavigationEntry<Guid>(CurrentEntity.Id, ListScrollOffset, SelectedItem?.Id ?? Guid.Empty));
 
-        var trail = breadcrumb.Select((b, i) => new CloudBreadcrumbEntry { Index = i, Id = b.Id, Name = b.Name }).ToList();
-        _locations[target.Id] = new CloudLocation(target, trail);
+        // CSF1: sanitize crumb + entity names on open so synthetic folder-{guid} never sticks in chrome.
+        var trail = breadcrumb.Select((b, i) => new CloudBreadcrumbEntry
+        {
+            Index = i,
+            Id = b.Id,
+            Name = CloudInteractiveListing.SanitizeFolderUiName(b.Id, b.Name)
+        }).ToList();
+        var openTarget = target with
+        {
+            Name = target.IsFolder
+                ? CloudInteractiveListing.SanitizeFolderUiName(target.Id, target.Name)
+                : target.Name
+        };
+        _locations[openTarget.Id] = new CloudLocation(openTarget, trail);
         if (!BreadcrumbPath.Select(b => b.Id).SequenceEqual(trail.Select(b => b.Id)))
         {
             BreadcrumbPath.Clear();
             foreach (var b in trail)
                 BreadcrumbPath.Add(new CloudBreadcrumbEntry { Index = b.Index, Id = b.Id, Name = b.Name });
         }
+        else
+        {
+            // Same id trail — still replace residual synthetic labels after hydrate/meta resolve.
+            for (var i = 0; i < trail.Count && i < BreadcrumbPath.Count; i++)
+            {
+                if (!string.Equals(BreadcrumbPath[i].Name, trail[i].Name, StringComparison.Ordinal))
+                    BreadcrumbPath[i].Name = trail[i].Name;
+            }
+        }
         SyncPathStripBreadcrumbs();
 
         // Change-then-wait: paint selection / crumbs / empty+Loading before GetEntities or settings IO.
         var previousListed = ListedFolderId;
-        CurrentEntity = target;
+        CurrentEntity = openTarget;
         ApplyOptimisticFolderTreeSelection(
             CloudFolderTree.SelectedFolderId(isFileOpen: !target.IsFolder, target.Id, target.ParentId));
         var newListed = ListedFolderId;

@@ -1,5 +1,7 @@
 using ProtoLink.Communicator.Windows.Core;
+using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Navigation;
+using ProtoLink.Communicator.Windows.Services;
 using Xunit;
 
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
@@ -470,6 +472,45 @@ public class CloudFolderTreeTests
             selectedId: folder);
         Assert.Equal(2, visible.Count);
         Assert.Equal("User_Test_1", visible[1].Name);
+    }
+
+    [Fact]
+    public void ResolveRowName_TreeListRejectSynthetic_Csf1()
+    {
+        // Folders tree + contents list share ResolveRowName — CSF1 never lasting folder-{guid}.
+        var folder = Guid.Parse("321e6beb-1c55-48ca-9a02-5b4405212959");
+        var entity = new GetEntitiesResult
+        {
+            Id = folder,
+            Code = CloudEntityCodes.CloudFolder
+        };
+
+        var valuesLight = CloudInteractiveListing.ResolveRowName(entity, _ => null);
+        Assert.Equal(CloudInteractiveListing.UnresolvedFolderUiPlaceholder(folder), valuesLight);
+        Assert.False(CloudInteractiveListing.IsSyntheticFolderUiLabel(folder, valuesLight));
+
+        var withMeta = CloudInteractiveListing.ResolveRowName(
+            entity,
+            id => id == folder ? "User_Test_1" : null);
+        Assert.Equal("User_Test_1", withMeta);
+
+        var hydrated = CloudInteractiveListing.ResolveRowName(
+            new GetEntitiesResult
+            {
+                Id = folder,
+                Code = CloudEntityCodes.CloudFolder,
+                Values =
+                [
+                    new EntityValue
+                    {
+                        Value = "User_Test_1",
+                        Parents = [CloudEntityCodes.NameTypeId]
+                    }
+                ]
+            },
+            _ => null);
+        Assert.Equal("User_Test_1", hydrated);
+        Assert.DoesNotContain("folder-", hydrated, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

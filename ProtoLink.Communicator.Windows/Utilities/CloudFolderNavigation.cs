@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Threading;
 using ProtoLink.Communicator.Windows.Models;
+using ProtoLink.Communicator.Windows.Services;
 
 namespace ProtoLink.Communicator.Windows.Utilities;
 
@@ -75,11 +76,12 @@ public static class CloudFolderNavigation
         for (var i = start; i < fullTrail.Count; i++)
         {
             var src = fullTrail[i];
+            // CSF1: never lasting folder-{guid} / bare Guid crumb text (keep crumb for nav Index).
             strip.Add(new CloudBreadcrumbEntry
             {
                 Index = src.Index >= 0 ? src.Index : i,
                 Id = src.Id,
-                Name = src.Name,
+                Name = CloudInteractiveListing.SanitizeFolderUiName(src.Id, src.Name),
                 IsLeading = strip.Count == 0
             });
         }
@@ -90,6 +92,7 @@ public static class CloudFolderNavigation
     /// <summary>
     /// CIT1: Entity/info header title — empty when the open entity is canonical My Cloud root.
     /// Nested folders/files and SWM/SBM/Recent keep their names. Display omit only.
+    /// CSF1: never lasting <c>folder-{guid}</c> / bare Guid title — short non-guid placeholder.
     /// </summary>
     public static string ForEntityHeaderTitle(
         Guid entityId,
@@ -98,7 +101,9 @@ public static class CloudFolderNavigation
     {
         if (IsCanonicalMyCloudEntity(entityId, name, myCloudRootId))
             return string.Empty;
-        return name ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+        return CloudInteractiveListing.SanitizeFolderUiName(entityId, name);
     }
 
     /// <summary>
