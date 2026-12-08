@@ -470,15 +470,17 @@ public partial class CloudViewModel : ViewModelBase
         : CurrentEntity.Id == CloudVirtualNodes.RecentId ? "🕒"
         : _photosLibraryId is { } lib && CurrentEntity.Id == lib ? "🖼"
         : CurrentEntity.IsFolder ? "📁" : "📄";
+    /// <summary>
+    /// CIP3: Entity/info subtitle is share-root captions only — never parent lineage (<c>… › Parent</c>).
+    /// Path navigation stays on CNT1 path strip / Folders tree.
+    /// </summary>
     public string HeaderSubtitle
     {
         get
         {
             if (CurrentEntity is { } ent && _shareRootCaptions.TryGetValue(ent.Id, out var caption))
                 return caption;
-            if (CurrentEntity?.ParentId is null || BreadcrumbPath.Count < 2) return string.Empty;
-            var parent = BreadcrumbPath[^2];
-            return "… › " + parent.Name;
+            return string.Empty;
         }
     }
 

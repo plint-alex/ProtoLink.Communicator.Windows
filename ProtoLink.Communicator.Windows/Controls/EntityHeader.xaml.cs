@@ -94,7 +94,7 @@ public partial class EntityHeader : System.Windows.Controls.UserControl
         set => SetValue(TitleProperty, value);
     }
 
-    /// <summary>Shown under the title (e.g. "… › Parent"). Click runs <see cref="NavigateParentCommand"/>.</summary>
+    /// <summary>Optional text under the title (Cloud CIP3: share captions only; Notes may still show parent). Click runs <see cref="NavigateParentCommand"/> when wired.</summary>
     public string Subtitle
     {
         get => (string)GetValue(SubtitleProperty);

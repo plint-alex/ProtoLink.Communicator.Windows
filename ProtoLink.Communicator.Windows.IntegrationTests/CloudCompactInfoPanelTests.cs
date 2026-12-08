@@ -116,4 +116,30 @@ public class CloudCompactInfoPanelTests
         Assert.Contains("ShowCompactListBack", body, StringComparison.Ordinal);
         Assert.Contains("Cloud Locations", body, StringComparison.Ordinal);
     }
+
+    /// <summary>CIP3 — Entity/info HeaderSubtitle omits parent lineage; share captions remain.</summary>
+    [Fact]
+    public void CloudViewModel_HeaderSubtitle_Omits_Parent_Lineage_Keeps_ShareCaptions()
+    {
+        var vm = ReadUnder("ProtoLink.Communicator.Windows", "ViewModels", "CloudViewModel.cs");
+        var prop = Regex.Match(
+            vm,
+            @"public string HeaderSubtitle\s*\{(?<body>.*?)\n    \}",
+            RegexOptions.Singleline);
+        Assert.True(prop.Success, "HeaderSubtitle property missing");
+        var body = prop.Groups["body"].Value;
+        Assert.Contains("_shareRootCaptions.TryGetValue", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("BreadcrumbPath[^2]", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("… › ", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"… › \"", body, StringComparison.Ordinal);
+        Assert.Contains("return string.Empty", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CloudView_EntityHeader_Still_Binds_HeaderSubtitle_FactsOnly()
+    {
+        var entity = EntityPaneXaml(ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml"));
+        Assert.Contains("Subtitle=\"{Binding HeaderSubtitle}\"", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("NavigateParentCommand=", entity, StringComparison.Ordinal);
+    }
 }
