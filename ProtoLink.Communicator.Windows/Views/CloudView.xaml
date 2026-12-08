@@ -157,7 +157,8 @@
 
                 <!-- CNT1: Explorer-style path strip at top of contents (Up + clickable crumbs).
                      CM-HD2: no 20pt title; CIF1 no search; CARG1 Refresh/Add-local stay on gear.
-                     E9h: compact Back coexists here (Back ≠ Up; AT-CE26). -->
+                     E9h: compact Back coexists here (Back ≠ Up; AT-CE26).
+                     CIP2: E9f Locations ⋮ lives here (not EntityHeader). -->
                 <Border Grid.Row="0" Background="{DynamicResource ToolbarBackground}"
                         BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6"
                         AutomationProperties.Name="Cloud path strip">
@@ -176,6 +177,13 @@
                                 ToolTip="Up to parent folder"
                                 AutomationProperties.Name="Up"
                                 Visibility="{Binding CanNavigateParent, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        <Button x:Name="LocationsMenuButton" DockPanel.Dock="Right"
+                                Content="⋮" Width="36" Height="32" FontSize="16" Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                Style="{DynamicResource GhostButton}"
+                                ToolTip="Locations"
+                                AutomationProperties.Name="Cloud Locations"
+                                Click="OnLocationsMenuClick"/>
                         <ScrollViewer VerticalScrollBarVisibility="Disabled"
                                       HorizontalScrollBarVisibility="Auto"
                                       VerticalAlignment="Center">
@@ -389,18 +397,18 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <!-- CIP1: Share/Copy/actions live on folder context menus; header is title + Back (+ Locations ⋮). -->
+                <!-- CIP2: Entity/info header is facts-only (title/subtitle/glyph). No Back / Locations ⋮ / Share / Copy.
+                     Nav on tree + CNT1 path strip; E9h Back on list chrome; Locations on path strip; actions on context menus. -->
                 <controls:EntityHeader x:Name="EntityHeaderControl" Grid.Row="0"
                                        Title="{Binding HeaderTitle}"
                                        Subtitle="{Binding HeaderSubtitle}"
                                        TypeGlyph="{Binding HeaderTypeGlyph}"
-                                       ShowBack="{Binding ShowBack}"
-                                       BackCommand="{Binding BackCommand}"
+                                       ShowBack="False"
                                        ShowShare="False"
                                        ShowCopyLink="False"
-                                       NavigateParentCommand="{Binding NavigateParentCommand}"/>
+                                       ShowMoreMenu="False"/>
 
-                <!-- Folder facts (CIP1: no Info heading / action chrome) -->
+                <!-- Folder facts (CIP1/CIP2: no Info heading / action chrome) -->
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,16"
                               Visibility="{Binding IsFolderOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <StackPanel MaxWidth="520" HorizontalAlignment="Left">
@@ -450,16 +458,11 @@
                                Foreground="{DynamicResource ForegroundMutedBrush}" FontSize="13"
                                Visibility="{Binding ShowPreviewLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
+                    <!-- CIP2: preview error is a fact only — Open/Download via list context menu / double-click. -->
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24" MaxWidth="420"
                                 Visibility="{Binding ShowPreviewError, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <TextBlock Text="{Binding PreviewError}" TextWrapping="Wrap" TextAlignment="Center"
-                                   Foreground="{DynamicResource ForegroundMutedBrush}" Margin="0,0,0,16"/>
-                        <WrapPanel HorizontalAlignment="Center">
-                            <Button Content="Open" Margin="0,0,8,0" Style="{DynamicResource GhostButton}"
-                                    Command="{Binding OpenExternallyCommand}"/>
-                            <Button Content="Download" Style="{DynamicResource GhostButton}"
-                                    Command="{Binding DownloadCurrentCommand}"/>
-                        </WrapPanel>
+                                   Foreground="{DynamicResource ForegroundMutedBrush}"/>
                     </StackPanel>
 
                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
@@ -478,6 +481,7 @@
                     <wv2:WebView2 x:Name="PdfPreviewWebView" DefaultBackgroundColor="Transparent"
                                   Visibility="{Binding ShowPreviewPdf, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
+                    <!-- CIP2: type glyph + title + hint only — no Open/Download action chrome in info pane. -->
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24"
                                 Visibility="{Binding ShowPreviewOther, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <Border Width="88" Height="88" CornerRadius="18" Margin="0,0,0,16"
@@ -489,13 +493,7 @@
                                    Foreground="{DynamicResource ForegroundBrush}" Margin="0,0,0,8"
                                    TextTrimming="CharacterEllipsis" MaxWidth="360"/>
                         <TextBlock Text="No in-app preview for this file type" FontSize="13" TextAlignment="Center"
-                                   Foreground="{DynamicResource ForegroundMutedBrush}" Margin="0,0,0,16"/>
-                        <WrapPanel HorizontalAlignment="Center">
-                            <Button Content="Open" Margin="0,0,8,0" Style="{DynamicResource GhostButton}"
-                                    Command="{Binding OpenExternallyCommand}"/>
-                            <Button Content="Download" Style="{DynamicResource GhostButton}"
-                                    Command="{Binding DownloadCurrentCommand}"/>
-                        </WrapPanel>
+                                   Foreground="{DynamicResource ForegroundMutedBrush}"/>
                     </StackPanel>
                 </Grid>
 

@@ -14,7 +14,8 @@ public partial class EntityHeader : System.Windows.Controls.UserControl
         DependencyProperty.Register(nameof(Title), typeof(string), typeof(EntityHeader), new PropertyMetadata(string.Empty));
 
     public static readonly DependencyProperty SubtitleProperty =
-        DependencyProperty.Register(nameof(Subtitle), typeof(string), typeof(EntityHeader), new PropertyMetadata(string.Empty));
+        DependencyProperty.Register(nameof(Subtitle), typeof(string), typeof(EntityHeader),
+            new PropertyMetadata(string.Empty, OnSubtitleChromeChanged));
 
     public static readonly DependencyProperty TypeGlyphProperty =
         DependencyProperty.Register(nameof(TypeGlyph), typeof(string), typeof(EntityHeader), new PropertyMetadata(string.Empty));
@@ -53,7 +54,8 @@ public partial class EntityHeader : System.Windows.Controls.UserControl
         DependencyProperty.Register(nameof(CopyLinkCommand), typeof(ICommand), typeof(EntityHeader));
 
     public static readonly DependencyProperty NavigateParentCommandProperty =
-        DependencyProperty.Register(nameof(NavigateParentCommand), typeof(ICommand), typeof(EntityHeader));
+        DependencyProperty.Register(nameof(NavigateParentCommand), typeof(ICommand), typeof(EntityHeader),
+            new PropertyMetadata(null, OnSubtitleChromeChanged));
 
     public static readonly DependencyProperty MoreMenuProperty =
         DependencyProperty.Register(nameof(MoreMenu), typeof(ContextMenu), typeof(EntityHeader));
@@ -61,6 +63,29 @@ public partial class EntityHeader : System.Windows.Controls.UserControl
     public EntityHeader()
     {
         InitializeComponent();
+        Loaded += (_, _) => ApplySubtitleChrome();
+    }
+
+    private static void OnSubtitleChromeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is EntityHeader header)
+            header.ApplySubtitleChrome();
+    }
+
+    /// <summary>
+    /// When <see cref="NavigateParentCommand"/> is set, subtitle is a parent-nav button (Notes).
+    /// When null, subtitle is a non-interactive fact (CIP2 Cloud info pane).
+    /// </summary>
+    private void ApplySubtitleChrome()
+    {
+        var hasSubtitle = !string.IsNullOrWhiteSpace(Subtitle);
+        var navigable = NavigateParentCommand != null;
+        SubtitleButton.Visibility = hasSubtitle && navigable
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        SubtitleFact.Visibility = hasSubtitle && !navigable
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     public string Title

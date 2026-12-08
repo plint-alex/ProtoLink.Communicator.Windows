@@ -46,16 +46,22 @@
                 <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=UserControl}}"
                            FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource ForegroundBrush}"/>
+                <!-- Navigable subtitle (Notes / legacy). CIP2 Cloud binds no NavigateParentCommand → fact TextBlock. -->
                 <Button x:Name="SubtitleButton"
                         Command="{Binding NavigateParentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                         Style="{DynamicResource GhostButton}" Padding="0,2" HorizontalAlignment="Left"
-                        Visibility="{Binding Subtitle, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource StringToVisibilityConverter}}"
                         ToolTip="Open parent"
                         AutomationProperties.Name="Open parent">
                     <TextBlock Text="{Binding Subtitle, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                FontSize="12" Foreground="{DynamicResource ForegroundMutedBrush}"
                                TextTrimming="CharacterEllipsis"/>
                 </Button>
+                <TextBlock x:Name="SubtitleFact"
+                           Text="{Binding Subtitle, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                           FontSize="12" Foreground="{DynamicResource ForegroundMutedBrush}"
+                           TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                           Visibility="Collapsed"
+                           AutomationProperties.Name="Entity subtitle"/>
             </StackPanel>
         </DockPanel>
     </Border>

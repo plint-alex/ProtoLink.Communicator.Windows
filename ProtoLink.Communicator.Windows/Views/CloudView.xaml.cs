@@ -43,7 +43,6 @@ public partial class CloudView : System.Windows.Controls.UserControl
         HookViewModel(DataContext as CloudViewModel);
         // Layout only — InitializeNavigationAsync / sync must not block tab chrome paint.
         ApplyResponsiveLayout();
-        RebuildEntityMoreMenu();
         if (_vm == null)
             return;
 
@@ -99,7 +98,6 @@ public partial class CloudView : System.Windows.Controls.UserControl
     {
         UnhookViewModel();
         HookViewModel(e.NewValue as CloudViewModel);
-        RebuildEntityMoreMenu();
     }
 
     private void HookViewModel(CloudViewModel? vm)
@@ -110,12 +108,10 @@ public partial class CloudView : System.Windows.Controls.UserControl
         _vm.DownloadFile += OnDownloadFile;
         _vm.EntityOpened += OnEntityOpened;
         _vm.PropertyChanged += OnViewModelPropertyChanged;
-        EntityHeaderControl.MoreMenuOpening += RebuildEntityMoreMenu;
     }
 
     private void UnhookViewModel()
     {
-        EntityHeaderControl.MoreMenuOpening -= RebuildEntityMoreMenu;
         if (_vm == null) return;
         _vm.ListScrollRestoreRequested -= OnListScrollRestoreRequested;
         _vm.DownloadFile -= OnDownloadFile;
@@ -126,8 +122,6 @@ public partial class CloudView : System.Windows.Controls.UserControl
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        // CIP1: Locations ⋮ rebuilt on MoreMenuOpening (no action-menu PropertyChanged fan-out).
-
         if (e.PropertyName is nameof(CloudViewModel.ShowListPane) or nameof(CloudViewModel.ShowEntityPane)
             or nameof(CloudViewModel.IsCompactLayout)
             or nameof(CloudViewModel.ShowContentsInCompact)
@@ -412,17 +406,13 @@ public partial class CloudView : System.Windows.Controls.UserControl
     }
 
     /// <summary>
-    /// CIP1: EntityHeader ⋮ is Locations-only (E9f SWM / SBM / Recent).
-    /// Folder/file actions live on list + Folders-tree context menus.
+    /// CIP2: E9f Locations (SWM / SBM / Recent) open from CNT1 path-strip ⋮ — not EntityHeader.
+    /// Folder/file actions stay on list + Folders-tree context menus.
     /// </summary>
-    private void RebuildEntityMoreMenu()
+    private void OnLocationsMenuClick(object sender, RoutedEventArgs e)
     {
-        if (_vm == null)
-        {
-            EntityHeaderControl.MoreMenu = null;
-            EntityHeaderControl.ShowMoreMenu = false;
+        if (_vm == null || LocationsMenuButton is null)
             return;
-        }
 
         var menu = new ContextMenu();
         var swmItem = new MenuItem
@@ -447,8 +437,9 @@ public partial class CloudView : System.Windows.Controls.UserControl
         AutomationProperties.SetName(recentItem, "CloudLocationsRecent");
         menu.Items.Add(recentItem);
 
-        EntityHeaderControl.MoreMenu = menu;
-        EntityHeaderControl.ShowMoreMenu = true;
+        menu.PlacementTarget = LocationsMenuButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
 
     private void OnListScrollRestoreRequested(double offset)

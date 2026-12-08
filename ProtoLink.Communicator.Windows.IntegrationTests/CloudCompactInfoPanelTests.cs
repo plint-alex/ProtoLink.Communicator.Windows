@@ -4,7 +4,7 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// CIP1 — Cloud Info pane is facts-only; actions on list/tree context menus; ⋮ Locations-only.
+/// CIP2 — Cloud Entity/info pane is facts-only (no nav/actions). Locations on path strip; actions on list/tree menus.
 /// </summary>
 [Trait("Category", "Offline")]
 public class CloudCompactInfoPanelTests
@@ -24,6 +24,16 @@ public class CloudCompactInfoPanelTests
 
     private static string ReadUnder(params string[] parts) =>
         File.ReadAllText(Path.Combine(new[] { RepoRoot() }.Concat(parts).ToArray()));
+
+    private static string EntityPaneXaml(string xaml)
+    {
+        var match = Regex.Match(
+            xaml,
+            @"x:Name=""EntityPane""(?<body>.*?)</Grid>\s*<!-- CSB2:",
+            RegexOptions.Singleline);
+        Assert.True(match.Success, "EntityPane block missing");
+        return match.Groups["body"].Value;
+    }
 
     [Fact]
     public void CloudView_FolderPane_HasNo_InfoHeading_Or_ActionChrome()
@@ -45,36 +55,45 @@ public class CloudCompactInfoPanelTests
     }
 
     [Fact]
-    public void CloudView_FilePreview_Keeps_Open_Download()
+    public void CloudView_EntityPane_IsFactsOnly_NoNav_NoActions()
     {
-        var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
-        var filePane = Regex.Match(
-            xaml,
-            @"Visibility=""\{Binding IsFileOpen, Converter=\{StaticResource BooleanToVisibilityConverter\}\}"">(.*?)</Grid>\s*<!-- Share side sheet",
-            RegexOptions.Singleline);
-        Assert.True(filePane.Success, "File preview pane missing");
-        Assert.Contains("OpenExternallyCommand", filePane.Groups[1].Value, StringComparison.Ordinal);
-        Assert.Contains("DownloadCurrentCommand", filePane.Groups[1].Value, StringComparison.Ordinal);
+        var entity = EntityPaneXaml(ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml"));
+        Assert.Contains("ShowBack=\"False\"", entity, StringComparison.Ordinal);
+        Assert.Contains("ShowMoreMenu=\"False\"", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("NavigateParentCommand=", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("BackCommand=", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenExternallyCommand", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("DownloadCurrentCommand", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("Content=\"Open\"", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("Content=\"Download\"", entity, StringComparison.Ordinal);
+        Assert.Contains("ShowPreviewImage", entity, StringComparison.Ordinal);
+        Assert.Contains("ShowPreviewText", entity, StringComparison.Ordinal);
+        Assert.Contains("ShowPreviewPdf", entity, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CloudView_CodeBehind_MoreMenu_IsLocationsOnly_And_TreeHasContextMenu()
+    public void CloudView_PathStrip_Hosts_Locations_And_TreeHasContextMenu()
     {
+        var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
+        Assert.Contains("AutomationProperties.Name=\"Cloud Locations\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Click=\"OnLocationsMenuClick\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("ContextMenuOpening=\"OnFolderTreeContextMenuOpening\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("PreviewMouseRightButtonDown=\"OnFolderTreePreviewRightDown\"", xaml, StringComparison.Ordinal);
+
         var cs = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml.cs");
+        Assert.Contains("OnLocationsMenuClick", cs, StringComparison.Ordinal);
         Assert.Contains("CloudLocationsSharedWithMe", cs, StringComparison.Ordinal);
         Assert.Contains("CloudLocationsSharedByMe", cs, StringComparison.Ordinal);
         Assert.Contains("CloudLocationsRecent", cs, StringComparison.Ordinal);
         Assert.Contains("OnFolderTreeContextMenuOpening", cs, StringComparison.Ordinal);
-        Assert.Contains("OnFolderTreePreviewRightDown", cs, StringComparison.Ordinal);
-        Assert.Contains("FolderTreeRowAsItem", cs, StringComparison.Ordinal);
         Assert.Contains("CreateItemContextMenu", cs, StringComparison.Ordinal);
+        Assert.DoesNotContain("RebuildEntityMoreMenu", cs, StringComparison.Ordinal);
 
-        // Action items must not be added in RebuildEntityMoreMenu (Locations-only).
         var rebuild = Regex.Match(
             cs,
-            @"private void RebuildEntityMoreMenu\(\)\s*\{(?<body>.*?)\n    \}",
+            @"private void OnLocationsMenuClick\(object sender, RoutedEventArgs e\)\s*\{(?<body>.*?)\n    \}",
             RegexOptions.Singleline);
-        Assert.True(rebuild.Success, "RebuildEntityMoreMenu missing");
+        Assert.True(rebuild.Success, "OnLocationsMenuClick missing");
         var body = rebuild.Groups["body"].Value;
         Assert.DoesNotContain("Header = \"Share…\"", body, StringComparison.Ordinal);
         Assert.DoesNotContain("Header = \"Delete\"", body, StringComparison.Ordinal);
@@ -84,10 +103,17 @@ public class CloudCompactInfoPanelTests
     }
 
     [Fact]
-    public void CloudView_Xaml_Wires_FolderTree_ContextMenu()
+    public void CloudView_PathStrip_Keeps_Cnt1_Up_And_E9h_Back()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
-        Assert.Contains("ContextMenuOpening=\"OnFolderTreeContextMenuOpening\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("PreviewMouseRightButtonDown=\"OnFolderTreePreviewRightDown\"", xaml, StringComparison.Ordinal);
+        var strip = Regex.Match(
+            xaml,
+            @"AutomationProperties\.Name=""Cloud path strip"">(.*?)</Border>\s*<!-- Listing",
+            RegexOptions.Singleline);
+        Assert.True(strip.Success, "Cloud path strip missing");
+        var body = strip.Groups[1].Value;
+        Assert.Contains("NavigateParentCommand", body, StringComparison.Ordinal);
+        Assert.Contains("ShowCompactListBack", body, StringComparison.Ordinal);
+        Assert.Contains("Cloud Locations", body, StringComparison.Ordinal);
     }
 }
