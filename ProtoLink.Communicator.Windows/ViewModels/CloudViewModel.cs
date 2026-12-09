@@ -909,31 +909,42 @@ public partial class CloudViewModel : ViewModelBase
                 // Values-light + smaller Take (API-cached): IncludeValues Take=200 on MyNotesFolder
                 // ~15s alone / ~57s under cold-start; values-light alone still timed out on 1.0.93
                 // when tree hydrate + Refresh stacked Interactive GetEntities past UI timeout.
-                var list = await _api.GetEntitiesAsync(
-                    new[] { folderId },
-                    includeValues: false,
-                    maxPages: CloudApiService.InteractiveListingMaxPages,
-                    pageSize: CloudApiService.InteractiveListingPageSize);
-                if (loadGen != _listingLoadGeneration || ListedFolderId != folderId) return;
-
-                var rawApiCount = list?.Count ?? 0;
-                var syncedIds = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
-                fresh = (list ?? new List<GetEntitiesResult>())
-                    .Where(e => !_deletedRemoteIds.Contains(e.Id))
-                    .Select(e => ToListItem(e, syncedIds, ResolveListingMetaName))
-                    .OrderByDescending(x => x.IsFolder)
-                    .ThenByDescending(x => x.UpdateTime)
-                    .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                // Soft Ready only when Api is truly empty — not when tombstones emptied a
-                // stale echo of deleted ids (1.0.118 Soft Ready empty → delete no-op).
-                if (fresh.Count == 0
-                    && CloudInteractiveListing.ShouldSoftReadyAfterApiListing(rawApiCount))
+                // CML1: provisional local-only folder — skip GetEntities (not an Api id).
+                if (CloudInteractiveListing.IsProvisionalLocalId(folderId))
                 {
-                    var soft = TryBuildSoftReadyItems(folderId);
-                    if (soft is { Count: > 0 })
-                        fresh = soft;
+                    fresh = new List<CloudItemViewModel>();
                 }
+                else
+                {
+                    var list = await _api.GetEntitiesAsync(
+                        new[] { folderId },
+                        includeValues: false,
+                        maxPages: CloudApiService.InteractiveListingMaxPages,
+                        pageSize: CloudApiService.InteractiveListingPageSize);
+                    if (loadGen != _listingLoadGeneration || ListedFolderId != folderId) return;
+
+                    var rawApiCount = list?.Count ?? 0;
+                    var syncedIds = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
+                    fresh = (list ?? new List<GetEntitiesResult>())
+                        .Where(e => !_deletedRemoteIds.Contains(e.Id))
+                        .Select(e => ToListItem(e, syncedIds, ResolveListingMetaName))
+                        .OrderByDescending(x => x.IsFolder)
+                        .ThenByDescending(x => x.UpdateTime)
+                        .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    // Soft Ready only when Api is truly empty — not when tombstones emptied a
+                    // stale echo of deleted ids (1.0.118 Soft Ready empty → delete no-op).
+                    if (fresh.Count == 0
+                        && CloudInteractiveListing.ShouldSoftReadyAfterApiListing(rawApiCount))
+                    {
+                        var soft = TryBuildSoftReadyItems(folderId);
+                        if (soft is { Count: > 0 })
+                            fresh = soft;
+                    }
+                }
+
+                // CML1: mapped folder → local disk ∪ cloud/graph children + presence.
+                fresh = ApplyMappedLocalUnion(folderId, fresh);
             }
 
             // User may have navigated away / newer Refresh superseded this load.
@@ -966,7 +977,7 @@ public partial class CloudViewModel : ViewModelBase
             // Soft Ready from sync-meta / mappings — sticks past GetEntities timeout.
             // Do not early-return before NotifyListingChrome (IsEmpty stayed true on 1.0.117 Soft Ready).
             if (!CloudVirtualNodes.IsVirtual(folderId)
-                && TryApplySyncMetaSoftReady(folderId, selectedId, folderChanged))
+                && TryApplyMappedSoftReadyOrLocalUnion(folderId, selectedId, folderChanged))
             {
                 _listedFolderId = folderId;
                 ClearNetworkBanner();
@@ -1461,6 +1472,21 @@ public partial class CloudViewModel : ViewModelBase
         return true;
     }
 
+    /// <summary>
+    /// Soft Ready catch / timeout: Soft Ready rows ∪ local disk when mapped (CML1).
+    /// Returns true when any rows painted.
+    /// </summary>
+    private bool TryApplyMappedSoftReadyOrLocalUnion(Guid folderId, Guid? selectedId, bool reset)
+    {
+        var soft = TryBuildSoftReadyItems(folderId) ?? new List<CloudItemViewModel>();
+        var fresh = ApplyMappedLocalUnion(folderId, soft);
+        if (fresh.Count == 0)
+            return false;
+        ApplyCheapItemSizes(fresh);
+        MergeListing(fresh, selectedId, reset: reset);
+        return true;
+    }
+
     private bool TryPaintListingFromDisk(Guid folderId, Guid? selectedId, bool reset)
     {
         if (CloudVirtualNodes.IsVirtual(folderId)) return false;
@@ -1499,7 +1525,8 @@ public partial class CloudViewModel : ViewModelBase
         _listingDiskCache.SaveAsap(
             folderId,
             fresh
-                .Where(i => !i.IsVirtualEntry)
+                .Where(i => !i.IsVirtualEntry && !i.IsLocalProvisional
+                    && !CloudInteractiveListing.IsProvisionalLocalId(i.Id))
                 .Select(i => new CloudListingDiskCache.CachedListingItem(
                     i.Id,
                     i.Name,
@@ -1509,12 +1536,114 @@ public partial class CloudViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// CML1: when listed folder is under a mapping, union Api/Soft Ready kids with local disk
+    /// children (match by leaf name). Unmapped → unchanged (E8). Missing LocalPath soft-fails.
+    /// </summary>
+    private List<CloudItemViewModel> ApplyMappedLocalUnion(
+        Guid folderId,
+        List<CloudItemViewModel> cloudRows)
+    {
+        if (CloudVirtualNodes.IsVirtual(folderId))
+            return cloudRows;
+
+        var breadcrumb = BreadcrumbPath.ToList();
+        var mappings = SyncMappings.ToList();
+        if (!CloudMappingMirrorPaths.TryGetSyncedMirror(
+                folderId, breadcrumb, mappings, out var rootMapping, out var localDirectory))
+        {
+            // Clear presence when not under a map (E8 / unmapped).
+            foreach (var row in cloudRows)
+            {
+                row.Presence = CloudInteractiveListing.CloudPresenceKind.Unknown;
+                row.IsLocalProvisional = false;
+            }
+            return cloudRows;
+        }
+
+        var localKids = CloudInteractiveListing.TryListLocalChildren(localDirectory);
+        if (localKids.Count == 0 && cloudRows.Count == 0)
+            return cloudRows;
+
+        var mapRelPrefix = BuildRelativePathUnderMap(folderId, breadcrumb, rootMapping);
+        var matches = CloudInteractiveListing.MergeMappedLocalUnion(
+            cloudRows,
+            nameOf: r => r.Name,
+            isFolderOf: r => r.IsFolder,
+            localKids);
+
+        var result = new List<CloudItemViewModel>(matches.Count);
+        foreach (var m in matches)
+        {
+            if (m.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly
+                && m.Local is { } local)
+            {
+                var rel = string.IsNullOrEmpty(mapRelPrefix)
+                    ? local.LeafName
+                    : mapRelPrefix + "/" + local.LeafName;
+                var id = CloudInteractiveListing.ProvisionalLocalId(rel);
+                result.Add(new CloudItemViewModel
+                {
+                    Id = id,
+                    Name = local.LeafName,
+                    IsFolder = local.IsFolder,
+                    UpdateTime = local.LastWriteUtc,
+                    Presence = CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                    IsLocalProvisional = true,
+                    LocalRelativePath = rel,
+                    SyncPhase = CloudItemSyncStatus.PhasePendingMeta
+                });
+                continue;
+            }
+
+            if (m.CloudRow is not { } cloud)
+                continue;
+
+            cloud.Presence = m.Presence;
+            cloud.IsLocalProvisional = false;
+            if (m.Presence == CloudInteractiveListing.CloudPresenceKind.Both
+                && string.IsNullOrEmpty(cloud.SyncPhase))
+                cloud.SyncPhase = CloudItemSyncStatus.PhaseSynced;
+            if (m.Presence == CloudInteractiveListing.CloudPresenceKind.CloudOnly
+                && string.IsNullOrEmpty(cloud.SyncPhase))
+                cloud.SyncPhase = CloudItemSyncStatus.PhasePendingMeta;
+            result.Add(cloud);
+        }
+
+        return result;
+    }
+
+    private static string BuildRelativePathUnderMap(
+        Guid folderId,
+        IReadOnlyList<CloudBreadcrumbEntry> breadcrumb,
+        CloudSyncMapping rootMapping)
+    {
+        var folderIndex = -1;
+        var mapIndex = -1;
+        for (var i = 0; i < breadcrumb.Count; i++)
+        {
+            if (breadcrumb[i].Id == folderId) folderIndex = i;
+            if (breadcrumb[i].Id == rootMapping.CloudFolderId) mapIndex = i;
+        }
+
+        if (folderIndex < 0 || mapIndex < 0 || folderIndex < mapIndex)
+            return "";
+
+        var segments = new List<string>();
+        for (var j = mapIndex + 1; j <= folderIndex; j++)
+            segments.Add(breadcrumb[j].Name);
+        return string.Join("/", segments).Trim('/');
+    }
+
+    /// <summary>
     /// Best-effort IncludeValues re-list after values-light paint. Soft-fails on timeout so Ready
     /// listing is never blanked; updates names/mime when the values page arrives in time.
     /// Uses the same smaller Take as interactive listing so hydrate cannot re-contend past UI timeout.
     /// </summary>
     private async Task HydrateListingValuesAsync(Guid folderId, Guid? selectedId, int generation)
     {
+        // CML1: provisional local-only browse has no Api Values page.
+        if (CloudInteractiveListing.IsProvisionalLocalId(folderId))
+            return;
         try
         {
             var list = await _api.GetEntitiesAsync(
@@ -1538,6 +1667,8 @@ public partial class CloudViewModel : ViewModelBase
             // Never blank Soft Ready / values-light Ready when values page returns [] (1.0.117 wipe).
             if (CloudInteractiveListing.ShouldKeepListingOverEmptyHydrate(Items.Count, fresh.Count))
                 return;
+            // CML1: keep local-only rows across hydrate (Api-only fresh would wipe them).
+            fresh = ApplyMappedLocalUnion(folderId, fresh);
             ApplyCheapItemSizes(fresh);
             MergeListing(fresh, selectedId, reset: false);
             // Values-light tree cache never re-fetches IncludeValues — push hydrate Names into it.
@@ -1641,6 +1772,9 @@ public partial class CloudViewModel : ViewModelBase
             existing.CanWriteShare = want.CanWriteShare;
             existing.SubtitleOverride = want.SubtitleOverride;
             existing.TypeGlyphOverride = want.TypeGlyphOverride;
+            existing.Presence = want.Presence;
+            existing.IsLocalProvisional = want.IsLocalProvisional;
+            existing.LocalRelativePath = want.LocalRelativePath;
             if (currentIndex != target)
             {
                 Items.RemoveAt(currentIndex);

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -695,6 +696,33 @@ public partial class CloudView : System.Windows.Controls.UserControl
                 var unmapItem = new MenuItem { Header = "Unmap" };
                 unmapItem.Click += (s, e) => _vm.RemoveMapping(item.Id);
                 menu.Items.Add(unmapItem);
+            }
+            // CML1: Open on disk / Explorer when under a map (hidden when unmapped).
+            if (_vm.TryGetOpenOnDiskPath(item, out var openDiskPath))
+            {
+                var openDisk = new MenuItem { Header = "Open on disk" };
+                System.Windows.Automation.AutomationProperties.SetName(openDisk, "Open on disk");
+                openDisk.Click += (_, _) =>
+                {
+                    if (!WindowsExplorer.TryOpenFolderSelected(openDiskPath)
+                        && Directory.Exists(openDiskPath))
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo
+                            {
+                                FileName = "explorer.exe",
+                                Arguments = "\"" + openDiskPath + "\"",
+                                UseShellExecute = true
+                            });
+                        }
+                        catch
+                        {
+                            // Soft-fail — missing/locked path must not crash chrome.
+                        }
+                    }
+                };
+                menu.Items.Add(openDisk);
             }
             AddDeleteMenuItem(menu, item);
         }

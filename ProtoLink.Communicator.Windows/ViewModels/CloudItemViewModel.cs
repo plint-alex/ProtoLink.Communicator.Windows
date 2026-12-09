@@ -1,4 +1,5 @@
 using ProtoLink.Communicator.Windows.Navigation;
+using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Services.Sync;
 using ProtoLink.Communicator.Windows.Utilities;
 
@@ -19,6 +20,10 @@ public class CloudItemViewModel : ViewModelBase
     private bool _isVirtualEntry;
     private bool _isShareRoot;
     private bool _canWriteShare;
+    private CloudInteractiveListing.CloudPresenceKind _presence =
+        CloudInteractiveListing.CloudPresenceKind.Unknown;
+    private bool _isLocalProvisional;
+    private string? _localRelativePath;
 
     public Guid Id
     {
@@ -91,9 +96,75 @@ public class CloudItemViewModel : ViewModelBase
     /// <summary>CIP2 facts: exact EN CMS1 labels.</summary>
     public string SyncStatusLabel => CloudItemSyncStatus.LabelForPhase(SyncPhase);
 
-    /// <summary>True when list/tree should show an unsynced (or quiet Synced) affordance.</summary>
+    /// <summary>CML1 presence under a mapped folder (Unknown when unmapped / E8).</summary>
+    public CloudInteractiveListing.CloudPresenceKind Presence
+    {
+        get => _presence;
+        set
+        {
+            if (_presence == value) return;
+            _presence = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(PresenceLabel));
+            OnPropertyChanged(nameof(PresenceGlyph));
+            OnPropertyChanged(nameof(ShowSyncBadge));
+            OnPropertyChanged(nameof(SyncBadgeText));
+            OnPropertyChanged(nameof(RowStatusToolTip));
+            OnPropertyChanged(nameof(SubtitleText));
+        }
+    }
+
+    public string PresenceLabel => CloudInteractiveListing.PresenceLabel(Presence);
+
+    public string PresenceGlyph => CloudInteractiveListing.PresenceGlyph(Presence);
+
+    /// <summary>True when Id is a CML1 provisional local-only UI key (not an Api entity).</summary>
+    public bool IsLocalProvisional
+    {
+        get => _isLocalProvisional;
+        set
+        {
+            if (_isLocalProvisional == value) return;
+            _isLocalProvisional = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Relative path under the map root for provisional / Open on disk nested browse.</summary>
+    public string? LocalRelativePath
+    {
+        get => _localRelativePath;
+        set
+        {
+            if (_localRelativePath == value) return;
+            _localRelativePath = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// True when list should show presence and/or CMS1 unsynced affordance.
+    /// Presence glyphs stay visible for Local-only / Cloud-only / Both under a map.
+    /// </summary>
     public bool ShowSyncBadge =>
-        !IsVirtualEntry && CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase);
+        !IsVirtualEntry &&
+        (Presence != CloudInteractiveListing.CloudPresenceKind.Unknown
+         || CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase));
+
+    /// <summary>Tooltip: presence then CMS1 phase when relevant.</summary>
+    public string RowStatusToolTip
+    {
+        get
+        {
+            var presence = PresenceLabel;
+            if (string.IsNullOrEmpty(presence))
+                return SyncStatusLabel;
+            if (CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase)
+                || Presence == CloudInteractiveListing.CloudPresenceKind.Both)
+                return $"{presence} · {SyncStatusLabel}";
+            return presence;
+        }
+    }
 
     public DateTime UpdateTime
     {
@@ -213,7 +284,17 @@ public class CloudItemViewModel : ViewModelBase
             if (!string.IsNullOrEmpty(SubtitleOverride))
                 return SubtitleOverride!;
             var type = TypeDisplay;
-            if (IsVirtualEntry || string.IsNullOrEmpty(SyncPhase) && !IsSynced)
+            if (IsVirtualEntry)
+                return type;
+            if (Presence != CloudInteractiveListing.CloudPresenceKind.Unknown)
+            {
+                var presence = PresenceLabel;
+                if (CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase)
+                    && Presence == CloudInteractiveListing.CloudPresenceKind.Both)
+                    return $"{type} · {presence} · {SyncStatusLabel}";
+                return $"{type} · {presence}";
+            }
+            if (string.IsNullOrEmpty(SyncPhase) && !IsSynced)
                 return type;
             return $"{type} · {SyncStatusLabel}";
         }
@@ -230,6 +311,22 @@ public class CloudItemViewModel : ViewModelBase
     public string ModifiedDisplay =>
         IsVirtualEntry ? string.Empty : ChatTime.FormatListMeta(UpdateTime);
 
-    public string SyncBadgeText =>
-        ShowSyncBadge ? CloudItemSyncStatus.BadgeGlyph(SyncPhase) : string.Empty;
+    public string SyncBadgeText
+    {
+        get
+        {
+            if (!ShowSyncBadge) return string.Empty;
+            // CML1 presence first for local/cloud-only delta; CMS1 phase glyph when Both+unsynced.
+            if (Presence is CloudInteractiveListing.CloudPresenceKind.LocalOnly
+                or CloudInteractiveListing.CloudPresenceKind.CloudOnly)
+                return PresenceGlyph;
+            if (Presence == CloudInteractiveListing.CloudPresenceKind.Both)
+            {
+                if (CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase))
+                    return CloudItemSyncStatus.BadgeGlyph(SyncPhase);
+                return PresenceGlyph;
+            }
+            return CloudItemSyncStatus.BadgeGlyph(SyncPhase);
+        }
+    }
 }

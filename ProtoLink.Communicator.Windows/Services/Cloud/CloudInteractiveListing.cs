@@ -1,3 +1,4 @@
+using System.IO;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services.Sync;
@@ -231,6 +232,184 @@ public static class CloudInteractiveListing
     /// list, Soft Ready/mappings must not repaint those rows (Win Cloud delete no-op on 1.0.118+).
     /// </summary>
     public static bool ShouldSoftReadyAfterApiListing(int rawApiCount) => rawApiCount == 0;
+
+    /// <summary>CML1 presence: on disk only / on cloud only / both sides.</summary>
+    public enum CloudPresenceKind
+    {
+        Unknown = 0,
+        LocalOnly = 1,
+        CloudOnly = 2,
+        Both = 3
+    }
+
+    /// <summary>Immediate local-disk child under a mapped folder (CML1).</summary>
+    public readonly record struct LocalDiskChild(string LeafName, bool IsFolder, DateTime LastWriteUtc);
+
+    /// <summary>One union row after matching cloud kids ∪ local disk kids by leaf name.</summary>
+    public readonly record struct MappedUnionMatch<T>(
+        string LeafName,
+        bool IsFolder,
+        CloudPresenceKind Presence,
+        T? CloudRow,
+        LocalDiskChild? Local);
+
+    public static string PresenceLabel(CloudPresenceKind presence) => presence switch
+    {
+        CloudPresenceKind.LocalOnly => "Local only",
+        CloudPresenceKind.CloudOnly => "Cloud only",
+        CloudPresenceKind.Both => "On disk + cloud",
+        _ => ""
+    };
+
+    /// <summary>Compact presence cue (distinct from CMS1 ✓/⌫/!/⟳).</summary>
+    public static string PresenceGlyph(CloudPresenceKind presence) => presence switch
+    {
+        CloudPresenceKind.LocalOnly => "⌂",
+        CloudPresenceKind.CloudOnly => "☁",
+        CloudPresenceKind.Both => "⇄",
+        _ => ""
+    };
+
+    /// <summary>
+    /// Deterministic provisional UI Guid for a local-only child (relative path under the map).
+    /// Marker bytes distinguish from Api Guids — must not be posted as CreateEntity.
+    /// </summary>
+    public static Guid ProvisionalLocalId(string relativePathUnderMap)
+    {
+        var norm = (relativePathUnderMap ?? "").Replace('\\', '/').Trim('/').ToLowerInvariant();
+        var hash = System.Security.Cryptography.SHA1.HashData(
+            System.Text.Encoding.UTF8.GetBytes("cml1:" + norm));
+        var bytes = new byte[16];
+        Buffer.BlockCopy(hash, 0, bytes, 0, 16);
+        // Fixed CML1 marker in first two bytes (Guid Data1/Data2 endian-safe via ToByteArray round-trip).
+        bytes[0] = 0xC1;
+        bytes[1] = 0x01;
+        return new Guid(bytes);
+    }
+
+    public static bool IsProvisionalLocalId(Guid id)
+    {
+        if (id == Guid.Empty) return false;
+        var bytes = id.ToByteArray();
+        return bytes[0] == 0xC1 && bytes[1] == 0x01;
+    }
+
+    /// <summary>
+    /// NFR-SYNC-1: enumerate immediate children of a mapped local directory. Missing path /
+    /// per-item IO soft-fail and continue — never throw to blank the whole listing.
+    /// </summary>
+    public static IReadOnlyList<LocalDiskChild> TryListLocalChildren(string? localDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(localDirectory))
+            return Array.Empty<LocalDiskChild>();
+
+        var list = new List<LocalDiskChild>();
+        try
+        {
+            if (!Directory.Exists(localDirectory))
+                return Array.Empty<LocalDiskChild>();
+
+            foreach (var dir in Directory.EnumerateDirectories(localDirectory))
+            {
+                try
+                {
+                    var name = Path.GetFileName(dir);
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var write = Directory.GetLastWriteTimeUtc(dir);
+                    list.Add(new LocalDiskChild(name, IsFolder: true, write));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"CML1 local dir soft-fail: {ex.Message}");
+                }
+            }
+
+            foreach (var file in Directory.EnumerateFiles(localDirectory))
+            {
+                try
+                {
+                    var name = Path.GetFileName(file);
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var write = File.GetLastWriteTimeUtc(file);
+                    list.Add(new LocalDiskChild(name, IsFolder: false, write));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"CML1 local file soft-fail: {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"CML1 list local soft-fail: {ex.Message}");
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// CML1: union cloud/graph children with local-disk children by leaf name (case-insensitive).
+    /// Unmapped callers pass empty local → presence stays Unknown (E8 unchanged).
+    /// </summary>
+    public static IReadOnlyList<MappedUnionMatch<T>> MergeMappedLocalUnion<T>(
+        IReadOnlyList<T> cloudRows,
+        Func<T, string> nameOf,
+        Func<T, bool> isFolderOf,
+        IReadOnlyList<LocalDiskChild> localChildren)
+    {
+        cloudRows ??= Array.Empty<T>();
+        localChildren ??= Array.Empty<LocalDiskChild>();
+        if (cloudRows.Count == 0 && localChildren.Count == 0)
+            return Array.Empty<MappedUnionMatch<T>>();
+
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var localByName = new Dictionary<string, LocalDiskChild>(comparer);
+        foreach (var local in localChildren)
+        {
+            if (string.IsNullOrWhiteSpace(local.LeafName)) continue;
+            // First wins on duplicate leaf names (same as Sync same-name helpers).
+            if (!localByName.ContainsKey(local.LeafName))
+                localByName[local.LeafName] = local;
+        }
+
+        var matchedLocal = new HashSet<string>(comparer);
+        var result = new List<MappedUnionMatch<T>>();
+
+        foreach (var cloud in cloudRows)
+        {
+            var leaf = (nameOf(cloud) ?? "").Trim();
+            if (leaf.Length == 0) continue;
+            var isFolder = isFolderOf(cloud);
+            if (localByName.TryGetValue(leaf, out var local))
+            {
+                matchedLocal.Add(leaf);
+                result.Add(new MappedUnionMatch<T>(leaf, isFolder, CloudPresenceKind.Both, cloud, local));
+            }
+            else
+            {
+                result.Add(new MappedUnionMatch<T>(
+                    leaf, isFolder, CloudPresenceKind.CloudOnly, cloud, null));
+            }
+        }
+
+        foreach (var kv in localByName)
+        {
+            if (matchedLocal.Contains(kv.Key)) continue;
+            var local = kv.Value;
+            result.Add(new MappedUnionMatch<T>(
+                local.LeafName,
+                local.IsFolder,
+                CloudPresenceKind.LocalOnly,
+                default,
+                local));
+        }
+
+        return result
+            .OrderByDescending(r => r.IsFolder)
+            .ThenByDescending(r => r.Local?.LastWriteUtc ?? DateTime.MinValue)
+            .ThenBy(r => r.LeafName, comparer)
+            .ToList();
+    }
 
     /// <summary>
     /// IncludeValues hydrate must not blank Soft Ready / values-light Ready when the values

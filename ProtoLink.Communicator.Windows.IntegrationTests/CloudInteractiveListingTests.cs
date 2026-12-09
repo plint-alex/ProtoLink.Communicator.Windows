@@ -1,3 +1,4 @@
+using System.IO;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services;
@@ -406,5 +407,127 @@ public class CloudInteractiveListingTests
         Assert.True(CloudInteractiveListing.ShouldKeepListingOverEmptyHydrate(paintedCount: 1, hydrateCount: 0));
         Assert.False(CloudInteractiveListing.ShouldKeepListingOverEmptyHydrate(paintedCount: 0, hydrateCount: 0));
         Assert.False(CloudInteractiveListing.ShouldKeepListingOverEmptyHydrate(paintedCount: 1, hydrateCount: 2));
+    }
+
+    private sealed record TestCloudRow(string Name, bool IsFolder);
+
+    [Fact]
+    public void MergeMappedLocalUnion_LocalOnly_CloudOnly_Both()
+    {
+        var cloud = new[]
+        {
+            new TestCloudRow("both.txt", false),
+            new TestCloudRow("cloud-only.md", false),
+            new TestCloudRow("SharedFolder", true)
+        };
+        var local = new[]
+        {
+            new CloudInteractiveListing.LocalDiskChild("both.txt", false, DateTime.UtcNow),
+            new CloudInteractiveListing.LocalDiskChild("local-only.bin", false, DateTime.UtcNow),
+            new CloudInteractiveListing.LocalDiskChild("LocalFolder", true, DateTime.UtcNow)
+        };
+
+        var merged = CloudInteractiveListing.MergeMappedLocalUnion(
+            cloud,
+            nameOf: r => r.Name,
+            isFolderOf: r => r.IsFolder,
+            local);
+
+        Assert.Equal(5, merged.Count);
+        Assert.Contains(merged, m =>
+            m.LeafName == "both.txt"
+            && m.Presence == CloudInteractiveListing.CloudPresenceKind.Both
+            && m.CloudRow is not null
+            && m.Local is not null);
+        Assert.Contains(merged, m =>
+            m.LeafName == "cloud-only.md"
+            && m.Presence == CloudInteractiveListing.CloudPresenceKind.CloudOnly
+            && m.Local is null);
+        Assert.Contains(merged, m =>
+            m.LeafName == "local-only.bin"
+            && m.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly
+            && m.CloudRow is null);
+        Assert.Contains(merged, m =>
+            m.LeafName == "LocalFolder"
+            && m.IsFolder
+            && m.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly);
+        Assert.Contains(merged, m =>
+            m.LeafName == "SharedFolder"
+            && m.IsFolder
+            && m.Presence == CloudInteractiveListing.CloudPresenceKind.CloudOnly);
+    }
+
+    [Fact]
+    public void MergeMappedLocalUnion_EmptyLocal_LeavesCloudOnlyPresence()
+    {
+        var cloud = new[] { new TestCloudRow("a.txt", false) };
+        var merged = CloudInteractiveListing.MergeMappedLocalUnion(
+            cloud,
+            nameOf: r => r.Name,
+            isFolderOf: r => r.IsFolder,
+            Array.Empty<CloudInteractiveListing.LocalDiskChild>());
+        Assert.Single(merged);
+        Assert.Equal(CloudInteractiveListing.CloudPresenceKind.CloudOnly, merged[0].Presence);
+    }
+
+    [Fact]
+    public void MergeMappedLocalUnion_UnmappedEmptyLocal_EmptyCloud_Empty()
+    {
+        Assert.Empty(CloudInteractiveListing.MergeMappedLocalUnion(
+            Array.Empty<TestCloudRow>(),
+            nameOf: r => r.Name,
+            isFolderOf: r => r.IsFolder,
+            Array.Empty<CloudInteractiveListing.LocalDiskChild>()));
+    }
+
+    [Fact]
+    public void ProvisionalLocalId_StableAndDetectable()
+    {
+        var a = CloudInteractiveListing.ProvisionalLocalId("Protolink.ru/docs");
+        var b = CloudInteractiveListing.ProvisionalLocalId("Protolink.ru\\docs");
+        Assert.Equal(a, b);
+        Assert.True(CloudInteractiveListing.IsProvisionalLocalId(a));
+        Assert.False(CloudInteractiveListing.IsProvisionalLocalId(Guid.NewGuid()));
+        Assert.False(CloudInteractiveListing.IsProvisionalLocalId(Guid.Empty));
+    }
+
+    [Fact]
+    public void TryListLocalChildren_MissingPath_SoftFailsEmpty()
+    {
+        var kids = CloudInteractiveListing.TryListLocalChildren(
+            Path.Combine(Path.GetTempPath(), "cml1-missing-" + Guid.NewGuid().ToString("N")));
+        Assert.Empty(kids);
+    }
+
+    [Fact]
+    public void TryListLocalChildren_EnumeratesImmediateKids()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cml1-list-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "Nested"));
+            File.WriteAllText(Path.Combine(root, "file.txt"), "x");
+            var kids = CloudInteractiveListing.TryListLocalChildren(root);
+            Assert.Contains(kids, k => k.IsFolder && k.LeafName == "Nested");
+            Assert.Contains(kids, k => !k.IsFolder && k.LeafName == "file.txt");
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* best-effort */ }
+        }
+    }
+
+    [Fact]
+    public void PresenceGlyph_DistinctFromCms1()
+    {
+        Assert.Equal("⌂", CloudInteractiveListing.PresenceGlyph(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly));
+        Assert.Equal("☁", CloudInteractiveListing.PresenceGlyph(
+            CloudInteractiveListing.CloudPresenceKind.CloudOnly));
+        Assert.Equal("⇄", CloudInteractiveListing.PresenceGlyph(
+            CloudInteractiveListing.CloudPresenceKind.Both));
+        Assert.Equal("Local only", CloudInteractiveListing.PresenceLabel(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly));
     }
 }

@@ -65,6 +65,53 @@ public partial class CloudViewModel
         return BreadcrumbPath.All(b => !IsFolderSynced(b.Id));
     }
 
+    /// <summary>
+    /// CML1 Open on disk: resolve LocalPath for a mapped folder row / nested mapped browse.
+    /// Unmapped → false (menu hidden). Missing path soft-fails at open time.
+    /// </summary>
+    public bool TryGetOpenOnDiskPath(CloudItemViewModel item, out string localPath)
+    {
+        localPath = "";
+        if (item is null || !item.IsFolder || item.IsVirtualEntry)
+            return false;
+
+        var breadcrumb = BreadcrumbPath.ToList();
+        var mappings = SyncMappings.ToList();
+
+        // Mapped root itself.
+        if (IsFolderSynced(item.Id))
+        {
+            var mapping = mappings.FirstOrDefault(m => m.CloudFolderId == item.Id);
+            if (mapping != null && !string.IsNullOrWhiteSpace(mapping.LocalPath))
+            {
+                localPath = mapping.LocalPath;
+                return true;
+            }
+        }
+
+        if (CloudMappingMirrorPaths.TryGetSyncedMirrorForChildFolder(
+                ListedFolderId ?? Guid.Empty,
+                item.Name,
+                breadcrumb,
+                mappings,
+                out _,
+                out var childLocal)
+            && !string.IsNullOrWhiteSpace(childLocal))
+        {
+            localPath = childLocal;
+            return true;
+        }
+
+        var fromItem = CloudMappingMirrorPaths.GetLocalPathForCloudItem(item, breadcrumb, mappings);
+        if (!string.IsNullOrWhiteSpace(fromItem))
+        {
+            localPath = fromItem;
+            return true;
+        }
+
+        return false;
+    }
+
     public bool CanMapCurrentFolder
     {
         get

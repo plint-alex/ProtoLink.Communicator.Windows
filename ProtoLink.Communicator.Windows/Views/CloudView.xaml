@@ -309,7 +309,7 @@
                                     <TextBlock Grid.Column="4" Text="{Binding SyncBadgeText}" FontSize="12" FontWeight="SemiBold"
                                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                                Foreground="{DynamicResource ForegroundMutedBrush}"
-                                               ToolTip="{Binding SyncStatusLabel}"
+                                               ToolTip="{Binding RowStatusToolTip}"
                                                Visibility="{Binding ShowSyncBadge, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                 </Grid>
                             </DataTemplate>
