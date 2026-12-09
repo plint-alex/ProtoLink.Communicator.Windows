@@ -278,6 +278,7 @@ public partial class CloudViewModel
     {
         var backgroundStarted = false;
         CancellationTokenSource? mutationCts = null;
+        HashSet<Guid>? pendingAbortIds = null;
         try
         {
             if (!CanDeleteItem(item))
@@ -293,22 +294,29 @@ public partial class CloudViewModel
                 return;
             }
 
-            // CMS1: Pending delete honesty immediately; browse stays free while DeleteEntity runs.
-            StatusText = "Deleting…";
-            _pendingDeleteIds.Add(item.Id);
-            item.SyncPhase = CloudItemSyncStatus.PhasePendingDelete;
-            OnPropertyChanged(nameof(CurrentEntitySyncStatusText));
-            OnPropertyChanged(nameof(HasCurrentEntitySyncStatus));
             // Disk may have dedicated maps written after start (AT-CFD inject / heal) — merge before mirror resolve.
             CloudSyncMappingsMerge.UnionFromStore(SyncMappings, _syncStore.Load());
             var localMirror = CloudMappingMirrorPaths.GetLocalPathForCloudItem(item, BreadcrumbPath, SyncMappings);
             var wasMappedRoot = item.IsFolder && IsFolderSynced(item.Id);
-            // Known local subtree ids (UI tree / Soft Ready meta / listing) — for purge + progressive scale.
+            // Known local subtree ids (UI tree / Soft Ready meta / listing) — for purge + progressive scale + CDC1 abort.
             var knownIds = new HashSet<Guid>();
             if (item.IsFolder)
                 CollectKnownLocalSubtreeIds(item.Id, knownIds);
             else
                 knownIds.Add(item.Id);
+            pendingAbortIds = knownIds;
+
+            // CMS1: Pending delete honesty immediately; browse stays free while DeleteEntity runs.
+            // CDC1: abort in-flight upload/download for deleted id + known descendants at confirm
+            // (before DeleteEntity / progressive steps) — not after chrome Done CancelAndWaitIdle.
+            StatusText = "Deleting…";
+            foreach (var id in knownIds)
+                _pendingDeleteIds.Add(id);
+            item.SyncPhase = CloudItemSyncStatus.PhasePendingDelete;
+            OnPropertyChanged(nameof(CurrentEntitySyncStatusText));
+            OnPropertyChanged(nameof(HasCurrentEntitySyncStatus));
+            CloudTransferAbortGate.AbortTransfers(knownIds);
+            DiscardIncompletePartialsForAbortedIds(knownIds);
 
             mutationCts = new CancellationTokenSource();
             _userMutationCts = mutationCts;
@@ -376,7 +384,9 @@ public partial class CloudViewModel
 
                 // Chrome Done = Api success + local purge (IsUiComplete). Soft Ready / LoadCurrent background.
                 StatusText = CloudFolderDelete.DeletedStatus;
-                _pendingDeleteIds.Remove(item.Id);
+                foreach (var id in knownIds)
+                    _pendingDeleteIds.Remove(id);
+                CloudTransferAbortGate.ClearAborted(deletedIds);
 
                 // Background: Sync idle + mirror (AT-CFD-6) + quiet refresh. Resume watchers there.
                 backgroundStarted = true;
@@ -395,7 +405,7 @@ public partial class CloudViewModel
         {
             // AT-BF1-4: user Cancel mid-flight — local disk intact; no optimistic purge as success.
             // HttpClient timeout also surfaces as TaskCanceledException — paint fail, not Cancelled.
-            _pendingDeleteIds.Remove(item.Id);
+            ClearPendingDeleteMarks(pendingAbortIds, item.Id);
             item.SyncPhase = "";
             OnPropertyChanged(nameof(CurrentEntitySyncStatusText));
             OnPropertyChanged(nameof(HasCurrentEntitySyncStatus));
@@ -409,11 +419,43 @@ public partial class CloudViewModel
         }
         catch (Exception ex)
         {
-            _pendingDeleteIds.Remove(item.Id);
+            ClearPendingDeleteMarks(pendingAbortIds, item.Id);
             item.SyncPhase = CloudItemSyncStatus.PhaseFailed;
             OnPropertyChanged(nameof(CurrentEntitySyncStatusText));
             OnPropertyChanged(nameof(HasCurrentEntitySyncStatus));
             ReportCaughtException(ex);
+        }
+    }
+
+    private void ClearPendingDeleteMarks(HashSet<Guid>? knownIds, Guid fallbackId)
+    {
+        if (knownIds is { Count: > 0 })
+        {
+            foreach (var id in knownIds)
+                _pendingDeleteIds.Remove(id);
+        }
+        else
+            _pendingDeleteIds.Remove(fallbackId);
+    }
+
+    /// <summary>
+    /// CDC1: discard incomplete download partials for aborted ids only (Transferring/Pending meta).
+    /// Never wipe Synced siblings / whole-tree.
+    /// </summary>
+    private void DiscardIncompletePartialsForAbortedIds(IReadOnlyCollection<Guid> abortedIds)
+    {
+        if (abortedIds.Count == 0) return;
+        foreach (var map in SyncMappings.ToList())
+        {
+            if (string.IsNullOrWhiteSpace(map.LocalPath)) continue;
+            string root;
+            try { root = Path.GetFullPath(map.LocalPath); }
+            catch { continue; }
+
+            var mappingId = map.CloudFolderId.ToString("N");
+            var rows = _listingMetaStore.GetAll(mappingId)
+                .Select(m => (m.RemoteId, m.RelativePath ?? "", m.IsFolder, (string?)m.SyncPhase));
+            CloudDeleteCancelTransfers.DiscardIncompletePartialsForIds(root, rows, abortedIds);
         }
     }
 

@@ -152,7 +152,12 @@ public sealed partial class SyncEngine
     /// <summary>Buffer a remote file in memory so the disk write stays short and ungated during transfer.</summary>
     private async Task<byte[]?> DownloadBytesOrNullAsync(Guid remoteId, CancellationToken ct)
     {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // CDC1: Delete confirm aborted this id — do not fetch bytes (soft-skip; siblings continue).
+        if (CloudTransferAbortGate.IsAborted(remoteId))
+            return null;
+
+        using var itemLease = CloudTransferAbortGate.BeginItem(remoteId, ct);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(itemLease.Token);
         timeoutCts.CancelAfter(RemoteDownloadBudget);
         try
         {
@@ -164,8 +169,10 @@ public sealed partial class SyncEngine
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // Per-item timeout / transport cancel — soft-fail like null download (NFR-SYNC-1 adjacent).
+            // CDC1 abort mid-download or per-item timeout — soft-fail like null (NFR-SYNC-1 adjacent).
             // Do not let HttpClient TaskCanceledException abort the whole reconcile before LastSync.
+            if (CloudTransferAbortGate.IsAborted(remoteId))
+                return null;
             SyncRemoteDownload.LogFailed("DownloadBytesOrNullAsync.Timeout", remoteId.ToString("D"), remoteId);
             return null;
         }
@@ -769,8 +776,17 @@ public sealed partial class SyncEngine
                             continue;
                         }
                         if (new FileInfo(addFull).Length == 0) continue;
-                        await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(addFull, ct);
-                        await _api.AddFileAsync(id, addName, content, MimeTypes.GetMimeType(addName));
+                        // CDC1: skip AddFile when Delete confirmed on this remote id.
+                        if (CloudTransferAbortGate.IsAborted(id))
+                            continue;
+                        using var adoptLease = CloudTransferAbortGate.BeginItem(id, ct);
+                        await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(
+                            addFull, adoptLease.Token);
+                        await _api.AddFileAsync(
+                            id, addName, content, MimeTypes.GetMimeType(addName),
+                            progress: null, cancellationToken: adoptLease.Token);
+                        if (CloudTransferAbortGate.IsAborted(id))
+                            continue;
                     }
                     string reuseHash = "";
                     if (!a.Entry.IsFolder)
@@ -860,9 +876,17 @@ public sealed partial class SyncEngine
                     SyncMissingLocalPath.Log("ApplyLocalPhase.Updated", updatedPath, full);
                     continue;
                 }
+                // CDC1: Delete confirm aborted upload for this id — skip AddFile (siblings continue).
+                if (CloudTransferAbortGate.IsAborted(u.Meta.RemoteId))
+                    continue;
                 var name = SyncPathUtil.NameOf(u.Meta.RelativePath);
-                await using var content2 = await MappedFolderIoGate.OpenUploadStreamAsync(full, ct);
-                await _api.AddFileAsync(u.Meta.RemoteId, name, content2, MimeTypes.GetMimeType(name));
+                using var uploadLease = CloudTransferAbortGate.BeginItem(u.Meta.RemoteId, ct);
+                await using var content2 = await MappedFolderIoGate.OpenUploadStreamAsync(full, uploadLease.Token);
+                await _api.AddFileAsync(
+                    u.Meta.RemoteId, name, content2, MimeTypes.GetMimeType(name),
+                    progress: null, cancellationToken: uploadLease.Token);
+                if (CloudTransferAbortGate.IsAborted(u.Meta.RemoteId))
+                    continue;
                 u.Meta.SizeBytes = u.NewSize;
                 var hashed = ContentHashUtil.TrySha256HexFile(full);
                 if (hashed == null)
@@ -873,6 +897,11 @@ public sealed partial class SyncEngine
                 _store.Upsert(u.Meta);
                 dirty.Add(updatedPath);
                 applied++;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested
+                                                    && CloudTransferAbortGate.IsAborted(u.Meta.RemoteId))
+            {
+                // CDC1 mid-upload abort — soft-skip this id only.
             }
             catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
             {
@@ -1142,6 +1171,20 @@ public sealed partial class SyncEngine
 
             var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
             if (DeletedLocalMirrorTombstones.IsUnderTombstone(full)) continue;
+
+            // CDC1: Delete confirm aborted this Transferring id — skip getFile; discard incomplete partial only.
+            if (CloudTransferAbortGate.IsAborted(meta.RemoteId))
+            {
+                if (CloudDeleteCancelTransfers.ShouldDiscardIncompletePartial(
+                        meta.IsFolder, meta.SyncPhase, File.Exists(full)))
+                {
+                    try { if (File.Exists(full)) File.Delete(full); }
+                    catch (IOException) { /* soft */ }
+                    catch (UnauthorizedAccessException) { /* soft */ }
+                }
+                continue;
+            }
+
             if (File.Exists(full))
             {
                 var hashed = ContentHashUtil.TrySha256HexFile(full);
@@ -1158,6 +1201,8 @@ public sealed partial class SyncEngine
             try
             {
                 var bytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+                if (CloudTransferAbortGate.IsAborted(meta.RemoteId))
+                    continue;
                 if (bytes == null)
                 {
                     SyncRemoteDownload.LogFailed(
