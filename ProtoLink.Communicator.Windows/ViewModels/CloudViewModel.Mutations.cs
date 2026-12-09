@@ -4,6 +4,7 @@ using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
+using ProtoLink.Communicator.Windows.Services.Sync;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -292,7 +293,12 @@ public partial class CloudViewModel
                 return;
             }
 
+            // CMS1: Pending delete honesty immediately; browse stays free while DeleteEntity runs.
             StatusText = "Deleting…";
+            _pendingDeleteIds.Add(item.Id);
+            item.SyncPhase = CloudItemSyncStatus.PhasePendingDelete;
+            OnPropertyChanged(nameof(CurrentEntitySyncStatusText));
+            OnPropertyChanged(nameof(HasCurrentEntitySyncStatus));
             // Disk may have dedicated maps written after start (AT-CFD inject / heal) — merge before mirror resolve.
             CloudSyncMappingsMerge.UnionFromStore(SyncMappings, _syncStore.Load());
             var localMirror = CloudMappingMirrorPaths.GetLocalPathForCloudItem(item, BreadcrumbPath, SyncMappings);
@@ -314,6 +320,7 @@ public partial class CloudViewModel
                 // Fail-closed: if this throws, do not pretend gone / purge as success.
                 // Do not await Sync idle / Soft Ready / LoadCurrent before chrome Done —
                 // those padded Win UI wall ~4× Api (1.0.134: 20.71s vs Api 4.8s).
+                // CMS1: DeleteEntity continues after Pending delete paint; await keeps Cancel honest (BF1).
                 var deletedIds = new HashSet<Guid>();
                 if (forAllShared)
                 {
@@ -369,6 +376,7 @@ public partial class CloudViewModel
 
                 // Chrome Done = Api success + local purge (IsUiComplete). Soft Ready / LoadCurrent background.
                 StatusText = CloudFolderDelete.DeletedStatus;
+                _pendingDeleteIds.Remove(item.Id);
 
                 // Background: Sync idle + mirror (AT-CFD-6) + quiet refresh. Resume watchers there.
                 backgroundStarted = true;
@@ -387,13 +395,24 @@ public partial class CloudViewModel
         {
             // AT-BF1-4: user Cancel mid-flight — local disk intact; no optimistic purge as success.
             // HttpClient timeout also surfaces as TaskCanceledException — paint fail, not Cancelled.
+            _pendingDeleteIds.Remove(item.Id);
+            item.SyncPhase = "";
+            OnPropertyChanged(nameof(CurrentEntitySyncStatusText));
+            OnPropertyChanged(nameof(HasCurrentEntitySyncStatus));
             if (mutationCts?.IsCancellationRequested == true)
                 StatusText = CloudBigFolderOpControl.CancelledStatus;
             else
+            {
+                item.SyncPhase = CloudItemSyncStatus.PhaseFailed;
                 ReportCaughtException(oce);
+            }
         }
         catch (Exception ex)
         {
+            _pendingDeleteIds.Remove(item.Id);
+            item.SyncPhase = CloudItemSyncStatus.PhaseFailed;
+            OnPropertyChanged(nameof(CurrentEntitySyncStatusText));
+            OnPropertyChanged(nameof(HasCurrentEntitySyncStatus));
             ReportCaughtException(ex);
         }
     }

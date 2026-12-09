@@ -308,8 +308,9 @@
                                                Foreground="{DynamicResource ForegroundMutedBrush}"/>
                                     <TextBlock Grid.Column="4" Text="{Binding SyncBadgeText}" FontSize="12" FontWeight="SemiBold"
                                                HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource SuccessTintBrush}"
-                                               Visibility="{Binding IsSynced, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                               Foreground="{DynamicResource ForegroundMutedBrush}"
+                                               ToolTip="{Binding SyncStatusLabel}"
+                                               Visibility="{Binding ShowSyncBadge, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -394,6 +395,7 @@
                   Visibility="{Binding ShowEntityPane, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
@@ -408,8 +410,18 @@
                                        ShowCopyLink="False"
                                        ShowMoreMenu="False"/>
 
+                <!-- CMS1 CIP2: sync status for folder or file (facts only — no Cancel/Retry here). -->
+                <StackPanel Grid.Row="1" Margin="20,8,20,0"
+                            Visibility="{Binding HasCurrentEntitySyncStatus, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <TextBlock Text="Sync" FontSize="12"
+                               Foreground="{DynamicResource ForegroundMutedBrush}"/>
+                    <TextBlock Text="{Binding CurrentEntitySyncStatusText}" FontSize="13"
+                               Foreground="{DynamicResource ForegroundBrush}"
+                               AutomationProperties.Name="Entity sync status"/>
+                </StackPanel>
+
                 <!-- Folder facts (CIP1/CIP2: no Info heading / action chrome) -->
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,16"
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="20,16"
                               Visibility="{Binding IsFolderOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <StackPanel MaxWidth="520" HorizontalAlignment="Left">
                         <TextBlock Text="{Binding ListedChildCountText}" FontSize="13" Margin="0,0,0,8"
@@ -452,7 +464,7 @@
                 </ScrollViewer>
 
                 <!-- File preview (image / text / PDF / other) -->
-                <Grid Grid.Row="1"
+                <Grid Grid.Row="2"
                       Visibility="{Binding IsFileOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <TextBlock Text="Loading preview…" HorizontalAlignment="Center" VerticalAlignment="Center"
                                Foreground="{DynamicResource ForegroundMutedBrush}" FontSize="13"

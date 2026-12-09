@@ -1,4 +1,5 @@
 using ProtoLink.Communicator.Windows.Navigation;
+using ProtoLink.Communicator.Windows.Services.Sync;
 using ProtoLink.Communicator.Windows.Utilities;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
@@ -9,6 +10,7 @@ public class CloudItemViewModel : ViewModelBase
     private string _name = string.Empty;
     private bool _isFolder;
     private bool _isSynced;
+    private string _syncPhase = "";
     private DateTime _updateTime;
     private string? _mimeType;
     private long? _sizeBytes;
@@ -63,8 +65,35 @@ public class CloudItemViewModel : ViewModelBase
             OnPropertyChanged();
             OnPropertyChanged(nameof(SubtitleText));
             OnPropertyChanged(nameof(SyncBadgeText));
+            OnPropertyChanged(nameof(ShowSyncBadge));
         }
     }
+
+    /// <summary>CMS1 durable/session phase token (<see cref="CloudItemSyncStatus"/>).</summary>
+    public string SyncPhase
+    {
+        get => _syncPhase;
+        set
+        {
+            var next = value ?? "";
+            if (_syncPhase == next) return;
+            _syncPhase = next;
+            _isSynced = CloudItemSyncStatus.IsFullySynced(_syncPhase);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsSynced));
+            OnPropertyChanged(nameof(SyncStatusLabel));
+            OnPropertyChanged(nameof(SubtitleText));
+            OnPropertyChanged(nameof(SyncBadgeText));
+            OnPropertyChanged(nameof(ShowSyncBadge));
+        }
+    }
+
+    /// <summary>CIP2 facts: exact EN CMS1 labels.</summary>
+    public string SyncStatusLabel => CloudItemSyncStatus.LabelForPhase(SyncPhase);
+
+    /// <summary>True when list/tree should show an unsynced (or quiet Synced) affordance.</summary>
+    public bool ShowSyncBadge =>
+        !IsVirtualEntry && CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase);
 
     public DateTime UpdateTime
     {
@@ -176,7 +205,7 @@ public class CloudItemViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Muted subtitle: type · Synced (when mapped), or Shared-with-me caption.</summary>
+    /// <summary>Muted subtitle: type · CMS1 sync label (when phase known), or Shared-with-me caption.</summary>
     public string SubtitleText
     {
         get
@@ -184,7 +213,9 @@ public class CloudItemViewModel : ViewModelBase
             if (!string.IsNullOrEmpty(SubtitleOverride))
                 return SubtitleOverride!;
             var type = TypeDisplay;
-            return IsSynced ? $"{type} · Synced" : type;
+            if (IsVirtualEntry || string.IsNullOrEmpty(SyncPhase) && !IsSynced)
+                return type;
+            return $"{type} · {SyncStatusLabel}";
         }
     }
 
@@ -199,5 +230,6 @@ public class CloudItemViewModel : ViewModelBase
     public string ModifiedDisplay =>
         IsVirtualEntry ? string.Empty : ChatTime.FormatListMeta(UpdateTime);
 
-    public string SyncBadgeText => IsSynced ? "✓" : string.Empty;
+    public string SyncBadgeText =>
+        ShowSyncBadge ? CloudItemSyncStatus.BadgeGlyph(SyncPhase) : string.Empty;
 }

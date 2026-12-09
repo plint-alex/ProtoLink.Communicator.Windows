@@ -21,6 +21,11 @@ public sealed class SyncItemMeta
     public DateTime? RemoteUpdateTime { get; set; }
     /// <summary>SHA-256 hex of file bytes at last sync; empty until first hash seed.</summary>
     public string ContentHash { get; set; } = "";
+    /// <summary>
+    /// CMS1 durable sync phase token (<see cref="CloudItemSyncStatus"/>).
+    /// Empty = legacy Synced (pre-CMS1 rows).
+    /// </summary>
+    public string SyncPhase { get; set; } = "";
 }
 
 public sealed class FsEntry

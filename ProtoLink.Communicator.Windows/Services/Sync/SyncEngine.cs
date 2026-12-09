@@ -60,6 +60,8 @@ public sealed partial class SyncEngine
             // Cloud materialize before local upload so polluted Notes trees (local junk) cannot
             // starve / timeout the pass before missing remote children are filled (cloud-wins).
             await ApplyRemotePhaseAsync(mapping, byId, remoteLocated, dirty, ct);
+            // CMS1: Transferring meta (seeded before getFile) still needs background bytes.
+            await MaterializeTransferringFilesAsync(mapping, ct);
             var remoteForMapping = remoteLocated.Where(x => x.MappingId == mapping.Id).ToList();
             // Same Agents exclude as AutoPush so full Sync settles under mapped MyNotesFolder
             // churn (1.0.119 sticky Syncing… after Autopush release + collapsed meta).
@@ -204,7 +206,8 @@ public sealed partial class SyncEngine
             var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
             long? localSize = File.Exists(full) ? new FileInfo(full).Length : null;
 
-            // Missing local while meta exists = delete/rename — structural phase handles it.
+            // CMS1 Transferring: bytes not local yet — MaterializeTransferringFilesAsync owns download.
+            // Other missing locals (Synced meta) stay for structural Removed / rename.
             if (localSize == null) continue;
 
             // Empty / tiny stubs: prefer remote when cloud likely has real content.
@@ -320,9 +323,10 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>
-    /// Rebuild sync-meta folders + file rows from remote listing without getFile.
-    /// Existing locals are hashed in place; missing remotes stay out of meta so ApplyRemote
-    /// can still classify them as Added. Progressive checkpoints survive budget cancel.
+    /// CMS1: rebuild sync-meta folders + file rows from remote listing without getFile.
+    /// Missing remote files are upserted as Transferring so Soft Ready can paint names before
+    /// bytes; <see cref="MaterializeTransferringFilesAsync"/> downloads afterward.
+    /// Progressive checkpoints survive budget cancel.
     /// </summary>
     private async Task SeedInventoryFromRemoteAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
@@ -372,14 +376,32 @@ public sealed partial class SyncEngine
                     RelativePath = loc.RelativePath,
                     IsFolder = true,
                     SizeBytes = 0,
-                    RemoteUpdateTime = loc.Entry.UpdateTime
+                    RemoteUpdateTime = loc.Entry.UpdateTime,
+                    SyncPhase = CloudItemSyncStatus.PhaseSynced
                 });
                 continue;
             }
 
-            // Only seed file rows when local bytes exist — missing remotes stay for ApplyRemote.Added.
-            if (!File.Exists(full))
+            if (DeletedLocalMirrorTombstones.IsUnderTombstone(full))
                 continue;
+
+            // CMS1: meta-first — missing locals get Transferring rows (Soft Ready) before getFile.
+            if (!File.Exists(full))
+            {
+                _store.Upsert(new SyncItemMeta
+                {
+                    MappingId = mapping.Id,
+                    RemoteId = loc.Entry.Id,
+                    ParentRemoteId = loc.Entry.ParentId,
+                    RelativePath = loc.RelativePath,
+                    IsFolder = false,
+                    SizeBytes = loc.Entry.SizeBytes ?? 0,
+                    ContentHash = "",
+                    RemoteUpdateTime = loc.Entry.UpdateTime,
+                    SyncPhase = CloudItemSyncStatus.PhaseTransferring
+                });
+                continue;
+            }
 
             long len;
             try { len = new FileInfo(full).Length; }
@@ -405,7 +427,8 @@ public sealed partial class SyncEngine
                 IsFolder = false,
                 SizeBytes = len,
                 ContentHash = hashed,
-                RemoteUpdateTime = loc.Entry.UpdateTime
+                RemoteUpdateTime = loc.Entry.UpdateTime,
+                SyncPhase = CloudItemSyncStatus.PhaseSynced
             });
         }
     }
@@ -863,6 +886,9 @@ public sealed partial class SyncEngine
         foreach (var rm in changes.OfType<LocalChange.Removed>().OrderByDescending(x => x.Meta.RelativePath.Count(c => c == '/')))
         {
             ct.ThrowIfCancellationRequested();
+            // CMS1: Transferring/Pending meta without local bytes must not DeleteEntity.
+            if (CloudItemSyncStatus.IsAwaitingLocalBytes(rm.Meta.SyncPhase))
+                continue;
             if (!alreadyDeleted.Add(rm.Meta.RemoteId))
             {
                 _store.Delete(mapping.Id, rm.Meta.RelativePath);
@@ -1011,6 +1037,20 @@ public sealed partial class SyncEngine
                         }
                         else
                         {
+                            // CMS1: Transferring meta before getFile so Soft Ready lists the name mid-download.
+                            _store.Upsert(new SyncItemMeta
+                            {
+                                MappingId = mapping.Id,
+                                RemoteId = add.Remote.Id,
+                                ParentRemoteId = add.Remote.ParentId,
+                                RelativePath = add.RelativePath,
+                                IsFolder = false,
+                                SizeBytes = add.Remote.SizeBytes ?? 0,
+                                ContentHash = "",
+                                RemoteUpdateTime = add.Remote.UpdateTime,
+                                SyncPhase = CloudItemSyncStatus.PhaseTransferring
+                            });
+
                             var addBytes = await DownloadBytesOrNullAsync(add.Remote.Id, ct) ?? Array.Empty<byte>();
                             await MappedFolderIoGate.WriteAllBytesAsync(full, addBytes, ct);
                             _store.Upsert(new SyncItemMeta
@@ -1022,7 +1062,8 @@ public sealed partial class SyncEngine
                                 IsFolder = false,
                                 SizeBytes = addBytes.Length,
                                 ContentHash = addBytes.Length > 0 ? ContentHashUtil.Sha256Hex(addBytes) : "",
-                                RemoteUpdateTime = add.Remote.UpdateTime
+                                RemoteUpdateTime = add.Remote.UpdateTime,
+                                SyncPhase = CloudItemSyncStatus.PhaseSynced
                             });
                         }
                     }
@@ -1078,10 +1119,71 @@ public sealed partial class SyncEngine
                         IsFolder = false,
                         SizeBytes = updBytes.Length,
                         ContentHash = ContentHashUtil.Sha256Hex(updBytes),
-                        RemoteUpdateTime = upd.Remote.UpdateTime ?? DateTime.UtcNow
+                        RemoteUpdateTime = upd.Remote.UpdateTime ?? DateTime.UtcNow,
+                        SyncPhase = CloudItemSyncStatus.PhaseSynced
                     });
                     break;
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// CMS1: download bytes for Transferring / Pending meta file rows seeded before getFile.
+    /// Soft-fails per item (NFR-SYNC-1); marks Failed on download miss.
+    /// </summary>
+    private async Task MaterializeTransferringFilesAsync(SyncMappingInfo mapping, CancellationToken ct)
+    {
+        foreach (var meta in _store.GetAll(mapping.Id))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (meta.IsFolder) continue;
+            if (!CloudItemSyncStatus.IsAwaitingLocalBytes(meta.SyncPhase)) continue;
+
+            var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
+            if (DeletedLocalMirrorTombstones.IsUnderTombstone(full)) continue;
+            if (File.Exists(full))
+            {
+                var hashed = ContentHashUtil.TrySha256HexFile(full);
+                if (hashed != null)
+                {
+                    meta.SizeBytes = new FileInfo(full).Length;
+                    meta.ContentHash = hashed;
+                    meta.SyncPhase = CloudItemSyncStatus.PhaseSynced;
+                    _store.Upsert(meta);
+                }
+                continue;
+            }
+
+            try
+            {
+                var bytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+                if (bytes == null)
+                {
+                    SyncRemoteDownload.LogFailed(
+                        "MaterializeTransferring",
+                        SyncPathUtil.Normalize(meta.RelativePath),
+                        meta.RemoteId);
+                    meta.SyncPhase = CloudItemSyncStatus.PhaseFailed;
+                    _store.Upsert(meta);
+                    continue;
+                }
+
+                await MappedFolderIoGate.WriteAllBytesAsync(full, bytes, ct);
+                meta.SizeBytes = bytes.Length;
+                meta.ContentHash = bytes.Length > 0 ? ContentHashUtil.Sha256Hex(bytes) : "";
+                meta.SyncPhase = CloudItemSyncStatus.PhaseSynced;
+                _store.Upsert(meta);
+            }
+            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
+            {
+                SyncRemoteDownload.LogMaterializeFailed(
+                    "MaterializeTransferring",
+                    meta.RelativePath,
+                    meta.RemoteId.ToString("D"),
+                    ex.Message);
+                meta.SyncPhase = CloudItemSyncStatus.PhaseFailed;
+                _store.Upsert(meta);
             }
         }
     }

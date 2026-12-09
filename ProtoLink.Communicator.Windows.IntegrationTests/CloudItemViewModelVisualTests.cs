@@ -20,7 +20,24 @@ public class CloudItemViewModelVisualTests
     {
         var item = new CloudItemViewModel { Name = "Docs", IsFolder = true, IsSynced = true };
         Assert.Equal("Folder · Synced", item.SubtitleText);
-        Assert.Equal("✓", item.SyncBadgeText);
+        // CMS1: happy-path Synced stays quiet (no list badge noise).
+        Assert.Equal(string.Empty, item.SyncBadgeText);
+        Assert.False(item.ShowSyncBadge);
+    }
+
+    [Fact]
+    public void SyncPhase_Transferring_ShowsUnsyncedBadge()
+    {
+        var item = new CloudItemViewModel
+        {
+            Name = "a.txt",
+            IsFolder = false,
+            SyncPhase = Services.Sync.CloudItemSyncStatus.PhaseTransferring
+        };
+        Assert.Equal("TXT · Transferring", item.SubtitleText);
+        Assert.True(item.ShowSyncBadge);
+        Assert.Equal("⟳", item.SyncBadgeText);
+        Assert.Equal("Transferring", item.SyncStatusLabel);
     }
 
     [Fact]

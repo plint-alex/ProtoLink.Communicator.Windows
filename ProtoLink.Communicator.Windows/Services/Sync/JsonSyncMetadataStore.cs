@@ -439,6 +439,7 @@ public sealed class JsonSyncMetadataStore
         IsFolder = i.IsFolder,
         SizeBytes = i.SizeBytes,
         RemoteUpdateTime = i.RemoteUpdateTime,
-        ContentHash = i.ContentHash
+        ContentHash = i.ContentHash,
+        SyncPhase = i.SyncPhase
     };
 }

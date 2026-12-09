@@ -63,6 +63,8 @@ public partial class CloudViewModel : ViewModelBase
     private readonly HashSet<Guid> _outboundShareRootIds = new();
     /// <summary>Session tombstones after Cloud delete — Soft Ready must not resurrect them.</summary>
     private readonly HashSet<Guid> _deletedRemoteIds = new();
+    /// <summary>CMS1: confirmed deletes awaiting remote success (Pending delete honesty).</summary>
+    private readonly HashSet<Guid> _pendingDeleteIds = new();
     /// <summary>BF1-R: Cancel aborts in-flight Delete/Add mutation HTTP between progressive steps.</summary>
     private CancellationTokenSource? _userMutationCts;
     private string? _folderSizeSummary;
@@ -492,6 +494,25 @@ public partial class CloudViewModel : ViewModelBase
     public bool IsFileOpen => CurrentEntity is { IsFolder: false };
     /// <summary>Entity id for the Info panel (AT-S40); empty when nothing is open.</summary>
     public string CurrentEntityIdText => CurrentEntity is { } e ? e.Id.ToString("D") : "";
+    /// <summary>CMS1 CIP2 facts: selected/open item sync status label (EN).</summary>
+    public string CurrentEntitySyncStatusText
+    {
+        get
+        {
+            if (CurrentEntity is null || CloudVirtualNodes.IsVirtual(CurrentEntity.Id))
+                return string.Empty;
+            if (_pendingDeleteIds.Contains(CurrentEntity.Id))
+                return CloudItemSyncStatus.PendingDelete;
+            var phase = ResolveSyncPhase(CurrentEntity.Id);
+            if (!string.IsNullOrEmpty(phase))
+                return CloudItemSyncStatus.LabelForPhase(phase);
+            // Mapped folder roots without a phase row still report Synced when mapped.
+            if (CurrentEntity.IsFolder && IsFolderSynced(CurrentEntity.Id))
+                return CloudItemSyncStatus.Synced;
+            return string.Empty;
+        }
+    }
+    public bool HasCurrentEntitySyncStatus => !string.IsNullOrEmpty(CurrentEntitySyncStatusText);
     public bool HasCurrentEntityId =>
         CurrentEntity != null && !CloudVirtualNodes.IsVirtual(CurrentEntity.Id);
     public int ListedChildCount => Items.Count;
@@ -627,6 +648,8 @@ public partial class CloudViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsFileOpen));
         OnPropertyChanged(nameof(CurrentEntityIdText));
         OnPropertyChanged(nameof(HasCurrentEntityId));
+        OnPropertyChanged(nameof(CurrentEntitySyncStatusText));
+        OnPropertyChanged(nameof(HasCurrentEntitySyncStatus));
         OnPropertyChanged(nameof(ListedChildCount));
         OnPropertyChanged(nameof(ListedChildCountText));
         OnPropertyChanged(nameof(CurrentFolderMapping));
@@ -1333,6 +1356,23 @@ public partial class CloudViewModel : ViewModelBase
             _outboundShareRootIds.Add(entityId);
     }
 
+    private string ResolveSyncPhase(Guid remoteId)
+    {
+        if (_pendingDeleteIds.Contains(remoteId))
+            return CloudItemSyncStatus.PhasePendingDelete;
+        var meta = _listingMetaStore.FindByRemoteId(remoteId);
+        return meta?.SyncPhase ?? "";
+    }
+
+    private void ApplyItemSyncPhase(CloudItemViewModel item)
+    {
+        if (item.IsVirtualEntry) return;
+        var phase = ResolveSyncPhase(item.Id);
+        if (string.IsNullOrEmpty(phase) && item.IsFolder && IsFolderSynced(item.Id))
+            phase = CloudItemSyncStatus.PhaseSynced;
+        item.SyncPhase = phase;
+    }
+
     private string? ResolveListingMetaName(Guid remoteId)
     {
         var meta = _listingMetaStore.FindByRemoteId(remoteId);
@@ -1393,16 +1433,19 @@ public partial class CloudViewModel : ViewModelBase
         if (rows.Count == 0)
             return null;
 
-        var syncedIds = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
         var fresh = rows
             .Where(r => !_deletedRemoteIds.Contains(r.Id))
-            .Select(r => new CloudItemViewModel
+            .Select(r =>
             {
-                Id = r.Id,
-                Name = r.Name,
-                IsFolder = r.IsFolder,
-                IsSynced = r.IsFolder && syncedIds.Contains(r.Id),
-                UpdateTime = r.UpdateTime
+                var item = new CloudItemViewModel
+                {
+                    Id = r.Id,
+                    Name = r.Name,
+                    IsFolder = r.IsFolder,
+                    UpdateTime = r.UpdateTime
+                };
+                ApplyItemSyncPhase(item);
+                return item;
             })
             .ToList();
         return fresh.Count == 0 ? null : fresh;
@@ -1425,17 +1468,20 @@ public partial class CloudViewModel : ViewModelBase
         if (!PreferOnlineUiCache.ShouldPaintCacheBeforeOnline(cached.Count > 0))
             return false;
 
-        var syncedIds = new HashSet<Guid>(SyncMappings.Select(m => m.CloudFolderId));
         var fresh = cached
             .Where(c => !_deletedRemoteIds.Contains(c.Id))
-            .Select(c => new CloudItemViewModel
+            .Select(c =>
             {
-                Id = c.Id,
-                Name = c.Name,
-                IsFolder = c.IsFolder,
-                IsSynced = c.IsFolder && syncedIds.Contains(c.Id),
-                MimeType = c.MimeType,
-                UpdateTime = c.UpdateTimeUtc
+                var item = new CloudItemViewModel
+                {
+                    Id = c.Id,
+                    Name = c.Name,
+                    IsFolder = c.IsFolder,
+                    MimeType = c.MimeType,
+                    UpdateTime = c.UpdateTimeUtc
+                };
+                ApplyItemSyncPhase(item);
+                return item;
             })
             .OrderByDescending(x => x.IsFolder)
             .ThenByDescending(x => x.UpdateTime)
@@ -1503,21 +1549,25 @@ public partial class CloudViewModel : ViewModelBase
         }
     }
 
-    private static CloudItemViewModel ToListItem(
+    private CloudItemViewModel ToListItem(
         GetEntitiesResult e,
         HashSet<Guid> syncedIds,
         Func<Guid, string?>? syncMetaLeafNameByRemoteId = null)
     {
         var isFolder = CloudEntityClassify.IsFolder(e.TypeEntityId, e.Code);
-        return new CloudItemViewModel
+        var item = new CloudItemViewModel
         {
             Id = e.Id,
             Name = CloudInteractiveListing.ResolveRowName(e, syncMetaLeafNameByRemoteId),
             IsFolder = isFolder,
-            IsSynced = isFolder && syncedIds.Contains(e.Id),
             MimeType = isFolder ? null : CloudApiService.GetMimeType(e),
             UpdateTime = e.UpdateTime
         };
+        ApplyItemSyncPhase(item);
+        // Mapped roots without a SyncPhase row still count as Synced (legacy folder ✓).
+        if (string.IsNullOrEmpty(item.SyncPhase) && isFolder && syncedIds.Contains(e.Id))
+            item.SyncPhase = CloudItemSyncStatus.PhaseSynced;
+        return item;
     }
 
     /// <summary>
@@ -1581,6 +1631,7 @@ public partial class CloudViewModel : ViewModelBase
             var existing = Items[currentIndex];
             existing.Name = want.Name;
             existing.IsFolder = want.IsFolder;
+            existing.SyncPhase = want.SyncPhase;
             existing.IsSynced = want.IsSynced;
             existing.MimeType = want.MimeType;
             existing.SizeBytes = want.SizeBytes;
