@@ -741,4 +741,64 @@ public class CloudFolderTreeTests
         Assert.Equal(a, rows[0].Id);
         Assert.DoesNotContain(rows, r => r.Id == myCloud);
     }
+
+    [Fact]
+    public void BuildFolderNodesFromListingRows_FoldersOnly_Ordered()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var file = Guid.NewGuid();
+        var nodes = CloudFolderTree.BuildFolderNodesFromListingRows(new[]
+        {
+            (b, "Beta", true),
+            (file, "readme.txt", false),
+            (a, "Alpha", true),
+            (CloudFolderTree.StartupLoadingPlaceholderId, "Loading…", true)
+        });
+        Assert.Equal(2, nodes.Count);
+        Assert.Equal(a, nodes[0].Id);
+        Assert.Equal(b, nodes[1].Id);
+    }
+
+    [Fact]
+    public void IsOnlyStartupLoadingChrome_TrueWhenPlaceholderOnly()
+    {
+        Assert.True(CloudFolderTree.IsOnlyStartupLoadingChrome(
+            new[] { CloudFolderTree.StartupLoadingPlaceholderId }));
+        Assert.False(CloudFolderTree.IsOnlyStartupLoadingChrome(
+            new[] { CloudFolderTree.StartupLoadingPlaceholderId, Guid.NewGuid() }));
+        Assert.False(CloudFolderTree.IsOnlyStartupLoadingChrome(Array.Empty<Guid>()));
+    }
+
+    [Fact]
+    public void ProjectVisibleStackedChildren_Cts1LoadingPlaceholder_PaintsRow()
+    {
+        // E9g empty kids → 0 rows; CTS1 injects Loading placeholder as stacked child.
+        var myCloud = Guid.NewGuid();
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [myCloud] = new[]
+            {
+                new CloudFolderTree.Node(
+                    CloudFolderTree.StartupLoadingPlaceholderId,
+                    "Loading…")
+            }
+        };
+        var loading = new HashSet<Guid>
+        {
+            myCloud,
+            CloudFolderTree.StartupLoadingPlaceholderId
+        };
+        var rows = CloudFolderTree.ProjectVisibleStackedChildren(
+            myCloud,
+            map,
+            expandedIds: new HashSet<Guid> { myCloud },
+            loadedParentIds: new HashSet<Guid>(),
+            selectedId: null,
+            loadingIds: loading);
+        Assert.Single(rows);
+        Assert.Equal(CloudFolderTree.StartupLoadingPlaceholderId, rows[0].Id);
+        Assert.True(rows[0].IsLoading);
+        Assert.True(CloudFolderTree.IsOnlyStartupLoadingChrome(rows.Select(r => r.Id)));
+    }
 }

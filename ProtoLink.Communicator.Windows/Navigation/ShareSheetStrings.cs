@@ -272,6 +272,10 @@ public static class ShareSheetStrings
     public static string FoldersTree(string? lang) =>
         IsRussian(lang) ? "Папки" : "Folders";
 
+    /// <summary>CTS1: Folders tree Loading placeholder while Soft Ready / Api kids settle.</summary>
+    public static string FoldersTreeLoading(string? lang) =>
+        IsRussian(lang) ? "Загрузка…" : "Loading…";
+
     public static string CloudHub(string? lang) =>
         IsRussian(lang) ? "Облако" : "Cloud";
 

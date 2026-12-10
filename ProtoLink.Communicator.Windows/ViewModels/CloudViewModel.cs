@@ -727,6 +727,8 @@ public partial class CloudViewModel : ViewModelBase
     /// <summary>
     /// Change-then-wait chrome before GetEntities: paint last-good disk cache when present
     /// (#comm-win-sick-connection); otherwise clear to empty+Loading.
+    /// CTS1: also paint Folders tree from Soft Ready / disk / mappings / Loading placeholder
+    /// so the left pane is never silently blank while Sync/Api finishes.
     /// </summary>
     private void BeginFolderListingLoad()
     {
@@ -736,6 +738,7 @@ public partial class CloudViewModel : ViewModelBase
         if (!painted && PreferOnlineUiCache.ShouldClearChromeForLoad(hasCachedPayloadForTarget: false)
             && Items.Count > 0)
             Items.Clear();
+        TryPaintFolderTreeAsap();
         // Do not mask Force lock-wait / download (live FAIL 1.0.87 FORCE_NO_PROGRESS).
         if (!IsForceProgressStatus(_statusText))
             StatusText = "Loading...";

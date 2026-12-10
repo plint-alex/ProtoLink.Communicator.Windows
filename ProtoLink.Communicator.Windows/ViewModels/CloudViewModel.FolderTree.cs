@@ -69,6 +69,10 @@ public partial class CloudViewModel
 
     private async Task OpenFolderTreeRowAsync(CloudFolderTreeRowViewModel row)
     {
+        // CTS1 Loading placeholder is chrome only — never navigate / GetEntities.
+        if (CloudFolderTree.IsStartupLoadingPlaceholder(row.Id))
+            return;
+
         // E9h: same-folder click on narrow still switches tree → contents (AT-CE26).
         if (CurrentEntity?.Id == row.Id)
         {
@@ -119,6 +123,9 @@ public partial class CloudViewModel
 
     private async Task ToggleFolderTreeExpandAsync(CloudFolderTreeRowViewModel row)
     {
+        if (CloudFolderTree.IsStartupLoadingPlaceholder(row.Id))
+            return;
+
         if (row.IsExpanded)
         {
             CloudFolderTree.CollapseBranch(row.Id, _folderTreeChildren, _folderTreeExpanded);
@@ -382,8 +389,38 @@ public partial class CloudViewModel
     }
 
     /// <summary>
-    /// Soft Ready / empty-Api paint: stub Folders chrome immediately and seed CloudRoot children
-    /// from listing rows so TreeItems &gt; 0 before RefreshFolderTreeAsync GetEntities (1.0.117 FAIL).
+    /// CTS1: paint Folders tree before GetEntities — Soft Ready / disk / mappings / Loading
+    /// placeholder. Called from BeginFolderListingLoad (change-then-wait).
+    /// </summary>
+    private void TryPaintFolderTreeAsap()
+    {
+        if (ListedFolderId is not { } listed || CloudVirtualNodes.IsVirtual(listed))
+            return;
+
+        // Keep last-good real folder rows; replace Loading-only chrome when Soft Ready arrives.
+        if (FolderTreeRows.Count > 0
+            && !CloudFolderTree.IsOnlyStartupLoadingChrome(FolderTreeRows.Select(r => r.Id)))
+            return;
+
+        EnsureFolderTreeChromeOnListingSoftFail();
+        if (_folderTreeRootId is not { } root || root == Guid.Empty)
+            return;
+
+        var seed = CollectLocalFolderTreeSeedItems(root, listed);
+        if (seed.Count > 0)
+        {
+            ApplyFolderTreeSeedNodes(root, seed);
+            return;
+        }
+
+        PaintFolderTreeLoadingPlaceholder(root);
+    }
+
+    /// <summary>
+    /// Soft Ready / empty-Api paint: stub Folders chrome immediately and seed <em>tree root</em>
+    /// children so TreeItems &gt; 0 before RefreshFolderTreeAsync GetEntities (1.0.117 FAIL / CTS1).
+    /// When listed ≠ root (nested LastOpen), still seed My Cloud Soft Ready / disk / mappings —
+    /// do not early-return (that left E9g Folders blank until Api).
     /// When Soft Ready already painted a Drive-twin mapped orphan under My Cloud, keep it in the
     /// stacked seed (do not drop before Api twin-merge refresh).
     /// </summary>
@@ -394,18 +431,76 @@ public partial class CloudViewModel
         EnsureFolderTreeChromeOnListingSoftFail();
         if (_folderTreeRootId is not { } root || root == Guid.Empty)
             return;
-        if (listedFolderId != root)
+
+        IReadOnlyList<CloudFolderTree.Node> fromItems;
+        if (listedFolderId == root)
+        {
+            fromItems = CloudFolderTree.BuildFolderNodesFromListingRows(
+                items
+                    .Where(i => !i.IsVirtualEntry)
+                    .Select(i => (i.Id, i.Name, i.IsFolder)));
+        }
+        else
+        {
+            // Nested LastOpen: seed tree root from Soft Ready / disk / mappings, not listed kids.
+            fromItems = CollectLocalFolderTreeSeedItems(root, listedFolderId);
+        }
+
+        if (fromItems.Count == 0)
             return;
 
-        var fromItems = items
-            .Where(i => i.IsFolder && !i.IsVirtualEntry && i.Id != Guid.Empty)
-            .Select(i => new CloudFolderTree.Node(
-                i.Id,
-                string.IsNullOrWhiteSpace(i.Name) ? i.Id.ToString("N")[..8] : i.Name))
-            .ToList();
+        ApplyFolderTreeSeedNodes(root, fromItems);
+    }
 
+    private IReadOnlyList<CloudFolderTree.Node> CollectLocalFolderTreeSeedItems(
+        Guid treeRootId,
+        Guid listedFolderId)
+    {
+        var soft = TryBuildSoftReadyItems(treeRootId);
+        if (soft is { Count: > 0 })
+        {
+            return CloudFolderTree.BuildFolderNodesFromListingRows(
+                soft.Where(i => !i.IsVirtualEntry).Select(i => (i.Id, i.Name, i.IsFolder)));
+        }
+
+        var fromDisk = TryBuildFolderNodesFromListingDisk(treeRootId);
+        if (fromDisk.Count > 0)
+            return fromDisk;
+
+        if (listedFolderId == treeRootId && Items.Count > 0)
+        {
+            return CloudFolderTree.BuildFolderNodesFromListingRows(
+                Items.Where(i => !i.IsVirtualEntry).Select(i => (i.Id, i.Name, i.IsFolder)));
+        }
+
+        return Array.Empty<CloudFolderTree.Node>();
+    }
+
+    private IReadOnlyList<CloudFolderTree.Node> TryBuildFolderNodesFromListingDisk(Guid folderId)
+    {
+        if (CloudVirtualNodes.IsVirtual(folderId)) return Array.Empty<CloudFolderTree.Node>();
+        var cached = _listingDiskCache.TryLoad(folderId);
+        if (!PreferOnlineUiCache.ShouldPaintCacheBeforeOnline(cached.Count > 0))
+            return Array.Empty<CloudFolderTree.Node>();
+
+        return CloudFolderTree.BuildFolderNodesFromListingRows(
+            cached
+                .Where(c => !_deletedRemoteIds.Contains(c.Id))
+                .Select(c => (c.Id, c.Name, c.IsFolder)));
+    }
+
+    private void ApplyFolderTreeSeedNodes(Guid root, IReadOnlyList<CloudFolderTree.Node> fromItems)
+    {
         IReadOnlyList<CloudFolderTree.Node>? priorKids = null;
         _folderTreeChildren.TryGetValue(root, out priorKids);
+        // Drop CTS1 Loading placeholder from prior so Soft Ready can replace it.
+        if (priorKids != null
+            && priorKids.Any(n => CloudFolderTree.IsStartupLoadingPlaceholder(n.Id)))
+        {
+            priorKids = priorKids
+                .Where(n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
+                .ToList();
+        }
 
         // Soft Ready must not shrink a prior stacked seed (twin orphan already painted).
         var folderKids = CloudFolderTree.MergeStackedFolderRoots(
@@ -430,9 +525,34 @@ public partial class CloudViewModel
         }
 
         _folderTreeChildren[root] = folderKids;
-        _folderTreeLoaded.Add(root);
+        // Soft Ready / disk seed is provisional — do not mark Loaded so RefreshFolderTree
+        // still fetches values-light kids (and replaces Loading).
+        _folderTreeLoaded.Remove(root);
+        _folderTreeLoading.Remove(root);
         _folderTreeExpanded.Add(root);
-        _folderTreeFolderCount = Math.Max(_folderTreeFolderCount, folderKids.Count);
+        _folderTreeFolderCount = Math.Max(
+            _folderTreeFolderCount,
+            folderKids.Count(n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id)));
+        RebuildFolderTreeRows();
+    }
+
+    /// <summary>
+    /// CTS1: when Soft Ready / disk / mappings are empty, paint explicit Loading chrome so
+    /// E9g stacked projection is not zero-row blank (ShowFolderTree stays true).
+    /// </summary>
+    private void PaintFolderTreeLoadingPlaceholder(Guid treeRoot)
+    {
+        var lang = _settingsService.LoadSettings().UiLanguage;
+        var label = ShareSheetStrings.FoldersTreeLoading(lang);
+        var placeholder = new CloudFolderTree.Node(
+            CloudFolderTree.StartupLoadingPlaceholderId,
+            label);
+        _folderTreeNames[placeholder.Id] = label;
+        _folderTreeChildren[treeRoot] = new[] { placeholder };
+        _folderTreeLoaded.Remove(treeRoot);
+        _folderTreeLoading.Add(treeRoot);
+        _folderTreeLoading.Add(placeholder.Id);
+        _folderTreeExpanded.Add(treeRoot);
         RebuildFolderTreeRows();
     }
 
@@ -494,6 +614,7 @@ public partial class CloudViewModel
 
     private async Task EnsureFolderTreeChildrenLoadedAsync(Guid parentId)
     {
+        if (CloudFolderTree.IsStartupLoadingPlaceholder(parentId)) return;
         if (_folderTreeLoaded.Contains(parentId)) return;
         if (_folderTreeFolderCount >= CloudFolderTree.DefaultMaxFolders)
         {

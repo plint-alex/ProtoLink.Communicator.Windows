@@ -6,6 +6,16 @@ public static class CloudFolderTree
     public const int DefaultMaxFolders = 200;
     public const int DefaultMaxDepth = 12;
 
+    /// <summary>
+    /// CTS1: temporary depth-0 row under E9g My Cloud when Soft Ready / disk / mappings
+    /// have not yet painted real folder kids (explicit Loading chrome — never silent blank).
+    /// </summary>
+    public static readonly Guid StartupLoadingPlaceholderId =
+        Guid.Parse("00000000-0000-4000-8000-00000000c751");
+
+    public static bool IsStartupLoadingPlaceholder(Guid id) =>
+        id == StartupLoadingPlaceholderId;
+
     public sealed record Node(Guid Id, string Name);
 
     public sealed record FlatRow(Guid Id, string Name, int Depth, bool Selected);
@@ -267,6 +277,46 @@ public static class CloudFolderTree
     /// <summary>E9g: Folders left panel omits the My Cloud CloudRoot wrapper when it is the tree root.</summary>
     public static bool OmitBrowseParentWrapper(Guid treeRootId, Guid myCloudRootId) =>
         treeRootId != Guid.Empty && myCloudRootId != Guid.Empty && treeRootId == myCloudRootId;
+
+    /// <summary>
+    /// CTS1: folder Nodes for ASAP Folders paint from listing / Soft Ready rows (folders only).
+    /// Skips empty ids, virtual entries, and the startup Loading placeholder.
+    /// </summary>
+    public static IReadOnlyList<Node> BuildFolderNodesFromListingRows(
+        IEnumerable<(Guid Id, string Name, bool IsFolder)> rows)
+    {
+        if (rows == null) return Array.Empty<Node>();
+        var nodes = new List<Node>();
+        var seen = new HashSet<Guid>();
+        foreach (var row in rows)
+        {
+            if (!row.IsFolder || row.Id == Guid.Empty || IsStartupLoadingPlaceholder(row.Id))
+                continue;
+            if (!seen.Add(row.Id)) continue;
+            var name = string.IsNullOrWhiteSpace(row.Name) ? row.Id.ToString("N")[..8] : row.Name.Trim();
+            nodes.Add(new Node(row.Id, name));
+        }
+
+        return nodes
+            .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(n => n.Id)
+            .ToList();
+    }
+
+    /// <summary>True when visible rows are only the CTS1 Loading placeholder (no real folders yet).</summary>
+    public static bool IsOnlyStartupLoadingChrome(IEnumerable<Guid> visibleIds)
+    {
+        if (visibleIds == null) return false;
+        var any = false;
+        foreach (var id in visibleIds)
+        {
+            any = true;
+            if (!IsStartupLoadingPlaceholder(id))
+                return false;
+        }
+
+        return any;
+    }
 
     /// <summary>Remove <paramref name="folderId"/> and all known descendants from the expanded set.</summary>
     public static void CollapseBranch(

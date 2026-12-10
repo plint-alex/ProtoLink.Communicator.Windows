@@ -50,7 +50,20 @@ public partial class CloudViewModel
     {
         if (_authService.CurrentToken == null) return;
 
-        // Resolve canonical My Cloud before LastOpen so a Drive-style duplicate CloudRoot is not hub target.
+        var lastId = _settingsService.LoadSettings().LastOpenCloudEntityId;
+
+        // CTS1: paint LastOpen from listing disk BEFORE Api discovery / ancestry walks so
+        // Folders tree + contents are not blank for multi-second Sync/Api waits.
+        // Does not crown LastOpen as My Cloud (_myCloudRootId stays unset until ApplyCanonical).
+        if (lastId is { } earlyId
+            && PreferOnlineUiCache.ShouldOpenLastOpenFromListingDisk(
+                _listingDiskCache.TryLoad(earlyId).Count > 0))
+        {
+            await TryOpenLastOpenFromListingDiskAsync(earlyId).ConfigureAwait(true);
+        }
+
+        // Resolve canonical My Cloud before authoritative LastOpen so a Drive-style duplicate
+        // CloudRoot is not hub target.
         try
         {
             var userId = _authService.CurrentToken.UserId;
@@ -62,7 +75,6 @@ public partial class CloudViewModel
             // Sick Api: LastOpen listing-disk open / EnsureRoot soft-fail below.
         }
 
-        var lastId = _settingsService.LoadSettings().LastOpenCloudEntityId;
         if (lastId is { } id)
         {
             try
