@@ -412,6 +412,68 @@ public static class CloudInteractiveListing
     }
 
     /// <summary>
+    /// CTV1: one Folders-tree child after mapped local∪cloud folder merge (files ignored).
+    /// </summary>
+    public readonly record struct FolderTreeUnionRow(
+        Guid Id,
+        string Name,
+        CloudPresenceKind Presence,
+        string? LocalRelativePath);
+
+    /// <summary>
+    /// CTV1: union GetEntities folder kids with local-disk <em>folders</em> under a mapping.
+    /// Local-only → provisional UI Guid by relative path (same CML1 marker). Unmapped callers
+    /// must skip this helper (E8 / Unknown). File local kids are ignored (tree is folders-only).
+    /// </summary>
+    public static IReadOnlyList<FolderTreeUnionRow> MergeMappedLocalFolderTreeKids(
+        IReadOnlyList<(Guid Id, string Name)> cloudFolderKids,
+        IReadOnlyList<LocalDiskChild> localChildren,
+        string mapRelPrefix)
+    {
+        cloudFolderKids ??= Array.Empty<(Guid, string)>();
+        localChildren ??= Array.Empty<LocalDiskChild>();
+        var folderLocals = localChildren.Where(c => c.IsFolder).ToList();
+        if (cloudFolderKids.Count == 0 && folderLocals.Count == 0)
+            return Array.Empty<FolderTreeUnionRow>();
+
+        var matches = MergeMappedLocalUnion(
+            cloudFolderKids,
+            nameOf: r => r.Name,
+            isFolderOf: _ => true,
+            folderLocals);
+
+        var result = new List<FolderTreeUnionRow>(matches.Count);
+        foreach (var m in matches)
+        {
+            if (!m.IsFolder) continue;
+            if (m.Presence == CloudPresenceKind.LocalOnly)
+            {
+                if (m.Local is not { } local) continue;
+                var rel = string.IsNullOrEmpty(mapRelPrefix)
+                    ? local.LeafName
+                    : mapRelPrefix.Trim('/') + "/" + local.LeafName;
+                result.Add(new FolderTreeUnionRow(
+                    ProvisionalLocalId(rel),
+                    local.LeafName,
+                    CloudPresenceKind.LocalOnly,
+                    rel));
+                continue;
+            }
+
+            // Both / CloudOnly — CloudRow is the GetEntities folder kid (struct; default = LocalOnly).
+            var cloud = m.CloudRow;
+            if (cloud.Id == Guid.Empty) continue;
+            result.Add(new FolderTreeUnionRow(
+                cloud.Id,
+                cloud.Name,
+                m.Presence,
+                LocalRelativePath: null));
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// IncludeValues hydrate must not blank Soft Ready / values-light Ready when the values
     /// page returns [] (Android <c>mergeHydrateById</c> empty→keep light).
     /// </summary>

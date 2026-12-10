@@ -97,6 +97,14 @@
                                                            Width="18" Margin="0,0,4,0"
                                                            VerticalAlignment="Center"
                                                            AutomationProperties.Name="Folder icon"/>
+                                                <TextBlock DockPanel.Dock="Right"
+                                                           Text="{Binding PresenceGlyph}" FontSize="11"
+                                                           Margin="4,0,0,0"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource ForegroundMutedBrush}"
+                                                           ToolTip="{Binding PresenceLabel}"
+                                                           AutomationProperties.Name="Folder presence"
+                                                           Visibility="{Binding ShowPresence, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 <TextBlock Text="{Binding Name}" FontSize="13"
                                                            TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center"

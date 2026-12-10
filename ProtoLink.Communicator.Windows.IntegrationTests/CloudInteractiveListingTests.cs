@@ -492,6 +492,42 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
+    public void MergeMappedLocalFolderTreeKids_LocalOnly_CloudOnly_Both_IgnoresFiles()
+    {
+        var cloudId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var bothId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var cloud = new[]
+        {
+            (bothId, "SharedFolder"),
+            (cloudId, "CloudOnlyFolder")
+        };
+        var local = new[]
+        {
+            new CloudInteractiveListing.LocalDiskChild("SharedFolder", true, DateTime.UtcNow),
+            new CloudInteractiveListing.LocalDiskChild("LocalOnlyFolder", true, DateTime.UtcNow),
+            new CloudInteractiveListing.LocalDiskChild("local-only.bin", false, DateTime.UtcNow)
+        };
+
+        var merged = CloudInteractiveListing.MergeMappedLocalFolderTreeKids(
+            cloud, local, mapRelPrefix: "map-root");
+
+        Assert.Equal(3, merged.Count);
+        Assert.Contains(merged, m =>
+            m.Id == bothId
+            && m.Name == "SharedFolder"
+            && m.Presence == CloudInteractiveListing.CloudPresenceKind.Both);
+        Assert.Contains(merged, m =>
+            m.Id == cloudId
+            && m.Name == "CloudOnlyFolder"
+            && m.Presence == CloudInteractiveListing.CloudPresenceKind.CloudOnly);
+        var localOnly = Assert.Single(merged, m => m.Name == "LocalOnlyFolder");
+        Assert.Equal(CloudInteractiveListing.CloudPresenceKind.LocalOnly, localOnly.Presence);
+        Assert.True(CloudInteractiveListing.IsProvisionalLocalId(localOnly.Id));
+        Assert.Equal("map-root/LocalOnlyFolder", localOnly.LocalRelativePath);
+        Assert.DoesNotContain(merged, m => m.Name == "local-only.bin");
+    }
+
+    [Fact]
     public void TryListLocalChildren_MissingPath_SoftFailsEmpty()
     {
         var kids = CloudInteractiveListing.TryListLocalChildren(

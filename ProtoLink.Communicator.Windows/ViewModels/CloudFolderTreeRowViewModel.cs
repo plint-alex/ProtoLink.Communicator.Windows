@@ -1,3 +1,5 @@
+using ProtoLink.Communicator.Windows.Services;
+
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
 public sealed class CloudFolderTreeRowViewModel : ViewModelBase
@@ -9,6 +11,8 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
     private bool _isExpanded;
     private bool _canExpand;
     private bool _isLoading;
+    private CloudInteractiveListing.CloudPresenceKind _presence =
+        CloudInteractiveListing.CloudPresenceKind.Unknown;
 
     public Guid Id
     {
@@ -77,6 +81,27 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
             OnPropertyChanged(nameof(ShowExpandAffordance));
         }
     }
+
+    /// <summary>CML1/CTV1 presence under a mapped folder (Unknown when unmapped / E8).</summary>
+    public CloudInteractiveListing.CloudPresenceKind Presence
+    {
+        get => _presence;
+        set
+        {
+            if (_presence == value) return;
+            _presence = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(PresenceLabel));
+            OnPropertyChanged(nameof(PresenceGlyph));
+            OnPropertyChanged(nameof(ShowPresence));
+        }
+    }
+
+    public string PresenceLabel => CloudInteractiveListing.PresenceLabel(Presence);
+
+    public string PresenceGlyph => CloudInteractiveListing.PresenceGlyph(Presence);
+
+    public bool ShowPresence => Presence != CloudInteractiveListing.CloudPresenceKind.Unknown;
 
     /// <summary>Generic folder glyph for Folders tree (AT-CE11).</summary>
     public string FolderGlyph => "📁";
