@@ -58,6 +58,36 @@ public class SyncMetaRemoteIdCollapseTests
     }
 
     [Fact]
+    public void ConflictingRows_ListsGhostPeersForMsr1Release()
+    {
+        var id = Guid.Parse("45103757-b713-4304-a6d7-b81339f96869");
+        var mapping = "map-msr1";
+        var existing = new[]
+        {
+            new SyncItemMeta
+            {
+                MappingId = mapping,
+                RemoteId = id,
+                RelativePath = "old/ghost.txt",
+                IsFolder = false
+            },
+            new SyncItemMeta
+            {
+                MappingId = mapping,
+                RemoteId = Guid.NewGuid(),
+                RelativePath = "other.txt",
+                IsFolder = false
+            }
+        };
+        var peers = SyncMetaRemoteIdUniqueness.ConflictingRows(
+            existing, mapping, "new/path.txt", id);
+        Assert.Single(peers);
+        Assert.Equal("old/ghost.txt", peers[0].RelativePath);
+        Assert.Empty(SyncMetaRemoteIdUniqueness.ConflictingRows(
+            existing, mapping, "old/ghost.txt", id));
+    }
+
+    [Fact]
     public void ResolveCreateParentId_MissingParent_ReturnsNull_TopLevelUsesRoot()
     {
         var root = Guid.Parse("756506b1-fe65-4121-8bc4-448acc5c3b16");

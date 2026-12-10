@@ -42,10 +42,13 @@ public static class CloudItemSyncStatus
     /// <summary>
     /// Meta row exists so Soft Ready can paint, but local bytes are not settled —
     /// must not classify as Local Removed → DeleteEntity.
+    /// MSR1: sticky <see cref="PhaseFailed"/> must re-await materialize / repair
+    /// (same class as Transferring) rather than lasting broken forever.
     /// </summary>
     public static bool IsAwaitingLocalBytes(string? phase) =>
         string.Equals(phase, PhasePendingMeta, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(phase, PhaseTransferring, StringComparison.OrdinalIgnoreCase);
+        string.Equals(phase, PhaseTransferring, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(phase, PhaseFailed, StringComparison.OrdinalIgnoreCase);
 
     public static bool ShowsUnsyncedAffordance(string? phase) =>
         !IsFullySynced(phase);

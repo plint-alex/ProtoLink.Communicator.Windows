@@ -22,6 +22,8 @@ public class CloudItemSyncStatusTests
     {
         Assert.True(CloudItemSyncStatus.IsAwaitingLocalBytes(CloudItemSyncStatus.PhaseTransferring));
         Assert.True(CloudItemSyncStatus.IsAwaitingLocalBytes(CloudItemSyncStatus.PhasePendingMeta));
+        // MSR1: sticky Failed re-awaits materialize (same class as Transferring).
+        Assert.True(CloudItemSyncStatus.IsAwaitingLocalBytes(CloudItemSyncStatus.PhaseFailed));
         Assert.False(CloudItemSyncStatus.IsAwaitingLocalBytes(CloudItemSyncStatus.PhaseSynced));
         Assert.False(CloudItemSyncStatus.IsAwaitingLocalBytes(""));
         Assert.False(CloudItemSyncStatus.IsAwaitingLocalBytes(CloudItemSyncStatus.PhasePendingDelete));

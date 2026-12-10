@@ -602,10 +602,12 @@ public sealed partial class SyncEngine
 
                 if (existingRemote != null
                     && SyncMetaRemoteIdUniqueness.WouldCollapse(
-                        _store.GetAll(mapping.Id), mapping.Id, path, existingRemote.Entry.Id))
+                        _store.GetAll(mapping.Id), mapping.Id, path, existingRemote.Entry.Id)
+                    && !TryReleaseGhostRemoteIdConflict(mapping, path, existingRemote.Entry.Id))
                 {
                     // PreferExisting/path matched a sibling, but meta already maps that RemoteId
                     // elsewhere — refuse create (null-and-fallthrough minted same-name siblings).
+                    // MSR1: ghost meta (local path gone) is released above so adopt can proceed.
                     System.Diagnostics.Debug.WriteLine(
                         $"[Sync] skip adopt+create {path}: RemoteId {existingRemote.Entry.Id:D} already backs another path");
                     continue;
@@ -757,6 +759,15 @@ public sealed partial class SyncEngine
                         _store.GetAll(mapping.Id), mapping.Id, path, reuse.Id);
                 var beforeCreate = SameNamedCloudSibling.DecideMatchBeforeCreate(
                     reuse, listingOkCreate, collapseReuse);
+                if (beforeCreate == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip
+                    && collapseReuse
+                    && reuse != null
+                    && TryReleaseGhostRemoteIdConflict(mapping, path, reuse.Id))
+                {
+                    // MSR1: ghost conflict released — PreferExisting is safe to Adopt.
+                    beforeCreate = SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt;
+                    collapseReuse = false;
+                }
                 if (beforeCreate == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip)
                 {
                     System.Diagnostics.Debug.WriteLine(
@@ -775,18 +786,22 @@ public sealed partial class SyncEngine
                             SyncMissingLocalPath.Log("ApplyLocalPhase.Added", path, addFull);
                             continue;
                         }
-                        if (new FileInfo(addFull).Length == 0) continue;
-                        // CDC1: skip AddFile when Delete confirmed on this remote id.
-                        if (CloudTransferAbortGate.IsAborted(id))
-                            continue;
-                        using var adoptLease = CloudTransferAbortGate.BeginItem(id, ct);
-                        await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(
-                            addFull, adoptLease.Token);
-                        await _api.AddFileAsync(
-                            id, addName, content, MimeTypes.GetMimeType(addName),
-                            progress: null, cancellationToken: adoptLease.Token);
-                        if (CloudTransferAbortGate.IsAborted(id))
-                            continue;
+                        // Empty local: still adopt meta (honest Local-only→Both link); skip AddFile
+                        // so we do not upload empty over a possibly non-empty sibling body.
+                        if (new FileInfo(addFull).Length > 0)
+                        {
+                            // CDC1: skip AddFile when Delete confirmed on this remote id.
+                            if (CloudTransferAbortGate.IsAborted(id))
+                                continue;
+                            using var adoptLease = CloudTransferAbortGate.BeginItem(id, ct);
+                            await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(
+                                addFull, adoptLease.Token);
+                            await _api.AddFileAsync(
+                                id, addName, content, MimeTypes.GetMimeType(addName),
+                                progress: null, cancellationToken: adoptLease.Token);
+                            if (CloudTransferAbortGate.IsAborted(id))
+                                continue;
+                        }
                     }
                     string reuseHash = "";
                     if (!a.Entry.IsFolder)
@@ -823,7 +838,8 @@ public sealed partial class SyncEngine
                         SyncMissingLocalPath.Log("ApplyLocalPhase.Added", path, addFull);
                         continue;
                     }
-                    if (new FileInfo(addFull).Length == 0) continue;
+                    // MSR1: empty local files still get cloud meta (recursive completeness);
+                    // FlushPendingLocalCreates uploads 0-byte body when present.
                 }
 
                 // Buffer new entities — flush via AddEntities (≥2) or AddEntity (1) after the pass.
@@ -1158,8 +1174,8 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>
-    /// CMS1: download bytes for Transferring / Pending meta file rows seeded before getFile.
-    /// Soft-fails per item (NFR-SYNC-1); marks Failed on download miss.
+    /// CMS1 + MSR1: download bytes for Transferring / Pending meta / sticky Failed file rows.
+    /// Soft-fails per item (NFR-SYNC-1); re-awaits Failed so corrupt/incomplete does not stick.
     /// </summary>
     private async Task MaterializeTransferringFilesAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
@@ -1381,6 +1397,37 @@ public sealed partial class SyncEngine
         return _store.GetAll(mapping.Id)
             .FirstOrDefault(i => SyncPathUtil.Normalize(i.RelativePath) == SyncPathUtil.Normalize(parentPath))
             ?.RemoteId;
+    }
+
+    /// <summary>
+    /// MSR1: PreferExisting WouldCollapse when another meta path claims the RemoteId but that
+    /// local path is gone (ghost after rename/delete) — drop ghost rows so Adopt can proceed.
+    /// Real dual-path locals stay protected (Skip / no same-name mint).
+    /// </summary>
+    private bool TryReleaseGhostRemoteIdConflict(
+        SyncMappingInfo mapping,
+        string relativePath,
+        Guid remoteId)
+    {
+        var conflicts = SyncMetaRemoteIdUniqueness.ConflictingRows(
+            _store.GetAll(mapping.Id), mapping.Id, relativePath, remoteId);
+        if (conflicts.Count == 0) return false;
+
+        var released = 0;
+        foreach (var ghost in conflicts)
+        {
+            var full = ToFull(mapping.LocalRootPath, ghost.RelativePath);
+            var exists = ghost.IsFolder ? Directory.Exists(full) : File.Exists(full);
+            if (exists) continue;
+            _store.Delete(mapping.Id, ghost.RelativePath);
+            released++;
+            System.Diagnostics.Debug.WriteLine(
+                $"[Sync] MSR1 release ghost meta '{ghost.RelativePath}' for RemoteId {remoteId:D} → adopt '{relativePath}'");
+        }
+
+        return released > 0
+               && !SyncMetaRemoteIdUniqueness.WouldCollapse(
+                   _store.GetAll(mapping.Id), mapping.Id, relativePath, remoteId);
     }
 
     /// <summary>
@@ -1615,6 +1662,13 @@ public sealed partial class SyncEngine
                         _store.GetAll(mapping.Id), mapping.Id, path, reuseFolder.Id);
                 var folderDecision = SameNamedCloudSibling.DecideMatchBeforeCreate(
                     reuseFolder, folderListingOk, collapseFolder);
+                if (folderDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip
+                    && collapseFolder
+                    && reuseFolder != null
+                    && TryReleaseGhostRemoteIdConflict(mapping, path, reuseFolder.Id))
+                {
+                    folderDecision = SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt;
+                }
                 if (folderDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip)
                 {
                     System.Diagnostics.Debug.WriteLine(
@@ -1680,6 +1734,13 @@ public sealed partial class SyncEngine
                             _store.GetAll(mapping.Id), mapping.Id, path, reuseFile.Id);
                     var fileDecision = SameNamedCloudSibling.DecideMatchBeforeCreate(
                         reuseFile, fileListingOk, collapseFile);
+                    if (fileDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip
+                        && collapseFile
+                        && reuseFile != null
+                        && TryReleaseGhostRemoteIdConflict(mapping, path, reuseFile.Id))
+                    {
+                        fileDecision = SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt;
+                    }
                     if (fileDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip)
                         continue;
                     if (fileDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt

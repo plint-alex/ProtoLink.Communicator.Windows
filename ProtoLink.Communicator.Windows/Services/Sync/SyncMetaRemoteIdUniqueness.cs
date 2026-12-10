@@ -33,6 +33,33 @@ public static class SyncMetaRemoteIdUniqueness
     }
 
     /// <summary>
+    /// MSR1: meta rows that already claim <paramref name="remoteId"/> under a different path
+    /// (WouldCollapse peers). Caller may release ghosts when local FS path is gone.
+    /// </summary>
+    public static IReadOnlyList<SyncItemMeta> ConflictingRows(
+        IEnumerable<SyncItemMeta> existing,
+        string mappingId,
+        string relativePath,
+        Guid remoteId)
+    {
+        if (remoteId == Guid.Empty || string.IsNullOrWhiteSpace(mappingId))
+            return Array.Empty<SyncItemMeta>();
+
+        var path = SyncPathUtil.Normalize(relativePath);
+        var list = new List<SyncItemMeta>();
+        foreach (var m in existing)
+        {
+            if (m.RemoteId != remoteId) continue;
+            if (!string.Equals(m.MappingId, mappingId, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (SyncPathUtil.Normalize(m.RelativePath) == path) continue;
+            list.Add(m);
+        }
+
+        return list;
+    }
+
+    /// <summary>
     /// True when any RemoteId appears on two+ distinct RelativePaths in <paramref name="items"/>.
     /// </summary>
     public static bool HasCollapsedRemoteIds(IEnumerable<SyncItemMeta> items)
