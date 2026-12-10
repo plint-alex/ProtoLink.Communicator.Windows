@@ -28,11 +28,27 @@ public partial class CloudViewModel
 
     public bool ShowFolderTree => FolderTreeRows.Count > 0;
 
-    public string FolderTreeHeading =>
-        ShareSheetStrings.FoldersTree(_settingsService.LoadSettings().UiLanguage);
-
     public ICommand OpenFolderTreeCommand { get; private set; } = null!;
     public ICommand ToggleFolderTreeExpandCommand { get; private set; } = null!;
+
+    /// <summary>
+    /// E9g / CFL1: omit My Cloud / CloudRoot wrapper using id, Code, known roots, or EN/RU label
+    /// so cold/early paint before <see cref="_myCloudRootId"/> never shows a lone legacy root row.
+    /// </summary>
+    private bool ShouldOmitFolderTreeBrowseParent(Guid treeRoot)
+    {
+        if (treeRoot == Guid.Empty) return false;
+        _folderTreeCodes.TryGetValue(treeRoot, out var code);
+        if (treeRoot == _myCloudRootId) code = CloudEntityCodes.CloudRoot;
+        var name = _folderTreeNames.GetValueOrDefault(treeRoot)
+                   ?? BreadcrumbPath.FirstOrDefault(b => b.Id == treeRoot)?.Name;
+        return CloudFolderTree.OmitBrowseParentWrapper(
+            treeRoot,
+            _myCloudRootId,
+            treeRootIsCloudRoot: string.Equals(code, CloudEntityCodes.CloudRoot, StringComparison.Ordinal),
+            knownCloudRootIds: _knownCloudRootIds,
+            treeRootName: name);
+    }
 
     private void InitFolderTreeCommands()
     {
@@ -88,13 +104,15 @@ public partial class CloudViewModel
         var ancestors = CloudFolderNavigation.BuildAncestorTrail(treeRows, row.Id);
         // E9g: stacked rows omit My Cloud — prepend browse parent so crumbs/Up stay correct.
         if (ancestors.Count > 0
-            && CloudFolderTree.OmitBrowseParentWrapper(_folderTreeRootId ?? Guid.Empty, _myCloudRootId)
-            && ancestors[0].Id != _myCloudRootId)
+            && _folderTreeRootId is { } browseParent
+            && browseParent != Guid.Empty
+            && ShouldOmitFolderTreeBrowseParent(browseParent)
+            && ancestors[0].Id != browseParent)
         {
-            var myName = _folderTreeNames.GetValueOrDefault(_myCloudRootId)
-                         ?? BreadcrumbPath.FirstOrDefault(b => b.Id == _myCloudRootId)?.Name
+            var myName = _folderTreeNames.GetValueOrDefault(browseParent)
+                         ?? BreadcrumbPath.FirstOrDefault(b => b.Id == browseParent)?.Name
                          ?? "Cloud";
-            ancestors = new List<(Guid Id, string Name)> { (_myCloudRootId, myName) }
+            ancestors = new List<(Guid Id, string Name)> { (browseParent, myName) }
                 .Concat(ancestors)
                 .ToList();
         }
@@ -331,12 +349,13 @@ public partial class CloudViewModel
         }
 
         // First paint / empty after listing Clear.
-        // E9g: My Cloud as tree root must not paint a lone wrapper stub — keep cache root id
-        // so Soft Ready can seed children, but Rebuild yields zero rows (E9d collapse).
+        // E9g / CFL1: My Cloud / CloudRoot as tree root must not paint a lone wrapper stub —
+        // keep cache root id so Soft Ready can seed children, but Rebuild yields zero rows
+        // (E9d collapse) until ASAP Loading / real kids land.
         ResetFolderTreeCache();
         _folderTreeNames[treeRoot] = rootName;
         _folderTreeRootId = treeRoot;
-        if (CloudFolderTree.OmitBrowseParentWrapper(treeRoot, _myCloudRootId))
+        if (ShouldOmitFolderTreeBrowseParent(treeRoot))
         {
             RebuildFolderTreeRows();
             return;
@@ -657,7 +676,7 @@ public partial class CloudViewModel
         IReadOnlyList<CloudFolderTree.Node> folderKids = canonicalKids;
         // E9g: when loading canonical My Cloud, also pull folder kids from twin/non-canonical
         // known CloudRoots (self-MP Drive) so mapped orphans stay depth-0 stacked roots.
-        if (CloudFolderTree.OmitBrowseParentWrapper(parentId, _myCloudRootId))
+        if (ShouldOmitFolderTreeBrowseParent(parentId))
         {
             var twinOrphans = await LoadTwinCloudRootFolderOrphansAsync(parentId)
                 .ConfigureAwait(true);
@@ -832,7 +851,7 @@ public partial class CloudViewModel
             CurrentEntity?.Id,
             CurrentEntity?.ParentId);
         IReadOnlyList<CloudFolderTree.VisibleRow> visible;
-        if (CloudFolderTree.OmitBrowseParentWrapper(treeRoot, _myCloudRootId))
+        if (ShouldOmitFolderTreeBrowseParent(treeRoot))
         {
             // E9g: My Cloud children as sequential depth-0 stacked trees (no wrapper row).
             visible = CloudFolderTree.ProjectVisibleStackedChildren(
@@ -871,7 +890,6 @@ public partial class CloudViewModel
         }
 
         OnPropertyChanged(nameof(ShowFolderTree));
-        OnPropertyChanged(nameof(FolderTreeHeading));
         NotifyCompactChromeChanged();
     }
 

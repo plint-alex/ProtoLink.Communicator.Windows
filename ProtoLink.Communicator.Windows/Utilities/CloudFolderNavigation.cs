@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Threading;
 using ProtoLink.Communicator.Windows.Models;
+using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
 
 namespace ProtoLink.Communicator.Windows.Utilities;
@@ -132,12 +133,8 @@ public static class CloudFolderNavigation
     }
 
     /// <summary>Canonical My Cloud display labels (EN / RU) used when root id is unresolved.</summary>
-    public static bool IsCanonicalMyCloudLabel(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return false;
-        return name.Equals("My Cloud", StringComparison.OrdinalIgnoreCase)
-               || name.Equals("Моё облако", StringComparison.Ordinal);
-    }
+    public static bool IsCanonicalMyCloudLabel(string? name) =>
+        CloudFolderTree.IsMyCloudDisplayLabel(name);
 
     /// <summary>
     /// Prefix existing breadcrumb crumbs that sit above the tree root, then append the tree trail

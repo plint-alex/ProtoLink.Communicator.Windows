@@ -540,6 +540,33 @@ public class CloudFolderTreeTests
         Assert.False(CloudFolderTree.OmitBrowseParentWrapper(other, myCloud));
         Assert.False(CloudFolderTree.OmitBrowseParentWrapper(myCloud, Guid.Empty));
         Assert.False(CloudFolderTree.OmitBrowseParentWrapper(Guid.Empty, myCloud));
+        // CFL1 / Android parity: CloudRoot code, known roots, EN/RU label before canonical id.
+        Assert.True(CloudFolderTree.OmitBrowseParentWrapper(
+            other, Guid.Empty, treeRootIsCloudRoot: true));
+        Assert.True(CloudFolderTree.OmitBrowseParentWrapper(
+            other, Guid.Empty, knownCloudRootIds: new[] { other }));
+        Assert.True(CloudFolderTree.OmitBrowseParentWrapper(
+            other, Guid.Empty, treeRootName: "My Cloud"));
+        Assert.True(CloudFolderTree.OmitBrowseParentWrapper(
+            other, Guid.Empty, treeRootName: "Моё облако"));
+        Assert.False(CloudFolderTree.OmitBrowseParentWrapper(
+            other, Guid.Empty, treeRootName: "Notes"));
+    }
+
+    [Fact]
+    public void OmitBrowseParentWrapper_LabelAlone_NoLoneWrapperProjection()
+    {
+        // CFL1-L: early Soft Ready paints browse parent as "My Cloud" before ApplyCanonical —
+        // stacked projection must not emit the wrapper row.
+        var earlyRoot = Guid.NewGuid();
+        Assert.True(CloudFolderTree.OmitBrowseParentWrapper(
+            earlyRoot, Guid.Empty, treeRootName: "My Cloud"));
+        Assert.Empty(CloudFolderTree.ProjectVisibleStackedChildren(
+            earlyRoot,
+            new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>(),
+            expandedIds: new HashSet<Guid> { earlyRoot },
+            loadedParentIds: new HashSet<Guid>(),
+            selectedId: earlyRoot));
     }
 
     [Fact]

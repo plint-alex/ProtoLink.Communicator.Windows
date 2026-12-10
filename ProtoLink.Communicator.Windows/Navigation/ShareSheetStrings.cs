@@ -269,9 +269,6 @@ public static class ShareSheetStrings
     public static string Photos(string? lang) =>
         IsRussian(lang) ? "Фото" : "Photos";
 
-    public static string FoldersTree(string? lang) =>
-        IsRussian(lang) ? "Папки" : "Folders";
-
     /// <summary>CTS1: Folders tree Loading placeholder while Soft Ready / Api kids settle.</summary>
     public static string FoldersTreeLoading(string? lang) =>
         IsRussian(lang) ? "Загрузка…" : "Loading…";

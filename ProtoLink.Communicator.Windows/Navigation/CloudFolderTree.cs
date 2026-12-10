@@ -274,9 +274,31 @@ public static class CloudFolderTree
             .ToList();
     }
 
-    /// <summary>E9g: Folders left panel omits the My Cloud CloudRoot wrapper when it is the tree root.</summary>
-    public static bool OmitBrowseParentWrapper(Guid treeRootId, Guid myCloudRootId) =>
-        treeRootId != Guid.Empty && myCloudRootId != Guid.Empty && treeRootId == myCloudRootId;
+    /// <summary>
+    /// E9g / CFL1: Folders left panel omits the My Cloud / CloudRoot wrapper when it is the tree root.
+    /// Matches Android: id match, CloudRoot code, known CloudRoot set, or EN/RU My Cloud label
+    /// (cold/early paint before canonical <paramref name="myCloudRootId"/> is set — no lone wrapper flash).
+    /// </summary>
+    public static bool OmitBrowseParentWrapper(
+        Guid treeRootId,
+        Guid myCloudRootId,
+        bool treeRootIsCloudRoot = false,
+        IReadOnlyCollection<Guid>? knownCloudRootIds = null,
+        string? treeRootName = null)
+    {
+        if (treeRootId == Guid.Empty) return false;
+        if (myCloudRootId != Guid.Empty && treeRootId == myCloudRootId) return true;
+        if (treeRootIsCloudRoot) return true;
+        if (knownCloudRootIds != null && knownCloudRootIds.Contains(treeRootId)) return true;
+        // CFL1: Soft Ready / listing-disk open labels the browse parent "My Cloud" before ApplyCanonical.
+        return IsMyCloudDisplayLabel(treeRootName);
+    }
+
+    /// <summary>EN/RU My Cloud labels used when canonical root id is still unresolved (CBR1/CIT1/CFL1).</summary>
+    public static bool IsMyCloudDisplayLabel(string? name) =>
+        !string.IsNullOrWhiteSpace(name)
+        && (name.Equals("My Cloud", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Моё облако", StringComparison.Ordinal));
 
     /// <summary>
     /// CTS1: folder Nodes for ASAP Folders paint from listing / Soft Ready rows (folders only).
