@@ -400,6 +400,32 @@ public static class CloudFolderTree
         previousRootId is { } prev && prev != Guid.Empty && prev == newRootId;
 
     /// <summary>
+    /// CTD1: empty Api/Soft Ready refresh must not wipe last-good <em>real</em> folder kids.
+    /// E9g stacked projection of empty kids → zero rows → E9d collapses the Folders panel mid-sync.
+    /// Loading-only prior may yield to empty (caller re-paints Loading / Soft Ready, or genuine E9d).
+    /// Non-empty incoming always wins (CTF1 Api drop of mapping Soft Ready orphans).
+    /// </summary>
+    public static IReadOnlyList<Node> PreferIncomingFolderKidsOrKeepPrior(
+        IReadOnlyList<Node>? priorKids,
+        IReadOnlyList<Node>? incomingKids)
+    {
+        var incoming = incomingKids ?? Array.Empty<Node>();
+        if (incoming.Count > 0)
+            return incoming;
+
+        if (priorKids == null || priorKids.Count == 0)
+            return incoming;
+
+        foreach (var n in priorKids)
+        {
+            if (n.Id != Guid.Empty && !IsStartupLoadingPlaceholder(n.Id))
+                return priorKids;
+        }
+
+        return incoming;
+    }
+
+    /// <summary>
     /// Union a refresh baseline with expands committed while refresh awaited (lazy Toggle race).
     /// Same-root mid-session must not drop live expands that landed after the baseline snapshot.
     /// </summary>

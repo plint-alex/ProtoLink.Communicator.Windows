@@ -267,6 +267,10 @@ public partial class CloudViewModel
                                : "Cloud");
             _folderTreeNames[treeRoot] = rootName;
 
+            // CTD1: after Reset (new root) keep Folders panel painted with Loading until Api kids land.
+            if (!sameRoot && FolderTreeRows.Count == 0)
+                PaintFolderTreeLoadingPlaceholder(treeRoot);
+
             if (!await TryEnsureFolderTreeChildrenLoadedAsync(treeRoot))
             {
                 if (refreshGen != _folderTreeRefreshGeneration) return;
@@ -657,7 +661,8 @@ public partial class CloudViewModel
             pageSize: CloudApiService.InteractiveListingPageSize);
 
         // Same-root refresh keeps prior kids until replace — drop their count before re-add.
-        if (_folderTreeChildren.TryGetValue(parentId, out var priorKids) && priorKids != null)
+        _folderTreeChildren.TryGetValue(parentId, out var priorKids);
+        if (priorKids != null)
             _folderTreeFolderCount = Math.Max(0, _folderTreeFolderCount - priorKids.Count);
 
         var canonicalKids = new List<CloudFolderTree.Node>();
@@ -700,9 +705,15 @@ public partial class CloudViewModel
                 .ToList();
         }
 
-        _folderTreeFolderCount += folderKids.Count;
+        // CTD1: empty GetEntities mid Soft Ready/Sync must not blank E9g → collapse Folders panel.
+        folderKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, folderKids);
+
+        _folderTreeFolderCount += folderKids.Count(
+            n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
         _folderTreeChildren[parentId] = folderKids;
         _folderTreeLoaded.Add(parentId);
+        _folderTreeLoading.Remove(parentId);
+        _folderTreeLoading.Remove(CloudFolderTree.StartupLoadingPlaceholderId);
     }
 
     /// <summary>

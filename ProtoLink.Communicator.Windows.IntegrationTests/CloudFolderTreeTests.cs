@@ -861,4 +861,59 @@ public class CloudFolderTreeTests
         Assert.True(rows[0].IsLoading);
         Assert.True(CloudFolderTree.IsOnlyStartupLoadingChrome(rows.Select(r => r.Id)));
     }
+
+    [Fact]
+    public void PreferIncomingFolderKidsOrKeepPrior_Ctd1_EmptyApiKeepsRealPrior()
+    {
+        var notes = Guid.NewGuid();
+        var prior = new[] { new CloudFolderTree.Node(notes, "Notes") };
+        var kept = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(
+            prior,
+            incomingKids: Array.Empty<CloudFolderTree.Node>());
+        Assert.Same(prior, kept);
+        Assert.Single(kept);
+        Assert.Equal(notes, kept[0].Id);
+
+        // E9g: keeping prior avoids zero-row ProjectVisibleStackedChildren → E9d collapse.
+        var myCloud = Guid.NewGuid();
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [myCloud] = kept
+        };
+        var rows = CloudFolderTree.ProjectVisibleStackedChildren(
+            myCloud,
+            map,
+            expandedIds: new HashSet<Guid> { myCloud },
+            loadedParentIds: new HashSet<Guid> { myCloud },
+            selectedId: null);
+        Assert.Single(rows);
+        Assert.Equal(notes, rows[0].Id);
+    }
+
+    [Fact]
+    public void PreferIncomingFolderKidsOrKeepPrior_Ctd1_NonEmptyIncomingWins_Ctf1()
+    {
+        var softOnly = Guid.NewGuid();
+        var fromApi = Guid.NewGuid();
+        var prior = new[] { new CloudFolderTree.Node(softOnly, "MyNotesFolder") };
+        var incoming = new[] { new CloudFolderTree.Node(fromApi, "User_Test_1") };
+        var next = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(prior, incoming);
+        Assert.Same(incoming, next);
+        Assert.DoesNotContain(next, n => n.Id == softOnly);
+    }
+
+    [Fact]
+    public void PreferIncomingFolderKidsOrKeepPrior_Ctd1_LoadingOnlyYieldsToEmpty()
+    {
+        var prior = new[]
+        {
+            new CloudFolderTree.Node(
+                CloudFolderTree.StartupLoadingPlaceholderId,
+                "Loading…")
+        };
+        var next = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(
+            prior,
+            Array.Empty<CloudFolderTree.Node>());
+        Assert.Empty(next);
+    }
 }
