@@ -318,6 +318,23 @@ public static class CloudFolderTree
         return any;
     }
 
+    /// <summary>
+    /// CTF1 / CTS1: Soft Ready / disk / mappings may seed the Folders tree only when chrome is
+    /// empty or Loading-only. Re-seeding after real rows already painted injects mapping Soft Ready
+    /// orphans (e.g. MyNotesFolder) that Api Refresh then drops — appear→disappear flicker on click.
+    /// </summary>
+    public static bool ShouldSeedFolderTreeAsap(IEnumerable<Guid>? visibleIds)
+    {
+        if (visibleIds == null) return true;
+        foreach (var id in visibleIds)
+        {
+            if (!IsStartupLoadingPlaceholder(id))
+                return false;
+        }
+
+        return true; // empty or Loading-only
+    }
+
     /// <summary>Remove <paramref name="folderId"/> and all known descendants from the expanded set.</summary>
     public static void CollapseBranch(
         Guid folderId,

@@ -771,6 +771,39 @@ public class CloudFolderTreeTests
     }
 
     [Fact]
+    public void ShouldSeedFolderTreeAsap_Ctf1_SkipsWhenRealRowsPresent()
+    {
+        // Empty / Loading-only → CTS1 may Soft Ready seed; real stacked roots → CTF1 no re-seed.
+        Assert.True(CloudFolderTree.ShouldSeedFolderTreeAsap(null));
+        Assert.True(CloudFolderTree.ShouldSeedFolderTreeAsap(Array.Empty<Guid>()));
+        Assert.True(CloudFolderTree.ShouldSeedFolderTreeAsap(
+            new[] { CloudFolderTree.StartupLoadingPlaceholderId }));
+        var notes = Guid.NewGuid();
+        Assert.False(CloudFolderTree.ShouldSeedFolderTreeAsap(new[] { notes }));
+        Assert.False(CloudFolderTree.ShouldSeedFolderTreeAsap(
+            new[] { CloudFolderTree.StartupLoadingPlaceholderId, notes }));
+    }
+
+    [Fact]
+    public void MergeStackedFolderRoots_Ctf1_MappingSoftReadyAlone_DoesNotImplyApiKeep()
+    {
+        // Soft Ready-from-mappings can paint MyNotesFolder under My Cloud; Api kids without that
+        // id must not be forced to keep it — CTF1 fix is skip re-seed, not sticky Soft Ready.
+        var myCloud = Guid.NewGuid();
+        var notes = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var known = new HashSet<Guid> { myCloud };
+        var softOnly = new[] { new CloudFolderTree.Node(notes, "MyNotesFolder") };
+        var fromApi = new[] { new CloudFolderTree.Node(other, "User_Test_1") };
+        var afterApi = CloudFolderTree.MergeStackedFolderRoots(fromApi, twinOrphanKids: null, myCloud, known);
+        Assert.DoesNotContain(afterApi, n => n.Id == notes);
+        Assert.Contains(afterApi, n => n.Id == other);
+        // Prior Soft Ready merge path still keeps twin when passed as prior (existing E9g).
+        var kept = CloudFolderTree.MergeStackedFolderRoots(fromApi, softOnly, myCloud, known);
+        Assert.Contains(kept, n => n.Id == notes);
+    }
+
+    [Fact]
     public void ProjectVisibleStackedChildren_Cts1LoadingPlaceholder_PaintsRow()
     {
         // E9g empty kids → 0 rows; CTS1 injects Loading placeholder as stacked child.

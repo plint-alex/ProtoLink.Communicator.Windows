@@ -397,9 +397,8 @@ public partial class CloudViewModel
         if (ListedFolderId is not { } listed || CloudVirtualNodes.IsVirtual(listed))
             return;
 
-        // Keep last-good real folder rows; replace Loading-only chrome when Soft Ready arrives.
-        if (FolderTreeRows.Count > 0
-            && !CloudFolderTree.IsOnlyStartupLoadingChrome(FolderTreeRows.Select(r => r.Id)))
+        // CTF1: keep last-good real folder rows; replace Loading-only chrome when Soft Ready arrives.
+        if (!CloudFolderTree.ShouldSeedFolderTreeAsap(FolderTreeRows.Select(r => r.Id)))
             return;
 
         EnsureFolderTreeChromeOnListingSoftFail();
@@ -419,8 +418,10 @@ public partial class CloudViewModel
     /// <summary>
     /// Soft Ready / empty-Api paint: stub Folders chrome immediately and seed <em>tree root</em>
     /// children so TreeItems &gt; 0 before RefreshFolderTreeAsync GetEntities (1.0.117 FAIL / CTS1).
-    /// When listed ≠ root (nested LastOpen), still seed My Cloud Soft Ready / disk / mappings —
-    /// do not early-return (that left E9g Folders blank until Api).
+    /// CTF1: only when tree is empty or Loading-only — never re-seed Soft Ready/mappings over an
+    /// already-painted Folders tree on nested navigate (MyNotesFolder appear→disappear).
+    /// When listed ≠ root (nested LastOpen) and chrome still empty, seed My Cloud Soft Ready /
+    /// disk / mappings — do not early-return (that left E9g Folders blank until Api).
     /// When Soft Ready already painted a Drive-twin mapped orphan under My Cloud, keep it in the
     /// stacked seed (do not drop before Api twin-merge refresh).
     /// </summary>
@@ -428,6 +429,10 @@ public partial class CloudViewModel
         Guid listedFolderId,
         IReadOnlyList<CloudItemViewModel> items)
     {
+        // CTF1: Soft Ready after listing Ready must not inject mapping orphans into a stable tree.
+        if (!CloudFolderTree.ShouldSeedFolderTreeAsap(FolderTreeRows.Select(r => r.Id)))
+            return;
+
         EnsureFolderTreeChromeOnListingSoftFail();
         if (_folderTreeRootId is not { } root || root == Guid.Empty)
             return;
@@ -442,7 +447,7 @@ public partial class CloudViewModel
         }
         else
         {
-            // Nested LastOpen: seed tree root from Soft Ready / disk / mappings, not listed kids.
+            // Nested LastOpen (empty/Loading chrome): seed tree root from Soft Ready / disk / mappings.
             fromItems = CollectLocalFolderTreeSeedItems(root, listedFolderId);
         }
 
