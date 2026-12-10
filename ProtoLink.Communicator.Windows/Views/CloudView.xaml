@@ -136,6 +136,8 @@
                  CSB2: status strip is MainPanesGrid Row=3 (full width under list + info), not ListPane-only. -->
             <Grid x:Name="MainPanesGrid" Grid.Column="2">
                 <Grid.RowDefinitions>
+                    <!-- QS1: Notes editor when open folder has index.html (AT-QS1-4). -->
+                    <RowDefinition x:Name="NotesBrowseRow" Height="0"/>
                     <RowDefinition x:Name="BrowseRowTop" Height="*"/>
                     <RowDefinition x:Name="BrowseRowSplitter" Height="0"/>
                     <RowDefinition x:Name="BrowseRowBottom" Height="0"/>
@@ -147,9 +149,15 @@
                     <ColumnDefinition x:Name="EntityColumn" Width="*" MinWidth="240"/>
                 </Grid.ColumnDefinitions>
 
-            <!-- Contents details list (AT-CE2) -->
-            <Grid x:Name="ListPane" Grid.Row="0" Grid.Column="0" Background="{DynamicResource ListBackground}"
-                  Visibility="{Binding ShowListPane, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <!-- QS1 Notes pane (editor only; dual Notes tree deleted from shell). -->
+            <Grid x:Name="QuickStoreNotesHost" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3"
+                  Background="{DynamicResource ContentBackground}"
+                  Visibility="{Binding ShowQuickStoreNotesPane, Converter={StaticResource BooleanToVisibilityConverter}}"
+                  AutomationProperties.Name="Quick store Notes pane"/>
+
+            <!-- Contents details list (AT-CE2); QS1 hides when notes-only. -->
+            <Grid x:Name="ListPane" Grid.Row="1" Grid.Column="0" Background="{DynamicResource ListBackground}"
+                  Visibility="{Binding ShowQuickStoreContentsList, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -385,13 +393,13 @@
                 </Grid>
             </Grid>
 
-            <GridSplitter x:Name="EntityPaneSplitter" Grid.Row="0" Grid.Column="1" Width="4" HorizontalAlignment="Stretch"
+            <GridSplitter x:Name="EntityPaneSplitter" Grid.Row="1" Grid.Column="1" Width="4" HorizontalAlignment="Stretch"
                           VerticalAlignment="Stretch" Background="{DynamicResource BorderBrushStandard}"
                           ResizeBehavior="PreviousAndNext" ShowsPreview="True"
                           AutomationProperties.Name="Resize Cloud contents and info"/>
 
             <!-- Entity pane (info / preview) — stacked under list when Folders tree is present (E9e / AT-CE16) -->
-            <Grid x:Name="EntityPane" Grid.Row="0" Grid.Column="2"
+            <Grid x:Name="EntityPane" Grid.Row="1" Grid.Column="2"
                   Visibility="{Binding ShowEntityPane, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -520,7 +528,7 @@
                  (list + Entity/info). Quiet Ready stays visible so listing height does not jump
                  idle↔busy; network strip swaps with status when offline; Force progress still
                  beats network. Layout code leaves BrowseRowStatus alone (List/Entity stay rows 0–2). -->
-            <StackPanel x:Name="CloudStatusStrip" Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3"
+            <StackPanel x:Name="CloudStatusStrip" Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3"
                         MinHeight="28"
                         AutomationProperties.Name="Cloud status strip">
                 <Border Padding="12,6" Background="{DynamicResource AccentSoftBrush}"

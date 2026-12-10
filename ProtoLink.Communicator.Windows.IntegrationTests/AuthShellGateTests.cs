@@ -4,7 +4,7 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// Offline coverage for Notes-without-login shell gate (#notes-without-login).
+/// Offline coverage for Quick store / Notes-without-login shell gate (QS1 · #notes-without-login).
 /// </summary>
 [Trait("Category", "Offline")]
 public class AuthShellGateTests
@@ -17,75 +17,65 @@ public class AuthShellGateTests
 
     [Theory]
     [InlineData(AuthShellGate.MessengerTabIndex, true)]
-    [InlineData(AuthShellGate.CloudTabIndex, true)]
-    [InlineData(AuthShellGate.NotesTabIndex, false)]
-    public void TabRequiresLogin_OnlyMessengerAndCloud(int tab, bool expected)
+    [InlineData(AuthShellGate.QuickStoreTabIndex, false)]
+    public void TabRequiresLogin_OnlyMessenger(int tab, bool expected)
     {
         Assert.Equal(expected, AuthShellGate.TabRequiresLogin(tab));
     }
 
     [Fact]
-    public void ShouldPromptLoginForTab_WhenUnsignedMessengerOrCloud()
+    public void ShouldPromptLoginForTab_WhenUnsignedMessengerOnly()
     {
         Assert.True(AuthShellGate.ShouldPromptLoginForTab(false, AuthShellGate.MessengerTabIndex));
-        Assert.True(AuthShellGate.ShouldPromptLoginForTab(false, AuthShellGate.CloudTabIndex));
-        Assert.False(AuthShellGate.ShouldPromptLoginForTab(false, AuthShellGate.NotesTabIndex));
+        Assert.False(AuthShellGate.ShouldPromptLoginForTab(false, AuthShellGate.QuickStoreTabIndex));
         Assert.False(AuthShellGate.ShouldPromptLoginForTab(true, AuthShellGate.MessengerTabIndex));
-        Assert.False(AuthShellGate.ShouldPromptLoginForTab(true, AuthShellGate.CloudTabIndex));
+        Assert.False(AuthShellGate.ShouldPromptLoginForTab(true, AuthShellGate.QuickStoreTabIndex));
     }
 
     [Fact]
-    public void SignedIn_MessengerOrCloud_NeverOpensSettingsForLogin()
+    public void SignedIn_MessengerOrQuickStore_NeverOpensSettingsForLogin()
     {
         Assert.False(AuthShellGate.ShouldOpenSettingsForLogin(true, AuthShellGate.MessengerTabIndex));
-        Assert.False(AuthShellGate.ShouldOpenSettingsForLogin(true, AuthShellGate.CloudTabIndex));
-        Assert.False(AuthShellGate.ShouldOpenSettingsForLogin(true, AuthShellGate.NotesTabIndex));
+        Assert.False(AuthShellGate.ShouldOpenSettingsForLogin(true, AuthShellGate.QuickStoreTabIndex));
         Assert.Equal(
             AuthShellGate.MessengerTabIndex,
             AuthShellGate.ResolveTabAfterLoginGate(true, AuthShellGate.MessengerTabIndex));
         Assert.Equal(
-            AuthShellGate.CloudTabIndex,
-            AuthShellGate.ResolveTabAfterLoginGate(true, AuthShellGate.CloudTabIndex));
+            AuthShellGate.QuickStoreTabIndex,
+            AuthShellGate.ResolveTabAfterLoginGate(true, AuthShellGate.QuickStoreTabIndex));
     }
 
     [Fact]
-    public void Unsigned_MessengerOrCloud_StillPromptsLoginWithHonestBanner()
+    public void Unsigned_Messenger_StillPromptsLoginWithHonestBanner()
     {
         Assert.True(AuthShellGate.ShouldOpenSettingsForLogin(false, AuthShellGate.MessengerTabIndex));
-        Assert.True(AuthShellGate.ShouldOpenSettingsForLogin(false, AuthShellGate.CloudTabIndex));
+        Assert.False(AuthShellGate.ShouldOpenSettingsForLogin(false, AuthShellGate.QuickStoreTabIndex));
         Assert.Equal(
-            AuthShellGate.NotesTabIndex,
+            AuthShellGate.QuickStoreTabIndex,
             AuthShellGate.ResolveTabAfterLoginGate(false, AuthShellGate.MessengerTabIndex));
-        Assert.Equal(
-            AuthShellGate.NotesTabIndex,
-            AuthShellGate.ResolveTabAfterLoginGate(false, AuthShellGate.CloudTabIndex));
         Assert.Contains("Sign in", AuthShellGate.LoginRequiredSettingsTitle, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Messenger", AuthShellGate.LoginRequiredMessageForTab(AuthShellGate.MessengerTabIndex));
-        Assert.Contains("Cloud", AuthShellGate.LoginRequiredMessageForTab(AuthShellGate.CloudTabIndex));
-        Assert.Contains("Notes", AuthShellGate.LoginRequiredMessageForTab(AuthShellGate.MessengerTabIndex));
+        Assert.Contains("Quick store", AuthShellGate.LoginRequiredMessageForTab(AuthShellGate.MessengerTabIndex));
     }
 
     [Fact]
-    public void ResolveTabAfterAuthChange_BouncesLoginTabsToNotesWhenUnsigned()
+    public void ResolveTabAfterAuthChange_BouncesMessengerToQuickStoreWhenUnsigned()
     {
         Assert.Equal(
-            AuthShellGate.NotesTabIndex,
+            AuthShellGate.QuickStoreTabIndex,
             AuthShellGate.ResolveTabAfterAuthChange(false, AuthShellGate.MessengerTabIndex));
         Assert.Equal(
-            AuthShellGate.NotesTabIndex,
-            AuthShellGate.ResolveTabAfterAuthChange(false, AuthShellGate.CloudTabIndex));
-        Assert.Equal(
-            AuthShellGate.NotesTabIndex,
-            AuthShellGate.ResolveTabAfterAuthChange(false, AuthShellGate.NotesTabIndex));
+            AuthShellGate.QuickStoreTabIndex,
+            AuthShellGate.ResolveTabAfterAuthChange(false, AuthShellGate.QuickStoreTabIndex));
         Assert.Equal(
             AuthShellGate.MessengerTabIndex,
             AuthShellGate.ResolveTabAfterAuthChange(true, AuthShellGate.MessengerTabIndex));
     }
 
     [Fact]
-    public void UnsignedDefaultTab_IsNotes()
+    public void UnsignedDefaultTab_IsQuickStore()
     {
-        Assert.Equal(AuthShellGate.NotesTabIndex, AuthShellGate.UnsignedDefaultTabIndex);
+        Assert.Equal(AuthShellGate.QuickStoreTabIndex, AuthShellGate.UnsignedDefaultTabIndex);
     }
 
     [Fact]
@@ -96,18 +86,24 @@ public class AuthShellGateTests
 
     [Theory]
     [InlineData(true, AuthShellGate.MessengerTabIndex)]
-    [InlineData(false, AuthShellGate.NotesTabIndex)]
-    public void ResolveInitialTab_SignedInMessenger_UnsignedNotes(bool authenticated, int expected)
+    [InlineData(false, AuthShellGate.QuickStoreTabIndex)]
+    public void ResolveInitialTab_SignedInMessenger_UnsignedQuickStore(bool authenticated, int expected)
     {
         Assert.Equal(expected, AuthShellGate.ResolveInitialTab(authenticated));
     }
 
     [Fact]
-    public void ResolveTabAfterAuthChange_KeepsNotesWhenSignedIn()
+    public void ResolveTabAfterAuthChange_KeepsQuickStoreWhenSignedIn()
     {
-        // Intentional Notes while signed-in must not bounce to Messenger on UpdateAuthGate.
         Assert.Equal(
-            AuthShellGate.NotesTabIndex,
-            AuthShellGate.ResolveTabAfterAuthChange(true, AuthShellGate.NotesTabIndex));
+            AuthShellGate.QuickStoreTabIndex,
+            AuthShellGate.ResolveTabAfterAuthChange(true, AuthShellGate.QuickStoreTabIndex));
+    }
+
+    [Fact]
+    public void LegacyAliases_PointAtQuickStore()
+    {
+        Assert.Equal(AuthShellGate.QuickStoreTabIndex, AuthShellGate.NotesTabIndex);
+        Assert.Equal(AuthShellGate.QuickStoreTabIndex, AuthShellGate.CloudTabIndex);
     }
 }

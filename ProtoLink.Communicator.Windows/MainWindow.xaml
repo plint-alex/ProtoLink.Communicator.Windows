@@ -69,11 +69,9 @@
                 <TabItem Header="Messenger">
                     <Grid x:Name="MessengerTabContent"/>
                 </TabItem>
-                <TabItem Header="Notes">
-                    <Grid x:Name="NotesTabContent"/>
-                </TabItem>
-                <TabItem Header="Cloud">
-                    <Grid x:Name="CloudTabContent"/>
+                <!-- QS1: single Quick store surface (was Notes + Cloud tabs). -->
+                <TabItem Header="Quick store" AutomationProperties.Name="Quick store">
+                    <Grid x:Name="QuickStoreTabContent"/>
                 </TabItem>
             </TabControl>
             <!-- Settings: full-width page instead of the tab strip -->

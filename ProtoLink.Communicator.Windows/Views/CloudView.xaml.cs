@@ -101,6 +101,8 @@ public partial class CloudView : System.Windows.Controls.UserControl
         HookViewModel(e.NewValue as CloudViewModel);
     }
 
+    private NotesView? _quickStoreNotesView;
+
     private void HookViewModel(CloudViewModel? vm)
     {
         _vm = vm;
@@ -109,6 +111,7 @@ public partial class CloudView : System.Windows.Controls.UserControl
         _vm.DownloadFile += OnDownloadFile;
         _vm.EntityOpened += OnEntityOpened;
         _vm.PropertyChanged += OnViewModelPropertyChanged;
+        _vm.QuickStoreNotesFolderChanged += OnQuickStoreNotesFolderChanged;
     }
 
     private void UnhookViewModel()
@@ -118,6 +121,7 @@ public partial class CloudView : System.Windows.Controls.UserControl
         _vm.DownloadFile -= OnDownloadFile;
         _vm.EntityOpened -= OnEntityOpened;
         _vm.PropertyChanged -= OnViewModelPropertyChanged;
+        _vm.QuickStoreNotesFolderChanged -= OnQuickStoreNotesFolderChanged;
         _vm = null;
     }
 
@@ -127,12 +131,26 @@ public partial class CloudView : System.Windows.Controls.UserControl
             or nameof(CloudViewModel.IsCompactLayout)
             or nameof(CloudViewModel.ShowContentsInCompact)
             or nameof(CloudViewModel.ShowFolderTree)
-            or nameof(CloudViewModel.CompactBrowsePanel))
+            or nameof(CloudViewModel.CompactBrowsePanel)
+            or nameof(CloudViewModel.ShowQuickStoreNotesPane)
+            or nameof(CloudViewModel.ShowQuickStoreContentsList))
             ApplyColumnLayout();
 
         if (e.PropertyName is nameof(CloudViewModel.ShowPreviewPdf)
             or nameof(CloudViewModel.PreviewOpenPath))
             _ = UpdatePdfPreviewAsync();
+    }
+
+    private void OnQuickStoreNotesFolderChanged(string? folderPath)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnQuickStoreNotesFolderChanged(folderPath));
+            return;
+        }
+
+        ApplyQuickStoreNotesRow();
+        _quickStoreNotesView?.OpenQuickStoreFolder(folderPath);
     }
 
     private void OnEntityOpened()
@@ -269,21 +287,22 @@ public partial class CloudView : System.Windows.Controls.UserControl
     }
 
     /// <summary>Empty-tree / compact: contents | info as two columns inside MainPanesGrid.
-    /// CSB2: BrowseRowStatus (CloudStatusStrip) stays Auto under both panes — do not collapse it.</summary>
+    /// QS1: row 0 = Notes pane; browse panes use rows 1+. CSB2: BrowseRowStatus stays Auto.</summary>
     private void ApplySideBySideBrowsePanes(bool compactToggle)
     {
         RememberStackedRowHeightsIfActive();
+        ApplyQuickStoreNotesRow();
 
         BrowseRowTop.Height = new GridLength(1, GridUnitType.Star);
         BrowseRowSplitter.Height = new GridLength(0);
         BrowseRowBottom.Height = new GridLength(0);
 
-        Grid.SetRow(ListPane, 0);
+        Grid.SetRow(ListPane, 1);
         Grid.SetColumn(ListPane, 0);
         Grid.SetColumnSpan(ListPane, 1);
         Grid.SetRowSpan(ListPane, 1);
 
-        Grid.SetRow(EntityPaneSplitter, 0);
+        Grid.SetRow(EntityPaneSplitter, 1);
         Grid.SetColumn(EntityPaneSplitter, 1);
         Grid.SetColumnSpan(EntityPaneSplitter, 1);
         Grid.SetRowSpan(EntityPaneSplitter, 1);
@@ -294,7 +313,7 @@ public partial class CloudView : System.Windows.Controls.UserControl
         EntityPaneSplitter.ResizeDirection = GridResizeDirection.Columns;
         EntityPaneSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
 
-        Grid.SetRow(EntityPane, 0);
+        Grid.SetRow(EntityPane, 1);
         Grid.SetColumn(EntityPane, 2);
         Grid.SetColumnSpan(EntityPane, 1);
         Grid.SetRowSpan(EntityPane, 1);
@@ -315,9 +334,11 @@ public partial class CloudView : System.Windows.Controls.UserControl
     }
 
     /// <summary>Populated tree (E9e): stack contents above info inside one main pane.
-    /// CSB2: CloudStatusStrip remains BrowseRowStatus under Entity (full MainColumn width).</summary>
+    /// QS1: row 0 = Notes; list/splitter/entity = 1/2/3; status = 4.</summary>
     private void ApplyStackedBrowsePanes()
     {
+        ApplyQuickStoreNotesRow();
+
         ListColumn.MinWidth = 0;
         ListColumn.Width = new GridLength(1, GridUnitType.Star);
         EntitySplitterColumn.Width = new GridLength(0);
@@ -332,12 +353,12 @@ public partial class CloudView : System.Windows.Controls.UserControl
             ? _stackedEntityRowHeight
             : new GridLength(1, GridUnitType.Star);
 
-        Grid.SetRow(ListPane, 0);
+        Grid.SetRow(ListPane, 1);
         Grid.SetColumn(ListPane, 0);
         Grid.SetColumnSpan(ListPane, 3);
         Grid.SetRowSpan(ListPane, 1);
 
-        Grid.SetRow(EntityPaneSplitter, 1);
+        Grid.SetRow(EntityPaneSplitter, 2);
         Grid.SetColumn(EntityPaneSplitter, 0);
         Grid.SetColumnSpan(EntityPaneSplitter, 3);
         Grid.SetRowSpan(EntityPaneSplitter, 1);
@@ -349,10 +370,32 @@ public partial class CloudView : System.Windows.Controls.UserControl
         EntityPaneSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
         EntityPaneSplitter.Visibility = Visibility.Visible;
 
-        Grid.SetRow(EntityPane, 2);
+        Grid.SetRow(EntityPane, 3);
         Grid.SetColumn(EntityPane, 0);
         Grid.SetColumnSpan(EntityPane, 3);
         Grid.SetRowSpan(EntityPane, 1);
+    }
+
+    /// <summary>QS1 AT-QS1-4: expand Notes row when the open folder has index.html.</summary>
+    private void ApplyQuickStoreNotesRow()
+    {
+        var show = _vm?.ShowQuickStoreNotesPane == true;
+        NotesBrowseRow.Height = show
+            ? new GridLength(1, GridUnitType.Star)
+            : new GridLength(0);
+        Grid.SetRow(QuickStoreNotesHost, 0);
+        Grid.SetColumn(QuickStoreNotesHost, 0);
+        Grid.SetColumnSpan(QuickStoreNotesHost, 3);
+    }
+
+    /// <summary>QS1: host the Notes editor UserControl inside Quick store (MainWindow injects once).</summary>
+    public void AttachQuickStoreNotesView(NotesView notesView)
+    {
+        _quickStoreNotesView = notesView;
+        QuickStoreNotesHost.Children.Clear();
+        QuickStoreNotesHost.Children.Add(notesView);
+        if (_vm?.QuickStoreNotesFolderPath is { } path)
+            notesView.OpenQuickStoreFolder(path);
     }
 
     private void RememberStackedRowHeightsIfActive()

@@ -93,11 +93,12 @@ public partial class MainWindow : Window
             notesShareApi,
             () => _authService.CurrentToken?.UserId,
             () => _cloudViewModel == null || !_cloudViewModel.ShowNetworkBanner);
-        RebuildCloudTab();
+        RebuildQuickStoreTab();
         _notesView = new Views.NotesView { DataContext = _notesViewModel };
+        _notesViewModel.EmbeddedInQuickStore = true;
         _notesViewModel.ContentSaved += _ => _cloudViewModel.RequestLocalPushAfterNoteSave();
-        _notesViewModel.RequestAddNotesRootToCloud += path => _ = OpenAddLocalFolderWizardFromNotesAsync(path);
-        NotesTabContent.Children.Add(_notesView);
+        // QS1: Map/Add-local lives on Quick store chrome — no Notes→Cloud tab hop.
+        FindQuickStoreCloudView()?.AttachQuickStoreNotesView(_notesView);
         _ = EnsureRealtimeConnectedAsync();
     }
 
@@ -178,11 +179,7 @@ public partial class MainWindow : Window
         {
             _cloudViewModel?.StopAutoSync();
             _notesView?.ShutdownForAppExit();
-            foreach (var child in CloudTabContent.Children)
-            {
-                if (child is CloudView cloud)
-                    cloud.ShutdownForAppExit();
-            }
+            FindQuickStoreCloudView()?.ShutdownForAppExit();
 
             _messengerViewModel?.SyncBackgroundUnreadWatch(false);
             MessengerToastNotifier.Unregister();
@@ -262,7 +259,7 @@ public partial class MainWindow : Window
             try
             {
                 CloseSettingsPanel();
-                RebuildCloudTab();
+                RebuildQuickStoreTab();
                 UpdateAuthGate();
                 if (_tabToolbarPanel != null)
                     UpdateTabToolbar(_tabToolbarPanel);
@@ -274,9 +271,9 @@ public partial class MainWindow : Window
         }));
     }
 
-    private void RebuildCloudTab()
+    private void RebuildQuickStoreTab()
     {
-        CloudTabContent.Children.Clear();
+        QuickStoreTabContent.Children.Clear();
         _cloudViewModel?.StopAutoSync();
         _cloudViewModel = new CloudViewModel(
             _authService,
@@ -300,26 +297,23 @@ public partial class MainWindow : Window
             {
                 _notesViewModel?.RefreshTree();
                 _notesViewModel?.RefreshRemoteLinkState();
-                _notesViewModel?.RefreshMapToCloudNudge();
             },
             syncHttpClient: _cloudHttpClient);
-        CloudTabContent.Children.Add(new CloudView { DataContext = _cloudViewModel });
-        _notesViewModel?.RefreshMapToCloudNudge();
+        var cloudView = new Views.CloudView { DataContext = _cloudViewModel };
+        QuickStoreTabContent.Children.Add(cloudView);
+        if (_notesView != null)
+            cloudView.AttachQuickStoreNotesView(_notesView);
     }
 
-    private async Task OpenAddLocalFolderWizardFromNotesAsync(string notesRootPath)
+    private Views.CloudView? FindQuickStoreCloudView()
     {
-        if (!_authService.IsAuthenticated)
+        foreach (var child in QuickStoreTabContent.Children)
         {
-            OpenSettingsForLogin();
-            return;
+            if (child is Views.CloudView cloud)
+                return cloud;
         }
 
-        MainTabControl.SelectedIndex = 2; // Cloud
-        if (_tabToolbarPanel != null)
-            UpdateTabToolbar(_tabToolbarPanel);
-        await _cloudViewModel.RunAddLocalFolderWizardAsync(notesRootPath);
-        _notesViewModel.RefreshMapToCloudNudge();
+        return null;
     }
 
     private void OpenSettingsForLogin(string? loginRequiredBanner = null, string? loginRequiredTitle = null)
@@ -348,13 +342,12 @@ public partial class MainWindow : Window
                 if (_authTabRedirecting)
                     return;
 
-                // NBS1 AT-NBS-2: leaving Notes surface flushes dirty/pending HTML first.
-                if (_previousMainTabIndex == AuthShellGate.NotesTabIndex
-                    && MainTabControl.SelectedIndex != AuthShellGate.NotesTabIndex)
+                // NBS1 AT-NBS-2: leaving Quick store flushes dirty/pending Notes HTML first.
+                if (_previousMainTabIndex == AuthShellGate.QuickStoreTabIndex
+                    && MainTabControl.SelectedIndex != AuthShellGate.QuickStoreTabIndex)
                     _ = _notesView.FlushUnsavedWorkAsync();
 
-                // Notes-without-login: Messenger/Cloud stay login-gated.
-                // Signed-in: never open Settings here (AuthShellGate.ShouldOpenSettingsForLogin).
+                // QS1: only Messenger is login-gated at the tab; Quick store local stays unsigned.
                 var requestedTab = MainTabControl.SelectedIndex;
                 if (AuthShellGate.ShouldOpenSettingsForLogin(
                         _authService.IsAuthenticated, requestedTab))
@@ -374,29 +367,26 @@ public partial class MainWindow : Window
                         AuthShellGate.LoginRequiredSettingsTitle);
                     UpdateTabToolbar(toolbarPanel);
                     _previousMainTabIndex = MainTabControl.SelectedIndex;
-                    _notesView.ActivateNotesTab();
+                    if (MainTabControl.SelectedIndex == AuthShellGate.QuickStoreTabIndex)
+                        _notesView.ActivateNotesTab();
                     return;
                 }
 
-                // Toolbar + selection chrome first; Notes activate defers tree/WebView2
-                // (#shell-tab-responsiveness / change-then-wait).
                 UpdateTabToolbar(toolbarPanel);
-                if (MainTabControl.SelectedIndex == AuthShellGate.NotesTabIndex)
+                if (MainTabControl.SelectedIndex == AuthShellGate.QuickStoreTabIndex)
                     _notesView.ActivateNotesTab();
                 _previousMainTabIndex = MainTabControl.SelectedIndex;
             };
             ApplyUnsignedDefaultTabIfNeeded();
             UpdateTabToolbar(toolbarPanel);
-            if (MainTabControl.SelectedIndex == AuthShellGate.NotesTabIndex)
+            if (MainTabControl.SelectedIndex == AuthShellGate.QuickStoreTabIndex)
                 _notesView.ActivateNotesTab();
         }
     }
 
     private void UpdateTabToolbar(System.Windows.Controls.Panel toolbarPanel)
     {
-        // Chrome-minimal CM-TT1…TT4: Notes/Cloud create/Download/Open stay off the permanent strip.
-        // E11a: Notes-tab Add/Remove/Map roots sit adjacent to the Settings gear.
-        // CARG1: Cloud-tab Refresh + Add-local sit adjacent to the Settings gear.
+        // QS1: Quick store gear chrome = CARG1 Refresh + Add-local only.
         toolbarPanel.Children.Clear();
         var actionIds = ShellTabToolbarChrome.PermanentActionIds(MainTabControl.SelectedIndex);
         foreach (var id in actionIds)
@@ -404,10 +394,7 @@ public partial class MainWindow : Window
             if (!ShellTabToolbarChrome.IsWiredPermanentAction(id))
                 throw new InvalidOperationException($"Shell TabToolbar action '{id}' is not wired; extend UpdateTabToolbar.");
 
-            toolbarPanel.Children.Add(
-                ShellTabToolbarChrome.IsCloudChromeAction(id)
-                    ? CreateCloudChromeButton(id)
-                    : CreateNotesRootChromeButton(id));
+            toolbarPanel.Children.Add(CreateCloudChromeButton(id));
         }
     }
 
@@ -423,37 +410,6 @@ public partial class MainWindow : Window
             Focusable = false,
             Foreground = (System.Windows.Media.Brush)FindResource("ForegroundBrush")
         };
-
-    private System.Windows.Controls.Button CreateNotesRootChromeButton(string actionId)
-    {
-        var button = CreateShellChromeButton();
-
-        switch (actionId)
-        {
-            case ShellTabToolbarChrome.NotesAddRootActionId:
-                button.Content = "+";
-                button.ToolTip = "Add Notes folder";
-                System.Windows.Automation.AutomationProperties.SetName(button, "Add Notes folder");
-                button.Command = _notesViewModel.AddNotesRootCommand;
-                break;
-            case ShellTabToolbarChrome.NotesRemoveRootActionId:
-                button.Content = "−";
-                button.ToolTip = "Remove from Notes list (keeps files on disk)";
-                System.Windows.Automation.AutomationProperties.SetName(button, "Remove Notes folder from list");
-                button.Command = _notesViewModel.RemoveNotesRootCommand;
-                break;
-            case ShellTabToolbarChrome.NotesMapRootActionId:
-                button.Content = "☁";
-                button.ToolTip = "Map Notes folder to Cloud";
-                System.Windows.Automation.AutomationProperties.SetName(button, "Map Notes root to Cloud");
-                button.Command = _notesViewModel.MapSelectedNotesRootCommand;
-                break;
-            default:
-                throw new InvalidOperationException($"Unknown Notes root chrome action '{actionId}'.");
-        }
-
-        return button;
-    }
 
     private System.Windows.Controls.Button CreateCloudChromeButton(string actionId)
     {

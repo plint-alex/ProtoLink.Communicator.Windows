@@ -137,7 +137,8 @@ public partial class NotesViewModel : ViewModelBase
         && (string.IsNullOrWhiteSpace(_rootPath) || !Directory.Exists(_rootPath));
 
     /// <summary>Setup CTA: no roots, or every configured root missing on disk.</summary>
-    public bool ShowNotesRootSetup => NeedsNotesRoot || (!NeedsNotesRoot && TreeRoots.Count == 0);
+    public bool ShowNotesRootSetup =>
+        !EmbeddedInQuickStore && (NeedsNotesRoot || (!NeedsNotesRoot && TreeRoots.Count == 0));
 
     /// <summary>Configured roots exist on disk but none have child note folders yet.</summary>
     public bool IsNotesEmpty =>
@@ -145,8 +146,27 @@ public partial class NotesViewModel : ViewModelBase
         && TreeRoots.Count > 0
         && TreeRoots.All(t => t.Children.Count == 0);
 
-    /// <summary>Show stacked Notes trees (not setup / empty states).</summary>
-    public bool ShowNotesTree => !NeedsNotesRoot && TreeRoots.Count > 0 && !IsNotesEmpty;
+    /// <summary>Show stacked Notes trees (not setup / empty states). Hidden when embedded in Quick store.</summary>
+    public bool ShowNotesTree =>
+        !EmbeddedInQuickStore && !NeedsNotesRoot && TreeRoots.Count > 0 && !IsNotesEmpty;
+
+    private bool _embeddedInQuickStore;
+
+    /// <summary>QS1: Notes editor lives inside Quick store — hide dual root tree / Map nudge chrome.</summary>
+    public bool EmbeddedInQuickStore
+    {
+        get => _embeddedInQuickStore;
+        set
+        {
+            if (_embeddedInQuickStore == value) return;
+            _embeddedInQuickStore = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ShowNotesTree));
+            OnPropertyChanged(nameof(ShowNotesRootSetup));
+            OnPropertyChanged(nameof(ShowMapToCloudNudge));
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
 
     /// <summary>E11a: focused root not covered by any Cloud mapping (Map chrome / context — not a left-pane banner).</summary>
     public bool ShowMapToCloudNudge { get; private set; }
@@ -321,19 +341,24 @@ public partial class NotesViewModel : ViewModelBase
         NotesRootPathChanged?.Invoke();
     }
 
-    /// <summary>Recompute E6 Notes→Cloud nudge after mappings change (or Notes root change).</summary>
+    /// <summary>Recompute E6 Notes→Cloud nudge after mappings change (or Notes root change). QS1: always off when embedded.</summary>
     public void RefreshMapToCloudNudge()
     {
         RefreshNotesRootsCloudCues();
 
-        var covered = false;
-        if (!NeedsNotesRoot && !SelectedNotesRootMissing && _syncStore != null)
+        var show = false;
+        if (!EmbeddedInQuickStore)
         {
-            var paths = _syncStore.Load().Select(m => m.LocalPath);
-            covered = LocalPathCoverage.IsCoveredByAnyMappingRoot(_rootPath, paths);
+            var covered = false;
+            if (!NeedsNotesRoot && !SelectedNotesRootMissing && _syncStore != null)
+            {
+                var paths = _syncStore.Load().Select(m => m.LocalPath);
+                covered = LocalPathCoverage.IsCoveredByAnyMappingRoot(_rootPath, paths);
+            }
+
+            show = !NeedsNotesRoot && !SelectedNotesRootMissing && !covered;
         }
 
-        var show = !NeedsNotesRoot && !SelectedNotesRootMissing && !covered;
         if (ShowMapToCloudNudge == show)
         {
             OnPropertyChanged(nameof(MapToCloudNudgeText));

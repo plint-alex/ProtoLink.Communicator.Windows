@@ -165,7 +165,8 @@ public partial class NotesView : System.Windows.Controls.UserControl
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(NotesViewModel.IsCompactLayout)
-            or nameof(NotesViewModel.ShowEditorInCompact))
+            or nameof(NotesViewModel.ShowEditorInCompact)
+            or nameof(NotesViewModel.EmbeddedInQuickStore))
             ApplyColumnLayout();
         if (e.PropertyName is nameof(NotesViewModel.HasOpenPage) or nameof(NotesViewModel.CurrentPagePath))
             HideFormatBar();
@@ -392,6 +393,21 @@ public partial class NotesView : System.Windows.Controls.UserControl
     {
         if (_vm == null) return;
 
+        // QS1: Notes editor embedded in Quick store — hide dual root tree entirely.
+        if (_vm.EmbeddedInQuickStore)
+        {
+            if (TreeColumn.Width.Value > 0)
+                _treeColumnWidth = TreeColumn.Width;
+            TreeColumn.MinWidth = 0;
+            TreeColumn.Width = new GridLength(0);
+            SplitterColumn.Width = new GridLength(0);
+            PaneSplitter.Visibility = Visibility.Collapsed;
+            TreePane.Visibility = Visibility.Collapsed;
+            EditorColumn.Width = new GridLength(1, GridUnitType.Star);
+            EditorPane.Visibility = Visibility.Visible;
+            return;
+        }
+
         if (_vm.IsCompactLayout)
         {
             if (TreeColumn.Width.Value > 0)
@@ -430,6 +446,33 @@ public partial class NotesView : System.Windows.Controls.UserControl
             TreePane.Visibility = Visibility.Visible;
             EditorPane.Visibility = Visibility.Visible;
         }
+    }
+
+    /// <summary>QS1: open (or clear) the Notes editor for a Quick store local folder with index.html.</summary>
+    public void OpenQuickStoreFolder(string? folderPath)
+    {
+        if (_vm == null) return;
+        _vm.EmbeddedInQuickStore = true;
+        ApplyColumnLayout();
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+        {
+            _ = ClearQuickStorePageAsync();
+            return;
+        }
+
+        TryStartWebViewInit();
+        _ = NavigateToAsync(folderPath);
+    }
+
+    private async Task ClearQuickStorePageAsync()
+    {
+        if (_vm == null) return;
+        await FlushUnsavedWorkAsync();
+        _vm.CancelPendingSave();
+        _vm.CurrentPagePath = null;
+        StopIndexWatcher();
+        if (NotesWebView.CoreWebView2 != null)
+            NotesWebView.CoreWebView2.NavigateToString("about:blank");
     }
 
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)

@@ -337,6 +337,7 @@ public partial class CloudViewModel : ViewModelBase
             OnPropertyChanged(nameof(ListedFolderId));
             NotifyHeaderAndInfoChanged();
             BeginFilePreview();
+            RefreshQuickStoreNotesPane();
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -613,6 +614,7 @@ public partial class CloudViewModel : ViewModelBase
         OnPropertyChanged(nameof(CompactBrowsePanel));
         OnPropertyChanged(nameof(ShowEntityPane));
         OnPropertyChanged(nameof(ShowListPane));
+        OnPropertyChanged(nameof(ShowQuickStoreContentsList));
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(ShowBack));
         OnPropertyChanged(nameof(ShowCompactListBack));
