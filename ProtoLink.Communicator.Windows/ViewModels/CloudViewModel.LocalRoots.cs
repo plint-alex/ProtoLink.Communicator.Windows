@@ -56,27 +56,38 @@ public partial class CloudViewModel
             _folderTreeNames[id] = full;
 
         var name = _folderTreeNames[id];
+        // QSR1: never crown LastOpen Notes root as the sole Folders tree root — keep a browse hub
+        // so all configured NotesRootPaths (+ maps) paint as depth-0 siblings.
+        var hubId = _myCloudRootId != Guid.Empty ? _myCloudRootId : QuickStoreLocalRoot.BrowseHubId;
+        var hubName = _myCloudRootId != Guid.Empty
+            ? (_folderTreeNames.GetValueOrDefault(_myCloudRootId)
+               ?? BreadcrumbPath.FirstOrDefault(b => b.Id == _myCloudRootId)?.Name
+               ?? "My Cloud")
+            : "Quick store";
+        _folderTreeNames[hubId] = hubName;
         await OpenAsync(
-            new CloudEntityRef(id, CloudEntityKind.Folder, name, null),
-            new[] { new CloudBreadcrumbEntry { Id = id, Name = name } },
+            new CloudEntityRef(id, CloudEntityKind.Folder, name, hubId),
+            new[]
+            {
+                new CloudBreadcrumbEntry { Id = hubId, Name = hubName },
+                new CloudBreadcrumbEntry { Id = id, Name = name }
+            },
             pushHistory: true).ConfigureAwait(true);
     }
 
-    /// <summary>Unsigned / no token: open selected or first local-only root when present.</summary>
+    /// <summary>Unsigned / no token: open selected or first configured Notes root when present.</summary>
     public async Task TryInitializeLocalOnlyRootsAsync()
     {
         var settings = _settingsService.LoadSettings();
         var roots = NotesRootSettings.ResolveRoots(settings);
-        var unmapped = QuickStoreLocalRoot.UnmappedRoots(
-            roots,
-            SyncMappings.Select(m => m.LocalPath));
-        if (unmapped.Count == 0)
+        var configured = QuickStoreLocalRoot.ConfiguredRoots(roots);
+        if (configured.Count == 0)
             return;
 
         var selected = NotesRootSettings.ResolveSelected(settings, roots);
-        var open = unmapped.FirstOrDefault(r =>
+        var open = configured.FirstOrDefault(r =>
                        string.Equals(r, selected, StringComparison.OrdinalIgnoreCase))
-                   ?? unmapped[0];
+                   ?? configured[0];
         await OpenLocalOnlyRootAsync(open).ConfigureAwait(true);
     }
 
@@ -229,15 +240,26 @@ public partial class CloudViewModel
         return true;
     }
 
-    private IEnumerable<CloudItemViewModel> BuildUnmappedLocalRootRows()
+    /// <summary>
+    /// QSR1: all configured NotesRootPaths as Folders/listing siblings (not only UnmappedRoots).
+    /// Skips a Notes path when its SyncMapping CloudFolderId is already present (no dual paint).
+    /// </summary>
+    private IEnumerable<CloudItemViewModel> BuildConfiguredLocalRootRows(
+        IReadOnlyCollection<Guid>? alreadyPresentIds = null)
     {
         var settings = _settingsService.LoadSettings();
-        var roots = QuickStoreLocalRoot.UnmappedRoots(
-            NotesRootSettings.ResolveRoots(settings),
-            SyncMappings.Select(m => m.LocalPath));
+        var roots = QuickStoreLocalRoot.ConfiguredRoots(NotesRootSettings.ResolveRoots(settings));
+        var present = alreadyPresentIds != null
+            ? new HashSet<Guid>(alreadyPresentIds)
+            : new HashSet<Guid>();
         foreach (var root in roots)
         {
+            if (NotesRootAlreadyRepresentedByMapping(root, present))
+                continue;
+
             var id = QuickStoreLocalRoot.RootId(root);
+            if (!present.Add(id))
+                continue;
             var name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             if (string.IsNullOrWhiteSpace(name))
                 name = root;
@@ -257,23 +279,36 @@ public partial class CloudViewModel
         }
     }
 
+    private bool NotesRootAlreadyRepresentedByMapping(string root, ISet<Guid> presentIds)
+    {
+        foreach (var m in SyncMappings)
+        {
+            if (m.CloudFolderId == Guid.Empty || !presentIds.Contains(m.CloudFolderId))
+                continue;
+            if (LocalPathCoverage.IsCoveredByAnyMappingRoot(root, new[] { m.LocalPath }))
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
-    /// AT-QSL1-2 / QSN1: surface unmapped NotesRootPaths on My Cloud listing (inject survives hydrate).
-    /// Hub match uses canonical My Cloud when known; else CFL1 omit / known CloudRoot so Soft Ready
-    /// disk paint before EnsureRoot still gets Notes (no await status).
+    /// AT-QSL1-2 / QSN1 / QSR1: surface all configured NotesRootPaths on My Cloud / browse hub listing.
+    /// Hub match uses canonical My Cloud when known; else CFL1 omit / BrowseHub / known CloudRoot.
     /// </summary>
     private void AppendUnmappedLocalRootRows(Guid folderId, List<CloudItemViewModel> fresh)
     {
         if (fresh == null)
             return;
 
-        var isMyCloudHub = _myCloudRootId != Guid.Empty
-            ? folderId == _myCloudRootId
-            : ShouldOmitFolderTreeBrowseParent(folderId) || _knownCloudRootIds.Contains(folderId);
-        if (!isMyCloudHub)
+        var isHub = QuickStoreLocalRoot.IsBrowseHubId(folderId)
+            || (_myCloudRootId != Guid.Empty
+                ? folderId == _myCloudRootId
+                : ShouldOmitFolderTreeBrowseParent(folderId) || _knownCloudRootIds.Contains(folderId));
+        if (!isHub)
             return;
 
-        var localRows = BuildUnmappedLocalRootRows().ToList();
+        var localRows = BuildConfiguredLocalRootRows(fresh.Select(i => i.Id).ToList()).ToList();
         if (localRows.Count == 0)
             return;
 
@@ -286,18 +321,18 @@ public partial class CloudViewModel
     }
 
     /// <summary>
-    /// AT-QSL1-2 / QSN1: stack unmapped local roots as depth-0 Folders siblings under My Cloud
-    /// so signed-in LastOpen ≠ My Cloud still shows Add-local entry points — including ASAP seed
-    /// before GetEntities (Notes-first; no await status).
+    /// QSR1 / QSN1: stack all configured Notes roots as depth-0 Folders siblings under My Cloud /
+    /// BrowseHub so LastOpen ≠ hub still shows every NotesRootPaths entry (Notes-first ASAP).
     /// </summary>
     private IReadOnlyList<CloudFolderTree.Node> MergeUnmappedLocalRootTreeNodes(
         Guid parentId,
         IReadOnlyList<CloudFolderTree.Node> folderKids)
     {
-        if (!ShouldOmitFolderTreeBrowseParent(parentId))
+        if (!ShouldOmitFolderTreeBrowseParent(parentId)
+            && !QuickStoreLocalRoot.IsBrowseHubId(parentId))
             return folderKids;
 
-        var localRows = BuildUnmappedLocalRootRows().ToList();
+        var localRows = BuildConfiguredLocalRootRows(folderKids.Select(n => n.Id).ToList()).ToList();
         if (localRows.Count == 0)
             return folderKids;
 

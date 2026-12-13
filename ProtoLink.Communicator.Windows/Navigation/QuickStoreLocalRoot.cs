@@ -5,7 +5,7 @@ using System.Text;
 namespace ProtoLink.Communicator.Windows.Navigation;
 
 /// <summary>
-/// QSL1: provisional UI ids for unmapped Quick store local-only roots (NotesRootPaths).
+/// QSL1 / QSR1: provisional UI ids for Quick store local-only roots (NotesRootPaths).
 /// Distinct from CML1 mapped provisional ids (0xC1) — no SyncMappings / no presence glyphs.
 /// </summary>
 public static class QuickStoreLocalRoot
@@ -14,6 +14,15 @@ public static class QuickStoreLocalRoot
     private const byte MarkerRoot = 0x01;
     private const byte MarkerChild = 0x02;
 
+    /// <summary>
+    /// QSR1: synthetic Folders browse hub when My Cloud is unset (unsigned / cold).
+    /// Omitted from paint like My Cloud — children are all configured Notes roots.
+    /// </summary>
+    public static readonly Guid BrowseHubId =
+        Guid.Parse("51510000-0000-4000-8000-00000000c752");
+
+    public static bool IsBrowseHubId(Guid id) => id == BrowseHubId;
+
     public static bool IsLocalRootId(Guid id) => HasMarker(id, MarkerRoot);
 
     public static bool IsLocalChildId(Guid id) => HasMarker(id, MarkerChild);
@@ -21,9 +30,9 @@ public static class QuickStoreLocalRoot
     public static bool IsLocalBrowseId(Guid id) => IsLocalRootId(id) || IsLocalChildId(id);
 
     /// <summary>
-    /// QSL1 browse ids are not Api entities — skip GetEntities listing/hydrate (same class as CML1 provisional).
+    /// QSL1 browse ids / QSR1 hub are not Api entities — skip GetEntities listing/hydrate.
     /// </summary>
-    public static bool ShouldSkipApiListing(Guid id) => IsLocalBrowseId(id);
+    public static bool ShouldSkipApiListing(Guid id) => IsLocalBrowseId(id) || IsBrowseHubId(id);
 
     /// <summary>Deterministic id for a NotesRootPaths entry (full normalized path).</summary>
     public static Guid RootId(string fullPath)
@@ -56,11 +65,10 @@ public static class QuickStoreLocalRoot
     }
 
     /// <summary>
-    /// Notes roots that are not covered by any SyncMappings LocalPath (Add ≠ Map).
+    /// QSR1: every configured NotesRootPaths entry (deduped, normalized) — paint as siblings
+    /// even when LastOpen/LastSelected is one of them. Mapping filter is separate (UnmappedRoots).
     /// </summary>
-    public static IReadOnlyList<string> UnmappedRoots(
-        IEnumerable<string> notesRoots,
-        IEnumerable<string?> mappingLocalRoots)
+    public static IReadOnlyList<string> ConfiguredRoots(IEnumerable<string> notesRoots)
     {
         var list = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -71,6 +79,22 @@ public static class QuickStoreLocalRoot
             var key = NormalizePathKey(full);
             if (key.Length == 0 || !seen.Add(key))
                 continue;
+            list.Add(full);
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// Notes roots that are not covered by any SyncMappings LocalPath (Add ≠ Map).
+    /// </summary>
+    public static IReadOnlyList<string> UnmappedRoots(
+        IEnumerable<string> notesRoots,
+        IEnumerable<string?> mappingLocalRoots)
+    {
+        var list = new List<string>();
+        foreach (var full in ConfiguredRoots(notesRoots))
+        {
             if (LocalPathCoverage.IsCoveredByAnyMappingRoot(full, mappingLocalRoots))
                 continue;
             list.Add(full);

@@ -45,6 +45,7 @@ public partial class CloudViewModel
     private bool ShouldOmitFolderTreeBrowseParent(Guid treeRoot)
     {
         if (treeRoot == Guid.Empty) return false;
+        if (QuickStoreLocalRoot.IsBrowseHubId(treeRoot)) return true;
         _folderTreeCodes.TryGetValue(treeRoot, out var code);
         if (treeRoot == _myCloudRootId) code = CloudEntityCodes.CloudRoot;
         var name = _folderTreeNames.GetValueOrDefault(treeRoot)
@@ -717,12 +718,35 @@ public partial class CloudViewModel
         if (priorKids != null)
             _folderTreeFolderCount = Math.Max(0, _folderTreeFolderCount - priorKids.Count);
 
+        // QSR1: synthetic browse hub — all configured Notes roots as stacked siblings (no Api).
+        if (QuickStoreLocalRoot.IsBrowseHubId(parentId))
+        {
+            var hubKids = BuildConfiguredLocalRootRows(priorKids?.Select(n => n.Id).ToList())
+                .Select(r => new CloudFolderTree.Node(r.Id, r.Name))
+                .ToList();
+            hubKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, hubKids).ToList();
+            foreach (var n in hubKids)
+            {
+                _folderTreeNames[n.Id] = n.Name;
+                _folderTreeCodes.TryAdd(n.Id, CloudEntityCodes.CloudFolder);
+            }
+
+            _folderTreeFolderCount += hubKids.Count(
+                n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
+            _folderTreeChildren[parentId] = hubKids;
+            _folderTreeLoaded.Add(parentId);
+            _folderTreeLoading.Remove(parentId);
+            _folderTreeLoading.Remove(CloudFolderTree.StartupLoadingPlaceholderId);
+            return;
+        }
+
         // QSL1: unmapped local-only root/child — disk folders only (no Api / no CML1 presence).
         if (QuickStoreLocalRoot.IsLocalBrowseId(parentId)
             || (_folderTreeLocalDirectory.ContainsKey(parentId)
                 && !IsFolderSynced(parentId)
                 && !CloudInteractiveListing.IsProvisionalLocalId(parentId)
                 && parentId != _myCloudRootId
+                && !QuickStoreLocalRoot.IsBrowseHubId(parentId)
                 && !_knownCloudRootIds.Contains(parentId)
                 && TryResolveLocalOnlyDirectory(parentId, out _, out _, out _)))
         {

@@ -106,10 +106,16 @@ public class ShellTabToolbarChromeTests
             "Template order must be top actions → content → bottom tabs");
 
         var bottomSlice = xaml[tabsIdx..];
-        // STP1: TabPanel may carry Grid.Row; still the items host in the bottom tabs panel.
+        // STP1/STR1: TabPanel + ShellTabStatusSlot same bottom panel; status to the right of tabs.
         Assert.Contains("IsItemsHost=\"True\"", bottomSlice, StringComparison.Ordinal);
         Assert.Contains("TabPanel", bottomSlice, StringComparison.Ordinal);
         Assert.Contains("ShellTabStatusSlot", bottomSlice, StringComparison.Ordinal);
+        var tabPanelIdx = bottomSlice.IndexOf("TabPanel", StringComparison.Ordinal);
+        var statusIdx = bottomSlice.IndexOf("ShellTabStatusSlot", StringComparison.Ordinal);
+        Assert.True(tabPanelIdx >= 0 && statusIdx > tabPanelIdx,
+            "STR1: TabPanel must precede ShellTabStatusSlot (status right of tabs, same row)");
+        Assert.Contains("Grid.Column=\"0\"", bottomSlice, StringComparison.Ordinal);
+        Assert.Contains("Grid.Column=\"1\"", bottomSlice, StringComparison.Ordinal);
         Assert.DoesNotContain("SettingsButtonInTemplate", bottomSlice, StringComparison.Ordinal);
         Assert.DoesNotContain("TabToolbarPanel", bottomSlice, StringComparison.Ordinal);
 

@@ -300,8 +300,10 @@
                 </Border>
             </Popup>
 
+            <!-- NER1: hide quiet Notes-ready / blank; busy statuses (Saved, error, …) still paint. -->
             <Border Grid.Row="4" Background="{DynamicResource StatusBarBackground}"
-                    BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0" Padding="16,8">
+                    BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0" Padding="16,8"
+                    Visibility="{Binding ShowStatusChrome, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <TextBlock Text="{Binding StatusText}" Foreground="{DynamicResource ForegroundMutedBrush}" FontSize="12"/>
             </Border>
         </Grid>

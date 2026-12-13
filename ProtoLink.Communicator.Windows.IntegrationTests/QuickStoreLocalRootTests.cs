@@ -40,6 +40,32 @@ public class QuickStoreLocalRootTests
     }
 
     [Fact]
+    public void ConfiguredRoots_Qsr1_Includes_Mapped_And_Unmapped()
+    {
+        var roots = new[] { @"C:\LocalA", @"C:\LocalB\Nested", @"C:\LocalA\" };
+        var configured = QuickStoreLocalRoot.ConfiguredRoots(roots);
+        Assert.Equal(2, configured.Count);
+        Assert.Contains(configured, r => r.Contains("LocalA", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(configured, r => r.Contains("LocalB", StringComparison.OrdinalIgnoreCase));
+        Assert.True(QuickStoreLocalRoot.IsBrowseHubId(QuickStoreLocalRoot.BrowseHubId));
+        Assert.True(QuickStoreLocalRoot.ShouldSkipApiListing(QuickStoreLocalRoot.BrowseHubId));
+    }
+
+    [Fact]
+    public void ExpandSetForCollapsedFirstPaint_Qse1_OnlyBrowseHub()
+    {
+        var hub = QuickStoreLocalRoot.BrowseHubId;
+        var nested = Guid.NewGuid();
+        var set = CloudFolderTree.ExpandSetForCollapsedFirstPaint(hub);
+        Assert.Single(set);
+        Assert.Contains(hub, set);
+        Assert.DoesNotContain(nested, set);
+        var refresh = CloudFolderTree.ExpandSetForRefresh(null, hub, new[] { hub, nested });
+        Assert.Single(refresh);
+        Assert.Contains(hub, refresh);
+    }
+
+    [Fact]
     public void MapLocalFolderCta_AddLocal_Allows_Unsigned()
     {
         Assert.True(MapLocalFolderCta.ShouldShowAddLocal(showSharedBrowseOnlyHint: false));

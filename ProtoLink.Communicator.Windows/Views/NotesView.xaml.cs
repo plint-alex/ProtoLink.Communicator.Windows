@@ -955,8 +955,9 @@ public partial class NotesView : System.Windows.Controls.UserControl
 
             WireWebViewEvents();
             _notesWebViewReady = true;
-            if (_vm != null)
-                _vm.StatusText = "Notes editor ready";
+            // NER1: never paint quiet Notes-ready chrome — Notes are always local-ready offline.
+            if (_vm != null && NotesQuietReadyStatus.IsQuiet(_vm.StatusText))
+                _vm.StatusText = "";
 
             if (_vm?.CurrentPagePath != null && Directory.Exists(_vm.CurrentPagePath))
                 await NavigateToAsync(_vm.CurrentPagePath);
@@ -1172,17 +1173,14 @@ public partial class NotesView : System.Windows.Controls.UserControl
         }
 
         // First paint or root set changed — rebuild; respect remembered expansion.
+        // QSE1: do not auto-expand roots on cold first paint (collapsed until user expands).
+        // Soft: keep live / user-driven remembered expands across refresh.
         var live = CollectExpandedPaths();
         if (live.Count > 0)
         {
             _rememberedExpandedPaths.Clear();
             foreach (var p in live)
                 _rememberedExpandedPaths.Add(p);
-        }
-        else if (_rememberedExpandedPaths.Count == 0)
-        {
-            foreach (var rootVm in _vm.TreeRoots)
-                _rememberedExpandedPaths.Add(NormalizePathKey(rootVm.Item.FullPath));
         }
 
         var rootItems = _vm.TreeRoots
@@ -1486,8 +1484,8 @@ public partial class NotesView : System.Windows.Controls.UserControl
         var path = _vm?.CurrentPagePath;
         if (string.IsNullOrEmpty(path)) return;
 
-        // Keep the open page visible after refresh: expand ancestors, then select.
-        EnsureAncestorsExpanded(path);
+        // QSE1: do not force-expand into last-open nested folder.
+        // Soft: only expand ancestors the user already expanded (E9 persist).
         ExpandRememberedAncestorsForPath(path);
 
         var targetKey = NormalizePathKey(path);

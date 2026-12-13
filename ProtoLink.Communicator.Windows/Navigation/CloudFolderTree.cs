@@ -287,11 +287,24 @@ public static class CloudFolderTree
         string? treeRootName = null)
     {
         if (treeRootId == Guid.Empty) return false;
+        // QSR1: synthetic Quick store hub (unsigned / no My Cloud yet).
+        if (QuickStoreLocalRoot.IsBrowseHubId(treeRootId)) return true;
         if (myCloudRootId != Guid.Empty && treeRootId == myCloudRootId) return true;
         if (treeRootIsCloudRoot) return true;
         if (knownCloudRootIds != null && knownCloudRootIds.Contains(treeRootId)) return true;
         // CFL1: Soft Ready / listing-disk open labels the browse parent "My Cloud" before ApplyCanonical.
         return IsMyCloudDisplayLabel(treeRootName);
+    }
+
+    /// <summary>
+    /// QSE1: first paint / new-root expand set — only the browse hub (so kids can load).
+    /// Stacked depth-0 roots stay collapsed until the user expands (E9 persist keeps later expands).
+    /// </summary>
+    public static HashSet<Guid> ExpandSetForCollapsedFirstPaint(Guid treeRootId)
+    {
+        if (treeRootId == Guid.Empty)
+            return new HashSet<Guid>();
+        return new HashSet<Guid> { treeRootId };
     }
 
     /// <summary>EN/RU My Cloud labels used when canonical root id is still unresolved (CBR1/CIT1/CFL1).</summary>
@@ -397,8 +410,8 @@ public static class CloudFolderTree
     }
 
     /// <summary>
-    /// Mid-session listing refresh: keep prior expands when the tree root is unchanged.
-    /// First paint / new root → only the new root (E9b collapse-from-start).
+    /// Mid-session listing refresh: keep prior expands when the tree root is unchanged (E9 persist).
+    /// First paint / new root → QSE1 collapsed-first: only the browse hub (stacked roots stay collapsed).
     /// </summary>
     public static HashSet<Guid> ExpandSetForRefresh(
         Guid? previousRootId,
@@ -415,7 +428,7 @@ public static class CloudFolderTree
             return kept;
         }
 
-        return new HashSet<Guid> { newRootId };
+        return ExpandSetForCollapsedFirstPaint(newRootId);
     }
 
     /// <summary>

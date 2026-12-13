@@ -1920,10 +1920,9 @@ public partial class CloudViewModel : ViewModelBase
     internal static bool ComputeShowNetworkBanner(bool networkBannerFlag, string? statusText) =>
         networkBannerFlag && !IsForceProgressStatus(statusText);
 
-    /// <summary>Quiet Ready / blank — CSB3 collapses the status strip and never paints Ready.</summary>
+    /// <summary>Quiet Ready / blank / Notes-ready — CSB3/NER1 collapses status and never paints Ready.</summary>
     internal static bool IsQuietReadyStatus(string? statusText) =>
-        string.IsNullOrWhiteSpace(statusText)
-        || string.Equals(statusText.Trim(), "Ready", StringComparison.OrdinalIgnoreCase);
+        NotesQuietReadyStatus.IsQuiet(statusText);
 
     /// <summary>
     /// CSB3/STP1 shell status slot: busy/honest statuses paint; quiet Ready collapses (CSB3).

@@ -220,7 +220,20 @@ public partial class NotesViewModel : ViewModelBase
         string.IsNullOrEmpty(_currentPagePath) ? "Select a note" : Path.GetFileName(_currentPagePath);
     public bool HasOpenPage => !string.IsNullOrEmpty(_currentPagePath);
     public string? UiLanguage => _settingsService.LoadSettings().UiLanguage;
-    public string StatusText { get => _statusText; set { _statusText = value; OnPropertyChanged(); } }
+    public string StatusText
+    {
+        get => _statusText;
+        set
+        {
+            // NER1: never keep quiet Notes-ready chrome in the status bar.
+            _statusText = NotesQuietReadyStatus.IsQuiet(value) ? "" : (value ?? "");
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ShowStatusChrome));
+        }
+    }
+
+    /// <summary>NER1: hide Notes status bar when idle/Ready (Notes always local-ready offline).</summary>
+    public bool ShowStatusChrome => !NotesQuietReadyStatus.IsQuiet(_statusText);
     public ICommand NewFolderCommand { get; }
     public ICommand CreateFirstNoteCommand { get; }
     public ICommand ChooseNotesRootCommand { get; }
