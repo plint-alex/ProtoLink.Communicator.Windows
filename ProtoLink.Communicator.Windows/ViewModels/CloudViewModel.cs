@@ -455,13 +455,20 @@ public partial class CloudViewModel : ViewModelBase
         || CloudExplorerColumnLayout.ShouldShowBackToTree(IsCompactLayout, CompactBrowsePanel, ShowFolderTree)
         || (_history.CanGoBack && !IsOnCompactTreePanel);
     public bool ShowBack => CanGoBack;
-    /// <summary>List toolbar ← on compact contents (EntityHeader carries Back when entity pane is up).</summary>
+    /// <summary>List toolbar ← on compact contents (E9h; CFC1 EntityHeader removed).</summary>
     public bool ShowCompactListBack => IsCompactLayout && CanGoBack && ShowListPane;
 
-    /// <summary>CIT1: omit My Cloud at private Cloud root; nested / SWM / SBM / Recent keep names.</summary>
+    /// <summary>CFC1/QSC1: show list chrome only when Back or a real folder title is present.</summary>
+    public bool ShowListChrome =>
+        ShowCompactListBack || !string.IsNullOrWhiteSpace(HeaderTitle);
+
+    /// <summary>
+    /// QSC1/CIT1: never paint product word Cloud as Quick store top title; omit when no entity / My Cloud root.
+    /// Nested / SWM / SBM / Recent keep names.
+    /// </summary>
     public string HeaderTitle =>
         CurrentEntity is null
-            ? ShareSheetStrings.CloudHub(_settingsService.LoadSettings().UiLanguage)
+            ? string.Empty
             : CloudFolderNavigation.ForEntityHeaderTitle(
                 CurrentEntity.Id,
                 CurrentEntity.Name,
@@ -620,6 +627,7 @@ public partial class CloudViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(ShowBack));
         OnPropertyChanged(nameof(ShowCompactListBack));
+        OnPropertyChanged(nameof(ShowListChrome));
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -645,6 +653,7 @@ public partial class CloudViewModel : ViewModelBase
     private void NotifyHeaderAndInfoChanged()
     {
         OnPropertyChanged(nameof(HeaderTitle));
+        OnPropertyChanged(nameof(ShowListChrome));
         OnPropertyChanged(nameof(HeaderSubtitle));
         OnPropertyChanged(nameof(HeaderTypeGlyph));
         OnPropertyChanged(nameof(CanNavigateParent));

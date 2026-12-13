@@ -57,4 +57,30 @@ public class ShellTabToolbarChromeTests
         Assert.False(ShellTabToolbarChrome.IsWiredPermanentAction("upload"));
         Assert.False(ShellTabToolbarChrome.IsCloudChromeAction(ShellTabToolbarChrome.NotesAddRootActionId));
     }
+
+    [Fact]
+    public void MainWindow_ShellTabs_LiveAtBottom_Wtb1()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? xamlPath = null;
+        while (dir != null)
+        {
+            var candidate = Path.Combine(dir.FullName, "ProtoLink.Communicator.Windows", "MainWindow.xaml");
+            if (File.Exists(candidate))
+            {
+                xamlPath = candidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(xamlPath);
+        var xaml = File.ReadAllText(xamlPath!);
+        Assert.Contains("AutomationProperties.Name=\"Shell bottom tabs\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("WTB1", xaml, StringComparison.Ordinal);
+        var contentIdx = xaml.IndexOf("PART_SelectedContentHost", StringComparison.Ordinal);
+        var tabsIdx = xaml.IndexOf("Shell bottom tabs", StringComparison.Ordinal);
+        Assert.True(contentIdx >= 0 && tabsIdx > contentIdx, "Content host must precede bottom tab strip in template");
+        Assert.Contains("Grid.Row=\"0\" ContentSource=\"SelectedContent\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Grid.Row=\"1\" Background=\"{DynamicResource ToolbarBackground}\"", xaml, StringComparison.Ordinal);
+    }
 }

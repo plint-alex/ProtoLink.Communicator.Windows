@@ -467,43 +467,6 @@ public partial class CloudView : System.Windows.Controls.UserControl
         _pdfWebViewReady = PdfPreviewWebView.CoreWebView2 != null;
     }
 
-    /// <summary>
-    /// QSB1/CIP2: E9f Locations (SWM / SBM / Recent) open from list-chrome ⋮ — not EntityHeader / path strip.
-    /// Folder/file actions stay on list + Folders-tree context menus.
-    /// </summary>
-    private void OnLocationsMenuClick(object sender, RoutedEventArgs e)
-    {
-        if (_vm == null || LocationsMenuButton is null)
-            return;
-
-        var menu = new ContextMenu();
-        var swmItem = new MenuItem
-        {
-            Header = _vm.OpenSharedWithMeLabel,
-            Command = _vm.OpenSharedWithMeCommand
-        };
-        AutomationProperties.SetName(swmItem, "CloudLocationsSharedWithMe");
-        menu.Items.Add(swmItem);
-        var sbmItem = new MenuItem
-        {
-            Header = _vm.OpenSharedByMeLabel,
-            Command = _vm.OpenSharedByMeCommand
-        };
-        AutomationProperties.SetName(sbmItem, "CloudLocationsSharedByMe");
-        menu.Items.Add(sbmItem);
-        var recentItem = new MenuItem
-        {
-            Header = _vm.OpenRecentLabel,
-            Command = _vm.OpenRecentCommand
-        };
-        AutomationProperties.SetName(recentItem, "CloudLocationsRecent");
-        menu.Items.Add(recentItem);
-
-        menu.PlacementTarget = LocationsMenuButton;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-        menu.IsOpen = true;
-    }
-
     private void OnListScrollRestoreRequested(double offset)
     {
         Dispatcher.BeginInvoke(

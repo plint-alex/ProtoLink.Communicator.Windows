@@ -41,9 +41,10 @@ public class CloudPathStripTests
         Assert.DoesNotContain("NavigateToBreadcrumbCommand", xaml, StringComparison.Ordinal);
 
         Assert.Contains("AutomationProperties.Name=\"Cloud list chrome\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"Cloud Locations\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Cloud Locations\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Cloud current folder title\"", xaml, StringComparison.Ordinal);
         Assert.Contains("ShowCompactListBack", xaml, StringComparison.Ordinal);
+        Assert.Contains("ShowListChrome", xaml, StringComparison.Ordinal);
         Assert.Contains("BackCommand", xaml, StringComparison.Ordinal);
 
         var listPane = Regex.Match(
@@ -52,7 +53,7 @@ public class CloudPathStripTests
             RegexOptions.Singleline);
         Assert.True(listPane.Success, "ListPane region missing");
         Assert.Contains("Cloud list chrome", listPane.Value, StringComparison.Ordinal);
-        Assert.Contains("Cloud Locations", listPane.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("Cloud Locations", listPane.Value, StringComparison.Ordinal);
         Assert.DoesNotContain("Cloud path strip", listPane.Value, StringComparison.Ordinal);
         Assert.DoesNotContain("NavigateParentCommand", listPane.Value, StringComparison.Ordinal);
         Assert.DoesNotContain("CloudStatusStrip", listPane.Value, StringComparison.Ordinal);
@@ -64,15 +65,16 @@ public class CloudPathStripTests
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         var chrome = Regex.Match(
             xaml,
-            @"AutomationProperties\.Name=""Cloud list chrome"">(.*?)</Border>\s*<!-- Listing",
+            @"AutomationProperties\.Name=""Cloud list chrome""(?<block>.*?)</Border>\s*<!-- Listing",
             RegexOptions.Singleline);
         Assert.True(chrome.Success, "Cloud list chrome missing");
-        var body = chrome.Groups[1].Value;
+        var body = chrome.Groups["block"].Value;
         Assert.Contains("ShowCompactListBack", body, StringComparison.Ordinal);
         Assert.Contains("Command=\"{Binding BackCommand}\"", body, StringComparison.Ordinal);
-        Assert.Contains("Cloud Locations", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Cloud Locations", body, StringComparison.Ordinal);
         Assert.DoesNotContain("NavigateParentCommand", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AutomationProperties.Name=\"Up\"", body, StringComparison.Ordinal);
+        Assert.Contains("ShowListChrome", body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -267,5 +269,18 @@ public class CloudPathStripTests
         Assert.Contains("ForEntityHeaderTitle", vm, StringComparison.Ordinal);
         Assert.Contains("_myCloudRootId", vm, StringComparison.Ordinal);
         Assert.Contains("CIT1", vm, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CloudViewModel_HeaderTitle_Omits_CloudHub_Fallback_Qsc1()
+    {
+        var vm = ReadUnder("ProtoLink.Communicator.Windows", "ViewModels", "CloudViewModel.cs");
+        var prop = Regex.Match(
+            vm,
+            @"public string HeaderTitle =>(?<body>.*?);",
+            RegexOptions.Singleline);
+        Assert.True(prop.Success, "HeaderTitle property missing");
+        Assert.Contains("string.Empty", prop.Groups["body"].Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("CloudHub", prop.Groups["body"].Value, StringComparison.Ordinal);
     }
 }

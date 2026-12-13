@@ -4,7 +4,8 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// CIP2 — Cloud Entity/info pane is facts-only (no nav/actions). Locations on list chrome; actions on list/tree menus.
+/// CIP2 / CFC1 / QSC1 — Cloud Entity/info pane is facts-only (no nav/actions / no header title line).
+/// Locations chrome deleted; list chrome keeps E9h Back + optional folder title (never product word Cloud).
 /// </summary>
 [Trait("Category", "Offline")]
 public class CloudCompactInfoPanelTests
@@ -47,19 +48,18 @@ public class CloudCompactInfoPanelTests
         Assert.DoesNotContain("ForceUploadCurrentMappingCommand", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("ForceDownloadCurrentMappingCommand", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("UnmapCurrentFolderCommand", xaml, StringComparison.Ordinal);
-        Assert.Contains("ShowShare=\"False\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("ShowCopyLink=\"False\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("controls:EntityHeader", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Entity id\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Synced mapping path\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Shared folder browse-only hint", xaml, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CloudView_EntityPane_IsFactsOnly_NoNav_NoActions()
+    public void CloudView_EntityPane_IsFactsOnly_NoNav_NoActions_NoHeaderTitleLine_Cfc1()
     {
         var entity = EntityPaneXaml(ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml"));
-        Assert.Contains("ShowBack=\"False\"", entity, StringComparison.Ordinal);
-        Assert.Contains("ShowMoreMenu=\"False\"", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("controls:EntityHeader", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("Title=\"{Binding HeaderTitle}\"", entity, StringComparison.Ordinal);
         Assert.DoesNotContain("NavigateParentCommand=", entity, StringComparison.Ordinal);
         Assert.DoesNotContain("BackCommand=", entity, StringComparison.Ordinal);
         Assert.DoesNotContain("OpenExternallyCommand", entity, StringComparison.Ordinal);
@@ -69,54 +69,51 @@ public class CloudCompactInfoPanelTests
         Assert.Contains("ShowPreviewImage", entity, StringComparison.Ordinal);
         Assert.Contains("ShowPreviewText", entity, StringComparison.Ordinal);
         Assert.Contains("ShowPreviewPdf", entity, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Entity subtitle\"", entity, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CloudView_ListChrome_Hosts_Locations_And_TreeHasContextMenu()
+    public void CloudView_ListChrome_HasNo_Locations_Cfc1_Qsc1()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         Assert.Contains("AutomationProperties.Name=\"Cloud list chrome\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"Cloud Locations\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Click=\"OnLocationsMenuClick\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Cloud Locations\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Click=\"OnLocationsMenuClick\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("LocationsMenuButton", xaml, StringComparison.Ordinal);
         Assert.Contains("ContextMenuOpening=\"OnFolderTreeContextMenuOpening\"", xaml, StringComparison.Ordinal);
         Assert.Contains("PreviewMouseRightButtonDown=\"OnFolderTreePreviewRightDown\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("AutomationProperties.Name=\"Cloud path strip\"", xaml, StringComparison.Ordinal);
 
         var cs = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml.cs");
-        Assert.Contains("OnLocationsMenuClick", cs, StringComparison.Ordinal);
-        Assert.Contains("CloudLocationsSharedWithMe", cs, StringComparison.Ordinal);
-        Assert.Contains("CloudLocationsSharedByMe", cs, StringComparison.Ordinal);
-        Assert.Contains("CloudLocationsRecent", cs, StringComparison.Ordinal);
+        Assert.DoesNotContain("OnLocationsMenuClick", cs, StringComparison.Ordinal);
+        Assert.DoesNotContain("CloudLocationsSharedWithMe", cs, StringComparison.Ordinal);
+        Assert.DoesNotContain("CloudLocationsSharedByMe", cs, StringComparison.Ordinal);
+        Assert.DoesNotContain("CloudLocationsRecent", cs, StringComparison.Ordinal);
         Assert.Contains("OnFolderTreeContextMenuOpening", cs, StringComparison.Ordinal);
         Assert.Contains("CreateItemContextMenu", cs, StringComparison.Ordinal);
         Assert.DoesNotContain("RebuildEntityMoreMenu", cs, StringComparison.Ordinal);
 
-        var rebuild = Regex.Match(
-            cs,
-            @"private void OnLocationsMenuClick\(object sender, RoutedEventArgs e\)\s*\{(?<body>.*?)\n    \}",
-            RegexOptions.Singleline);
-        Assert.True(rebuild.Success, "OnLocationsMenuClick missing");
-        var body = rebuild.Groups["body"].Value;
-        Assert.DoesNotContain("Header = \"Share…\"", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("Header = \"Delete\"", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("Header = \"Sync\"", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("DownloadCurrentCommand", body, StringComparison.Ordinal);
-        Assert.Contains("CloudLocationsSharedWithMe", body, StringComparison.Ordinal);
+        var leave = ReadUnder("ProtoLink.Communicator.Windows", "ViewModels", "CloudViewModel.Leave.cs");
+        Assert.DoesNotContain("OpenSharedWithMeCommand", leave, StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenSharedByMeCommand", leave, StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenRecentCommand", leave, StringComparison.Ordinal);
+        Assert.Contains("NavigateToSharedWithMeListingAsync", leave, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CloudView_ListChrome_Keeps_E9h_Back_Without_Path_Up_Qsb1()
+    public void CloudView_ListChrome_Keeps_E9h_Back_Without_Path_Up_Or_Locations_Qsb1_Cfc1()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         var chrome = Regex.Match(
             xaml,
-            @"AutomationProperties\.Name=""Cloud list chrome"">(.*?)</Border>\s*<!-- Listing",
+            @"AutomationProperties\.Name=""Cloud list chrome""(?<block>.*?)</Border>\s*<!-- Listing",
             RegexOptions.Singleline);
         Assert.True(chrome.Success, "Cloud list chrome missing");
-        var body = chrome.Groups[1].Value;
+        var body = chrome.Groups["block"].Value;
         Assert.DoesNotContain("NavigateParentCommand", body, StringComparison.Ordinal);
         Assert.Contains("ShowCompactListBack", body, StringComparison.Ordinal);
-        Assert.Contains("Cloud Locations", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Cloud Locations", body, StringComparison.Ordinal);
+        Assert.Contains("ShowListChrome", body, StringComparison.Ordinal);
     }
 
     /// <summary>CIP3 — Entity/info HeaderSubtitle omits parent lineage; share captions remain.</summary>
@@ -138,10 +135,29 @@ public class CloudCompactInfoPanelTests
     }
 
     [Fact]
-    public void CloudView_EntityHeader_Still_Binds_HeaderSubtitle_FactsOnly()
+    public void CloudViewModel_HeaderTitle_NeverFallsBackToCloudHub_Qsc1()
     {
-        var entity = EntityPaneXaml(ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml"));
-        Assert.Contains("Subtitle=\"{Binding HeaderSubtitle}\"", entity, StringComparison.Ordinal);
-        Assert.DoesNotContain("NavigateParentCommand=", entity, StringComparison.Ordinal);
+        var vm = ReadUnder("ProtoLink.Communicator.Windows", "ViewModels", "CloudViewModel.cs");
+        var prop = Regex.Match(
+            vm,
+            @"public string HeaderTitle =>(?<body>.*?);",
+            RegexOptions.Singleline);
+        Assert.True(prop.Success, "HeaderTitle property missing");
+        var body = prop.Groups["body"].Value;
+        Assert.Contains("string.Empty", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("CloudHub", body, StringComparison.Ordinal);
+        Assert.Contains("ForEntityHeaderTitle", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EntityHeader_Still_Exists_For_Notes_Only_Cfc1()
+    {
+        // CFC1 removes Cloud EntityHeader usage; Notes still owns the shared control.
+        var controls = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Controls");
+        Assert.True(File.Exists(Path.Combine(controls, "EntityHeader.xaml")));
+        var notes = ReadUnder("ProtoLink.Communicator.Windows", "Views", "NotesView.xaml");
+        Assert.Contains("controls:EntityHeader", notes, StringComparison.Ordinal);
+        var cloud = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
+        Assert.DoesNotContain("controls:EntityHeader", cloud, StringComparison.Ordinal);
     }
 }

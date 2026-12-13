@@ -3,7 +3,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-             xmlns:controls="clr-namespace:ProtoLink.Communicator.Windows.Controls"
              xmlns:views="clr-namespace:ProtoLink.Communicator.Windows.Views"
              xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
              mc:Ignorable="d" d:DesignHeight="450" d:DesignWidth="800"
@@ -164,11 +163,12 @@
                 </Grid.RowDefinitions>
 
                 <!-- QSB1: list chrome only — no CNT1 crumbs/Up. Path nav = Folders tree.
-                     E9h Back stays (history ≠ path Up). Optional non-clickable title (CIT1).
-                     CIP2: E9f Locations ⋮ on list overflow (not EntityHeader). CARG1 gear unchanged. -->
+                     E9h Back stays (history ≠ path Up). CFC1/QSC1: no Locations ⋮; no product word Cloud
+                     as title (folder names OK; chrome collapses when Back+title both empty). -->
                 <Border Grid.Row="0" Background="{DynamicResource ToolbarBackground}"
                         BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6"
-                        AutomationProperties.Name="Cloud list chrome">
+                        AutomationProperties.Name="Cloud list chrome"
+                        Visibility="{Binding ShowListChrome, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <DockPanel LastChildFill="True">
                         <Button DockPanel.Dock="Left" Content="←" Width="36" Height="32" FontSize="16" Margin="0,0,4,0"
                                 VerticalAlignment="Center"
@@ -177,18 +177,12 @@
                                 ToolTip="Back to Folders (Alt+←)"
                                 AutomationProperties.Name="Back"
                                 Visibility="{Binding ShowCompactListBack, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                        <Button x:Name="LocationsMenuButton" DockPanel.Dock="Right"
-                                Content="⋮" Width="36" Height="32" FontSize="16" Margin="8,0,0,0"
-                                VerticalAlignment="Center"
-                                Style="{DynamicResource GhostButton}"
-                                ToolTip="Locations"
-                                AutomationProperties.Name="Cloud Locations"
-                                Click="OnLocationsMenuClick"/>
                         <TextBlock Text="{Binding HeaderTitle}" FontSize="13" FontWeight="SemiBold"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource ForegroundBrush}"
                                    IsHitTestVisible="False"
-                                   AutomationProperties.Name="Cloud current folder title"/>
+                                   AutomationProperties.Name="Cloud current folder title"
+                                   Visibility="{Binding HeaderTitle, Converter={StaticResource StringToVisibilityConverter}}"/>
                     </DockPanel>
                 </Border>
 
@@ -360,23 +354,13 @@
                   Visibility="{Binding ShowEntityPane, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <!-- CIP2: Entity/info header is facts-only (title/subtitle/glyph). No Back / Locations ⋮ / Share / Copy.
-                     QSB1: path nav = Folders tree; E9h Back + Locations ⋮ on list chrome; actions on context menus. -->
-                <controls:EntityHeader x:Name="EntityHeaderControl" Grid.Row="0"
-                                       Title="{Binding HeaderTitle}"
-                                       Subtitle="{Binding HeaderSubtitle}"
-                                       TypeGlyph="{Binding HeaderTypeGlyph}"
-                                       ShowBack="False"
-                                       ShowShare="False"
-                                       ShowCopyLink="False"
-                                       ShowMoreMenu="False"/>
+                <!-- CFC1: no Entity/info top header title line (EntityHeader removed). CIP2 facts body below. -->
 
                 <!-- CMS1 CIP2: sync status for folder or file (facts only — no Cancel/Retry here). -->
-                <StackPanel Grid.Row="1" Margin="20,8,20,0"
+                <StackPanel Grid.Row="0" Margin="20,8,20,0"
                             Visibility="{Binding HasCurrentEntitySyncStatus, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <TextBlock Text="Sync" FontSize="12"
                                Foreground="{DynamicResource ForegroundMutedBrush}"/>
@@ -385,10 +369,15 @@
                                AutomationProperties.Name="Entity sync status"/>
                 </StackPanel>
 
-                <!-- Folder facts (CIP1/CIP2: no Info heading / action chrome) -->
-                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="20,16"
+                <!-- Folder facts (CIP1/CIP2: no Info heading / action chrome; CFC1 no header title line) -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,16"
                               Visibility="{Binding IsFolderOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <StackPanel MaxWidth="520" HorizontalAlignment="Left">
+                        <!-- CIP3: share-root captions as facts (no parent lineage). -->
+                        <TextBlock Text="{Binding HeaderSubtitle}" FontSize="13" Margin="0,0,0,8"
+                                   Foreground="{DynamicResource ForegroundMutedBrush}"
+                                   AutomationProperties.Name="Entity subtitle"
+                                   Visibility="{Binding HeaderSubtitle, Converter={StaticResource StringToVisibilityConverter}}"/>
                         <TextBlock Text="{Binding ListedChildCountText}" FontSize="13" Margin="0,0,0,8"
                                    Foreground="{DynamicResource ForegroundMutedBrush}"/>
                         <TextBlock Text="{Binding FolderSizeSummary, StringFormat=Size: {0}}" FontSize="13" Margin="0,0,0,8"
@@ -429,7 +418,7 @@
                 </ScrollViewer>
 
                 <!-- File preview (image / text / PDF / other) -->
-                <Grid Grid.Row="2"
+                <Grid Grid.Row="1"
                       Visibility="{Binding IsFileOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <TextBlock Text="Loading preview…" HorizontalAlignment="Center" VerticalAlignment="Center"
                                Foreground="{DynamicResource ForegroundMutedBrush}" FontSize="13"
@@ -479,6 +468,7 @@
                         Visibility="{Binding ShareSheet.IsOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <views:ShareSheetView DataContext="{Binding ShareSheet}"/>
                 </Border>
+                <!-- CFC1 note: EntityHeader chrome deleted; ShareSheet still overlays facts/preview rows. -->
             </Grid>
 
             <!-- CSB2: Offline / status banners (UX Pattern 5) full-width under MainColumn
