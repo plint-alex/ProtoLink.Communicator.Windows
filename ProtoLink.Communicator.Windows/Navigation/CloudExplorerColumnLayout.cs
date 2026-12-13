@@ -71,7 +71,28 @@ public static class CloudExplorerColumnLayout
         return panel == CompactPanel.Contents;
     }
 
-    /// <summary>AT-CE26: visible Back → tree when narrow contents with a Folders tree.</summary>
+    /// <summary>AT-CE26 / HBT1: visible Back → tree when narrow contents with a Folders tree (tree off-screen).</summary>
     public static bool ShouldShowBackToTree(bool isCompactLayout, CompactPanel panel, bool showFolderTree)
         => isCompactLayout && showFolderTree && panel == CompactPanel.Contents;
+
+    /// <summary>
+    /// HBT1 / AT-HBT1: ← chrome may paint only when the Folders tree panel is <strong>not</strong> painted.
+    /// Wide two-pane and narrow panel=tree keep Back hidden; narrow contents (tree off-screen) may show it.
+    /// </summary>
+    public static bool MayPaintBackChrome(bool isCompactLayout, CompactPanel panel, bool showFolderTree)
+        => !ShouldShowTreePanel(isCompactLayout, panel, showFolderTree);
+
+    /// <summary>
+    /// HBT1 list-chrome ←: compact contents list + CanGoBack + tree panel not painted.
+    /// </summary>
+    public static bool ShouldShowCompactListBack(
+        bool isCompactLayout,
+        CompactPanel panel,
+        bool showFolderTree,
+        bool canGoBack,
+        bool showListPane)
+        => isCompactLayout
+           && showListPane
+           && canGoBack
+           && MayPaintBackChrome(isCompactLayout, panel, showFolderTree);
 }

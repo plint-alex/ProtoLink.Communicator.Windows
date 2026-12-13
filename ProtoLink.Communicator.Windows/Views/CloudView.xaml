@@ -162,8 +162,9 @@
                 </Grid.RowDefinitions>
 
                 <!-- QSB1: list chrome only — no CNT1 crumbs/Up. Path nav = Folders tree.
-                     E9h Back stays (history ≠ path Up). CFC1/QSC1: no Locations ⋮; no product word Cloud
-                     as title (folder names OK; chrome collapses when Back+title both empty). -->
+                     HBT1/E9h: ← only when Folders tree off-screen (narrow contents); never co-paint with tree.
+                     CFC1/QSC1: no Locations ⋮; no product word Cloud as title (folder names OK;
+                     chrome collapses when Back+title both empty). -->
                 <Border Grid.Row="0" Background="{DynamicResource ToolbarBackground}"
                         BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6"
                         AutomationProperties.Name="Cloud list chrome"

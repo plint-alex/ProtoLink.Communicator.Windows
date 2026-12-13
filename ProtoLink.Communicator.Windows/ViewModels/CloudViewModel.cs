@@ -454,8 +454,10 @@ public partial class CloudViewModel : ViewModelBase
         || CloudExplorerColumnLayout.ShouldShowBackToTree(IsCompactLayout, CompactBrowsePanel, ShowFolderTree)
         || (_history.CanGoBack && !IsOnCompactTreePanel);
     public bool ShowBack => CanGoBack;
-    /// <summary>List toolbar ← on compact contents (E9h; CFC1 EntityHeader removed).</summary>
-    public bool ShowCompactListBack => IsCompactLayout && CanGoBack && ShowListPane;
+    /// <summary>List toolbar ← on compact contents (E9h/HBT1; CFC1 EntityHeader removed). Never co-paint with Folders tree.</summary>
+    public bool ShowCompactListBack =>
+        CloudExplorerColumnLayout.ShouldShowCompactListBack(
+            IsCompactLayout, CompactBrowsePanel, ShowFolderTree, CanGoBack, ShowListPane);
 
     /// <summary>CFC1/QSC1: show list chrome only when Back or a real folder title is present.</summary>
     public bool ShowListChrome =>

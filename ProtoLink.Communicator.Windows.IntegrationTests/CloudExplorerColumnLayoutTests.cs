@@ -103,4 +103,40 @@ public class CloudExplorerColumnLayoutTests
         Assert.False(CloudExplorerColumnLayout.ShouldShowBackToTree(
             true, CloudExplorerColumnLayout.CompactPanel.Contents, false));
     }
+
+    [Fact]
+    public void Hbt1_MayPaintBackChrome_HiddenWhenTreePanelVisible()
+    {
+        var tree = CloudExplorerColumnLayout.CompactPanel.Tree;
+        var contents = CloudExplorerColumnLayout.CompactPanel.Contents;
+
+        // Wide + tree rows ⇒ tree painted ⇒ Back chrome hidden.
+        Assert.False(CloudExplorerColumnLayout.MayPaintBackChrome(false, tree, true));
+        Assert.False(CloudExplorerColumnLayout.MayPaintBackChrome(false, contents, true));
+        // Narrow tree panel ⇒ Back hidden.
+        Assert.False(CloudExplorerColumnLayout.MayPaintBackChrome(true, tree, true));
+        // Narrow contents (tree off-screen) ⇒ Back may paint.
+        Assert.True(CloudExplorerColumnLayout.MayPaintBackChrome(true, contents, true));
+        // Empty tree ⇒ tree not painted ⇒ may paint (history Back / no co-visible tree).
+        Assert.True(CloudExplorerColumnLayout.MayPaintBackChrome(true, tree, false));
+        Assert.True(CloudExplorerColumnLayout.MayPaintBackChrome(false, tree, false));
+    }
+
+    [Fact]
+    public void Hbt1_ShowCompactListBack_RequiresTreeOffScreen()
+    {
+        var tree = CloudExplorerColumnLayout.CompactPanel.Tree;
+        var contents = CloudExplorerColumnLayout.CompactPanel.Contents;
+
+        Assert.True(CloudExplorerColumnLayout.ShouldShowCompactListBack(
+            true, contents, true, canGoBack: true, showListPane: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
+            true, tree, true, canGoBack: true, showListPane: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
+            false, contents, true, canGoBack: true, showListPane: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
+            true, contents, true, canGoBack: false, showListPane: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
+            true, contents, true, canGoBack: true, showListPane: false));
+    }
 }
