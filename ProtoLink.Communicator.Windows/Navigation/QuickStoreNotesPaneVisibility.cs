@@ -25,6 +25,13 @@ public static class QuickStoreNotesPaneVisibility
     public static bool ShowFolderList(QuickStoreNotesPaneMode mode) =>
         mode is QuickStoreNotesPaneMode.HideNotes or QuickStoreNotesPaneMode.Both;
 
+    /// <summary>
+    /// QSH1: NotesOnly collapses the contents browse row so Notes fills the main pane.
+    /// Uses mode (not ShowListPane) so compact entity preview still gets a row when the list is off for other reasons.
+    /// </summary>
+    public static bool ExpandFolderContentsBrowseRow(QuickStoreNotesPaneMode mode) =>
+        mode != QuickStoreNotesPaneMode.NotesOnly;
+
     public static QuickStoreNotesPaneMode Decide(string? folderPath)
     {
         if (string.IsNullOrWhiteSpace(folderPath))

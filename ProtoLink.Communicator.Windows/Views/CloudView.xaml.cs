@@ -287,13 +287,18 @@ public partial class CloudView : System.Windows.Controls.UserControl
     }
 
     /// <summary>Empty-tree / compact: contents | info as two columns inside MainPanesGrid.
-    /// QS1: row 0 = Notes pane; browse panes use rows 1+. CSB2: BrowseRowStatus stays Auto.</summary>
+    /// QS1: row 0 = Notes pane; browse panes use rows 1+. CSB2: BrowseRowStatus stays Auto.
+    /// QSH1: NotesOnly collapses BrowseRowTop so Notes fills (ListPane Collapsed alone left empty * row).</summary>
     private void ApplySideBySideBrowsePanes(bool compactToggle)
     {
         RememberStackedRowHeightsIfActive();
         ApplyQuickStoreNotesRow();
 
-        BrowseRowTop.Height = new GridLength(1, GridUnitType.Star);
+        var expandContents = _vm == null
+            || QuickStoreNotesPaneVisibility.ExpandFolderContentsBrowseRow(_vm.QuickStoreNotesMode);
+        BrowseRowTop.Height = expandContents
+            ? new GridLength(1, GridUnitType.Star)
+            : new GridLength(0);
         BrowseRowSplitter.Height = new GridLength(0);
         BrowseRowBottom.Height = new GridLength(0);
 
@@ -334,7 +339,8 @@ public partial class CloudView : System.Windows.Controls.UserControl
     }
 
     /// <summary>Populated tree (E9e): stack contents above info inside one main pane.
-    /// QS1: row 0 = Notes; list/splitter/entity = 1/2/3; status = 4.</summary>
+    /// QS1: row 0 = Notes; list/splitter/entity = 1/2/3; status = 4.
+    /// QSH1: NotesOnly collapses list+entity stack so Notes fills the main pane.</summary>
     private void ApplyStackedBrowsePanes()
     {
         ApplyQuickStoreNotesRow();
@@ -345,13 +351,26 @@ public partial class CloudView : System.Windows.Controls.UserControl
         EntityColumn.MinWidth = 0;
         EntityColumn.Width = new GridLength(0);
 
-        BrowseRowTop.Height = _stackedListRowHeight.Value > 0 || _stackedListRowHeight.IsStar
-            ? _stackedListRowHeight
-            : new GridLength(1, GridUnitType.Star);
-        BrowseRowSplitter.Height = new GridLength(4);
-        BrowseRowBottom.Height = _stackedEntityRowHeight.Value > 0 || _stackedEntityRowHeight.IsStar
-            ? _stackedEntityRowHeight
-            : new GridLength(1, GridUnitType.Star);
+        var expandContents = _vm == null
+            || QuickStoreNotesPaneVisibility.ExpandFolderContentsBrowseRow(_vm.QuickStoreNotesMode);
+        if (expandContents)
+        {
+            BrowseRowTop.Height = _stackedListRowHeight.Value > 0 || _stackedListRowHeight.IsStar
+                ? _stackedListRowHeight
+                : new GridLength(1, GridUnitType.Star);
+            BrowseRowSplitter.Height = new GridLength(4);
+            BrowseRowBottom.Height = _stackedEntityRowHeight.Value > 0 || _stackedEntityRowHeight.IsStar
+                ? _stackedEntityRowHeight
+                : new GridLength(1, GridUnitType.Star);
+            EntityPaneSplitter.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            BrowseRowTop.Height = new GridLength(0);
+            BrowseRowSplitter.Height = new GridLength(0);
+            BrowseRowBottom.Height = new GridLength(0);
+            EntityPaneSplitter.Visibility = Visibility.Collapsed;
+        }
 
         Grid.SetRow(ListPane, 1);
         Grid.SetColumn(ListPane, 0);
@@ -368,7 +387,6 @@ public partial class CloudView : System.Windows.Controls.UserControl
         EntityPaneSplitter.VerticalAlignment = VerticalAlignment.Stretch;
         EntityPaneSplitter.ResizeDirection = GridResizeDirection.Rows;
         EntityPaneSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
-        EntityPaneSplitter.Visibility = Visibility.Visible;
 
         Grid.SetRow(EntityPane, 3);
         Grid.SetColumn(EntityPane, 0);

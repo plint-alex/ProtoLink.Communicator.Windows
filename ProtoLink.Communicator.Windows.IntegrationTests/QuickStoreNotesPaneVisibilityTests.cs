@@ -63,12 +63,47 @@ public class QuickStoreNotesPaneVisibilityTests
             var child = Path.Combine(dir, "ChildNote");
             Directory.CreateDirectory(child);
             File.WriteAllText(Path.Combine(child, "index.html"), "<p>child</p>");
-            Assert.Equal(QuickStoreNotesPaneMode.NotesOnly, QuickStoreNotesPaneVisibility.Decide(dir));
+            var mode = QuickStoreNotesPaneVisibility.Decide(dir);
+            Assert.Equal(QuickStoreNotesPaneMode.NotesOnly, mode);
+            Assert.False(QuickStoreNotesPaneVisibility.ShowFolderList(mode));
+            Assert.False(QuickStoreNotesPaneVisibility.ExpandFolderContentsBrowseRow(mode));
         }
         finally
         {
             TryDelete(dir);
         }
+    }
+
+    [Fact]
+    public void Decide_IndexPlusTwoNotePageSubfolders_StillNotesOnly()
+    {
+        var dir = CreateTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "index.html"), "<p>root</p>");
+            foreach (var name in new[] { "Alpha", "Beta" })
+            {
+                var child = Path.Combine(dir, name);
+                Directory.CreateDirectory(child);
+                File.WriteAllText(Path.Combine(child, "index.html"), $"<p>{name}</p>");
+            }
+
+            var mode = QuickStoreNotesPaneVisibility.Decide(dir);
+            Assert.Equal(QuickStoreNotesPaneMode.NotesOnly, mode);
+            Assert.False(QuickStoreNotesPaneVisibility.ExpandFolderContentsBrowseRow(mode));
+        }
+        finally
+        {
+            TryDelete(dir);
+        }
+    }
+
+    [Fact]
+    public void ExpandFolderContentsBrowseRow_OnlyCollapsed_ForNotesOnly()
+    {
+        Assert.True(QuickStoreNotesPaneVisibility.ExpandFolderContentsBrowseRow(QuickStoreNotesPaneMode.HideNotes));
+        Assert.False(QuickStoreNotesPaneVisibility.ExpandFolderContentsBrowseRow(QuickStoreNotesPaneMode.NotesOnly));
+        Assert.True(QuickStoreNotesPaneVisibility.ExpandFolderContentsBrowseRow(QuickStoreNotesPaneMode.Both));
     }
 
     [Fact]
