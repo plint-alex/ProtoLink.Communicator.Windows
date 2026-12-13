@@ -124,7 +124,9 @@ public partial class MessengerViewModel : ViewModelBase
 
     public bool ShowContactsPane => !_isCompactLayout || SelectedContact == null;
     public bool ShowChatPane => !_isCompactLayout || SelectedContact != null;
-    public bool ShowChatBackButton => _isCompactLayout && SelectedContact != null;
+    /// <summary>MBP1 — shell Settings-panel ←; not chat-header chrome.</summary>
+    public bool ShowChatBackButton =>
+        MessengerShellBackChrome.ShouldShowShellBack(_isCompactLayout, SelectedContact != null);
     public string ChatHeaderTitle => SelectedContact?.Name ?? "Select a chat";
 
     public string CopyContactIdLabel => ShareAccountStrings.CopyContactIdLabel(_uiLanguage);

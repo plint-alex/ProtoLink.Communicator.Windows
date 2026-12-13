@@ -12,8 +12,8 @@ namespace ProtoLink.Communicator.Windows.Views;
 
 public partial class MessengerView : System.Windows.Controls.UserControl
 {
-    /// <summary>Matches Android compactWidth (&lt; 600dp): contacts XOR chat.</summary>
-    private const double CompactBreakpoint = 600;
+    /// <summary>Matches Android compactWidth (&lt; 600dp): contacts XOR chat. MBP1 shell Back gate.</summary>
+    internal const double CompactBreakpoint = 600;
 
     private DispatcherTimer? _stickyHideTimer;
     private bool _stickToBottom = true;

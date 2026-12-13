@@ -516,7 +516,8 @@ public partial class MainWindow : Window
 
     private void UpdateTabToolbar(System.Windows.Controls.Panel toolbarPanel)
     {
-        // QS1: Quick store gear chrome = CARG1 Refresh + Add-local only.
+        // QS1: Quick store gear chrome = CARG1 Refresh + Add-local + Map.
+        // MBP1: Messenger ← Back in this same panel, left of Settings (visibility-bound).
         toolbarPanel.Children.Clear();
         var actionIds = ShellTabToolbarChrome.PermanentActionIds(MainTabControl.SelectedIndex);
         foreach (var id in actionIds)
@@ -524,8 +525,34 @@ public partial class MainWindow : Window
             if (!ShellTabToolbarChrome.IsWiredPermanentAction(id))
                 throw new InvalidOperationException($"Shell TabToolbar action '{id}' is not wired; extend UpdateTabToolbar.");
 
-            toolbarPanel.Children.Add(CreateCloudChromeButton(id));
+            toolbarPanel.Children.Add(
+                id == ShellTabToolbarChrome.MessengerBackActionId
+                    ? CreateMessengerBackButton()
+                    : CreateCloudChromeButton(id));
         }
+    }
+
+    private System.Windows.Controls.Button CreateMessengerBackButton()
+    {
+        var button = CreateShellChromeButton();
+        button.Content = "←";
+        button.ToolTip = "Back to chats";
+        System.Windows.Automation.AutomationProperties.SetName(button, "Back to chats");
+        if (_messengerViewModel == null)
+        {
+            button.Visibility = Visibility.Collapsed;
+            return button;
+        }
+
+        button.Command = _messengerViewModel.BackToContactsCommand;
+        button.SetBinding(
+            UIElement.VisibilityProperty,
+            new System.Windows.Data.Binding(nameof(MessengerViewModel.ShowChatBackButton))
+            {
+                Source = _messengerViewModel,
+                Converter = (System.Windows.Data.IValueConverter)FindResource("BooleanToVisibilityConverter")
+            });
+        return button;
     }
 
     private System.Windows.Controls.Button CreateShellChromeButton() =>
@@ -879,6 +906,9 @@ public partial class MainWindow : Window
         _messengerViewModel = vm;
         AttachMessengerStatusListener();
         MessengerTabContent.Children.Add(new MessengerView { DataContext = vm });
+        // MBP1: rebind shell ← after Messenger VM is created.
+        if (_tabToolbarPanel != null)
+            UpdateTabToolbar(_tabToolbarPanel);
         RefreshShellTabStatus();
         _ = EnsureRealtimeConnectedAsync();
     }

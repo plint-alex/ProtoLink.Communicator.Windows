@@ -170,15 +170,9 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
+            <!-- MBP1: ← Back lives in shell Settings/actions panel (TabToolbar), not chat header. -->
             <Border Grid.Row="0" Background="#FF527998" Padding="4,8">
                 <DockPanel LastChildFill="True">
-                    <Button DockPanel.Dock="Left"
-                            Content="←" Width="36" Height="36" Margin="4,0,4,0"
-                            FontSize="16" Background="Transparent" BorderThickness="0"
-                            Foreground="White" Cursor="Hand"
-                            Command="{Binding BackToContactsCommand}"
-                            Visibility="{Binding ShowChatBackButton, Converter={StaticResource BooleanToVisibilityConverter}}"
-                            ToolTip="Back to chats"/>
                     <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="18"
                             Background="#FF4FAE4E" Margin="4,0,10,0"
                             Visibility="{Binding SelectedContact, Converter={StaticResource NullToVisibilityConverter}}">

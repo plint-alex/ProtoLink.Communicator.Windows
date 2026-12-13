@@ -4,6 +4,7 @@ namespace ProtoLink.Communicator.Windows.Utilities;
 /// Chrome-minimal cycle-1: create + Download/Open must not live on the
 /// permanent shell TabToolbar (FAB / empty / context / entity ⋮ / Info own those jobs).
 /// QS1/QSL1: Quick store gear chrome = CARG1 Refresh + Add-local + Map-to-Cloud.
+/// MBP1: Messenger ← Back lives left of Settings in this same panel (visibility-bound).
 /// Notes-only Add/Remove/Map gear actions are deleted with the dual-tab IA.
 /// </summary>
 public static class ShellTabToolbarChrome
@@ -27,6 +28,14 @@ public static class ShellTabToolbarChrome
     /// <summary>QSL1: explicit E6 Map affordance (auth-gated) beside local-only Add.</summary>
     public const string CloudMapLocalActionId = "cloud-map-local";
 
+    /// <summary>MBP1: ← Back to chats — left of Settings; visibility = list off-screen.</summary>
+    public const string MessengerBackActionId = "messenger-back";
+
+    private static readonly string[] MessengerChromeActions =
+    {
+        MessengerBackActionId
+    };
+
     private static readonly string[] QuickStoreChromeActions =
     {
         CloudRefreshActionId,
@@ -36,12 +45,14 @@ public static class ShellTabToolbarChrome
 
     /// <summary>
     /// Permanent TabToolbar actions for a shell tab.
-    /// Messenger: empty. Quick store: Refresh + Add-local + Map.
+    /// Messenger: MBP1 ← Back (visibility-bound). Quick store: Refresh + Add-local + Map.
     /// </summary>
     public static IReadOnlyList<string> PermanentActionIds(int selectedTabIndex) =>
         selectedTabIndex == QuickStoreTabIndex
             ? QuickStoreChromeActions
-            : Array.Empty<string>();
+            : selectedTabIndex == MessengerTabIndex
+                ? MessengerChromeActions
+                : Array.Empty<string>();
 
     public static bool AllowsPermanentCreateActions(int selectedTabIndex) =>
         PermanentActionIds(selectedTabIndex).Any(static id =>
@@ -60,6 +71,9 @@ public static class ShellTabToolbarChrome
     public static bool IsQuickStoreChromeAction(string actionId) =>
         IsCloudChromeAction(actionId);
 
+    public static bool IsMessengerChromeAction(string actionId) =>
+        actionId is MessengerBackActionId;
+
     public static bool IsWiredPermanentAction(string actionId) =>
-        IsQuickStoreChromeAction(actionId);
+        IsQuickStoreChromeAction(actionId) || IsMessengerChromeAction(actionId);
 }
