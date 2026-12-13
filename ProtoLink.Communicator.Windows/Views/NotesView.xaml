@@ -5,7 +5,6 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:views="clr-namespace:ProtoLink.Communicator.Windows.Views"
-             xmlns:controls="clr-namespace:ProtoLink.Communicator.Windows.Controls"
              mc:Ignorable="d" d:DesignHeight="450" d:DesignWidth="800"
              Foreground="{DynamicResource ForegroundBrush}"
              SizeChanged="OnRootSizeChanged"
@@ -133,7 +132,7 @@
                       VerticalAlignment="Stretch" Background="{DynamicResource BorderBrushStandard}"
                       ResizeBehavior="PreviousAndNext" ShowsPreview="True"/>
 
-        <!-- Editor pane: EntityHeader Back (NNB1 compact discoverable) + Pattern 2 floating format bar -->
+        <!-- Editor pane: NTC1 no EntityHeader; compact ← only (NNB1 / Cloud E9h) + Pattern 2 floating format bar -->
         <Grid x:Name="EditorPane" Grid.Column="2">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -143,18 +142,18 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- NNT1: top nav only in narrow note-only; NNB1 Back via ShowBack when header shown. -->
-            <controls:EntityHeader x:Name="NotesEntityHeader" Grid.Row="0"
-                                   Title="{Binding HeaderTitle}"
-                                   Subtitle="{Binding HeaderSubtitle}"
-                                   ShowBack="{Binding ShowBack}"
-                                   BackCommand="{Binding BackCommand}"
-                                   CopyLinkCommand="{Binding CopyLinkCommand}"
-                                   CopyLinkToolTip="{Binding CopyLinkToolTip}"
-                                   NavigateParentCommand="{Binding NavigateParentCommand}"
-                                   ShowShare="False"
-                                   ShowMoreMenu="False"
-                                   Visibility="{Binding ShowNotePanelTopNav, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <!-- NTC1: Copy link / parent nav live on tree context menu. Compact return-to-tree = minimal ←. -->
+            <Border Grid.Row="0" Background="{DynamicResource ToolbarBackground}"
+                    BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6"
+                    AutomationProperties.Name="Notes compact back chrome"
+                    Visibility="{Binding ShowCompactNoteBack, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Button Content="←" Width="36" Height="32" FontSize="16"
+                        HorizontalAlignment="Left" VerticalAlignment="Center"
+                        Style="{DynamicResource GhostButton}"
+                        Command="{Binding BackCommand}"
+                        ToolTip="Back to Notes tree (Alt+←)"
+                        AutomationProperties.Name="Back"/>
+            </Border>
 
             <!-- ClipToBounds does not clip WebView2 HWND; layout sync is in ApplySiblingPanelLayout. -->
             <Grid x:Name="EditorHost" Grid.Row="1" ClipToBounds="True">

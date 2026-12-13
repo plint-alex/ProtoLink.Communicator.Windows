@@ -187,8 +187,6 @@ public partial class NotesViewModel : ViewModelBase
             OnPropertyChanged(nameof(CurrentPageTitle));
             OnPropertyChanged(nameof(HasOpenPage));
             OnPropertyChanged(nameof(HeaderTitle));
-            OnPropertyChanged(nameof(HeaderSubtitle));
-            OnPropertyChanged(nameof(CanNavigateParent));
             if (string.IsNullOrEmpty(value))
             {
                 CurrentRemoteId = null;

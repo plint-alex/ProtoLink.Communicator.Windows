@@ -30,7 +30,7 @@ public class CloudCompactInfoPanelTests
     {
         var match = Regex.Match(
             xaml,
-            @"x:Name=""EntityPane""(?<body>.*?)</Grid>\s*<!-- CSB2:",
+            @"x:Name=""EntityPane""(?<body>.*?)</Grid>\s*<!-- CSB2",
             RegexOptions.Singleline);
         Assert.True(match.Success, "EntityPane block missing");
         return match.Groups["body"].Value;
@@ -150,13 +150,13 @@ public class CloudCompactInfoPanelTests
     }
 
     [Fact]
-    public void EntityHeader_Still_Exists_For_Notes_Only_Cfc1()
+    public void EntityHeader_Removed_Everywhere_Ntc1()
     {
-        // CFC1 removes Cloud EntityHeader usage; Notes still owns the shared control.
+        // CFC1 dropped Cloud EntityHeader; NTC1 drops Notes usage and deletes the control.
         var controls = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Controls");
-        Assert.True(File.Exists(Path.Combine(controls, "EntityHeader.xaml")));
+        Assert.False(File.Exists(Path.Combine(controls, "EntityHeader.xaml")));
         var notes = ReadUnder("ProtoLink.Communicator.Windows", "Views", "NotesView.xaml");
-        Assert.Contains("controls:EntityHeader", notes, StringComparison.Ordinal);
+        Assert.DoesNotContain("controls:EntityHeader", notes, StringComparison.Ordinal);
         var cloud = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         Assert.DoesNotContain("controls:EntityHeader", cloud, StringComparison.Ordinal);
     }

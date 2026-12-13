@@ -24,7 +24,7 @@ public partial class NotesViewModel
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanGoBack));
             OnPropertyChanged(nameof(ShowBack));
-            OnPropertyChanged(nameof(ShowNotePanelTopNav));
+            OnPropertyChanged(nameof(ShowCompactNoteBack));
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -39,6 +39,7 @@ public partial class NotesViewModel
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanGoBack));
             OnPropertyChanged(nameof(ShowBack));
+            OnPropertyChanged(nameof(ShowCompactNoteBack));
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -46,41 +47,12 @@ public partial class NotesViewModel
     public bool CanGoBack => _history.CanGoBack || (IsCompactLayout && ShowEditorInCompact);
     public bool ShowBack => CanGoBack;
 
-    /// <summary>NNT1 — EntityHeader on note panel: narrow show / wide hide.</summary>
-    public bool ShowNotePanelTopNav => NotesNotePanelTopNav.ShouldShow(IsCompactLayout);
+    /// <summary>NTC1 / NNB1 — minimal ← on note panel in narrow only (no EntityHeader chrome).</summary>
+    public bool ShowCompactNoteBack => IsCompactLayout && CanGoBack;
 
+    /// <summary>Open note folder name (Share sheet caption); not painted as top header after NTC1.</summary>
     public string HeaderTitle =>
         string.IsNullOrEmpty(CurrentPagePath) ? "Select a note" : Path.GetFileName(CurrentPagePath);
-
-    public string HeaderSubtitle
-    {
-        get
-        {
-            if (string.IsNullOrEmpty(CurrentPagePath) || string.IsNullOrEmpty(RootPath))
-                return string.Empty;
-            var parent = Path.GetDirectoryName(CurrentPagePath);
-            if (string.IsNullOrEmpty(parent))
-                return string.Empty;
-            if (string.Equals(Path.GetFullPath(parent), Path.GetFullPath(RootPath), StringComparison.OrdinalIgnoreCase))
-                return "… › Notes";
-            return "… › " + Path.GetFileName(parent);
-        }
-    }
-
-    public bool CanNavigateParent
-    {
-        get
-        {
-            if (string.IsNullOrEmpty(CurrentPagePath) || string.IsNullOrEmpty(RootPath))
-                return false;
-            var parent = Path.GetDirectoryName(CurrentPagePath);
-            if (string.IsNullOrEmpty(parent))
-                return false;
-            var parentFull = Path.GetFullPath(parent);
-            var rootFull = Path.GetFullPath(RootPath);
-            return parentFull.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase);
-        }
-    }
 
     public Guid? CurrentRemoteId
     {
@@ -102,9 +74,8 @@ public partial class NotesViewModel
     public ICommand BackCommand { get; private set; } = null!;
     public ICommand CopyLinkCommand { get; private set; } = null!;
     public ICommand OpenInBrowserCommand { get; private set; } = null!;
-    public ICommand NavigateParentCommand { get; private set; } = null!;
 
-    /// <summary>Raised when Back/parent navigation needs the view to load a note path.</summary>
+    /// <summary>Raised when Back navigation needs the view to load a note path.</summary>
     public event Action<string>? NavigateToNoteRequested;
     public event Action? ReturnToListRequested;
 
@@ -114,11 +85,11 @@ public partial class NotesViewModel
         // Parameter: note folder full path (tree menu) or null for the open page (Ctrl+Shift+C).
         CopyLinkCommand = new RelayCommand(p => CopyLinkForPath(p as string), p => ResolveLinkTargetId(p as string).HasValue);
         OpenInBrowserCommand = new RelayCommand(p => OpenInBrowserForPath(p as string), p => ResolveLinkTargetId(p as string).HasValue);
-        NavigateParentCommand = new RelayCommand(_ => NavigateParent(), _ => CanNavigateParent);
         _history.Changed += () =>
         {
             OnPropertyChanged(nameof(CanGoBack));
             OnPropertyChanged(nameof(ShowBack));
+            OnPropertyChanged(nameof(ShowCompactNoteBack));
             CommandManager.InvalidateRequerySuggested();
         };
     }
@@ -143,8 +114,6 @@ public partial class NotesViewModel
             CurrentRemoteId = null;
 
         OnPropertyChanged(nameof(HeaderTitle));
-        OnPropertyChanged(nameof(HeaderSubtitle));
-        OnPropertyChanged(nameof(CanNavigateParent));
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -212,16 +181,6 @@ public partial class NotesViewModel
 
         if (IsCompactLayout && ShowEditorInCompact)
             ReturnToListInCompact();
-    }
-
-    private void NavigateParent()
-    {
-        if (string.IsNullOrEmpty(CurrentPagePath))
-            return;
-        var parent = Path.GetDirectoryName(CurrentPagePath);
-        if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent))
-            return;
-        NavigateToNoteRequested?.Invoke(parent);
     }
 
     private string BuildLink(Guid entityId)
