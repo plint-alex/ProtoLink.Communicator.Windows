@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
@@ -29,6 +30,13 @@ public partial class MainWindow : Window
     private readonly object _unauthorizedLock = new();
     private bool _logoutUiQueued;
     private System.Windows.Controls.Panel? _tabToolbarPanel;
+    private DockPanel? _shellTabStatusSlot;
+    private TextBlock? _shellTabStatusText;
+    private System.Windows.Controls.Button? _shellTabStatusCancel;
+    private System.Windows.Controls.Button? _shellTabStatusRetry;
+    private System.Windows.Controls.Button? _shellTabStatusDetails;
+    private PropertyChangedEventHandler? _cloudStatusChangedHandler;
+    private PropertyChangedEventHandler? _messengerStatusChangedHandler;
     private bool _developerToolsOpen;
     private bool _authTabRedirecting;
     private int _previousMainTabIndex;
@@ -276,6 +284,7 @@ public partial class MainWindow : Window
     private void RebuildQuickStoreTab()
     {
         QuickStoreTabContent.Children.Clear();
+        DetachCloudStatusListener();
         _cloudViewModel?.StopAutoSync();
         _cloudViewModel = new CloudViewModel(
             _authService,
@@ -301,10 +310,12 @@ public partial class MainWindow : Window
                 _notesViewModel?.RefreshRemoteLinkState();
             },
             syncHttpClient: _cloudHttpClient);
+        AttachCloudStatusListener();
         var cloudView = new Views.CloudView { DataContext = _cloudViewModel };
         QuickStoreTabContent.Children.Add(cloudView);
         if (_notesView != null)
             cloudView.AttachQuickStoreNotesView(_notesView);
+        RefreshShellTabStatus();
     }
 
     private Views.CloudView? FindQuickStoreCloudView()
@@ -335,6 +346,7 @@ public partial class MainWindow : Window
         var btn = MainTabControl.Template?.FindName("SettingsButtonInTemplate", MainTabControl) as System.Windows.Controls.Button;
         if (btn != null)
             btn.Click += (s2, e2) => Settings_Click(s2, e2);
+        WireShellTabStatusSlot();
         var toolbarPanel = MainTabControl.Template?.FindName("TabToolbarPanel", MainTabControl) as System.Windows.Controls.Panel;
         if (toolbarPanel != null)
         {
@@ -368,6 +380,7 @@ public partial class MainWindow : Window
                         AuthShellGate.LoginRequiredMessageForTab(requestedTab),
                         AuthShellGate.LoginRequiredSettingsTitle);
                     UpdateTabToolbar(toolbarPanel);
+                    RefreshShellTabStatus();
                     _previousMainTabIndex = MainTabControl.SelectedIndex;
                     if (MainTabControl.SelectedIndex == AuthShellGate.QuickStoreTabIndex)
                         _notesView.ActivateNotesTab();
@@ -375,15 +388,130 @@ public partial class MainWindow : Window
                 }
 
                 UpdateTabToolbar(toolbarPanel);
+                RefreshShellTabStatus();
                 if (MainTabControl.SelectedIndex == AuthShellGate.QuickStoreTabIndex)
                     _notesView.ActivateNotesTab();
                 _previousMainTabIndex = MainTabControl.SelectedIndex;
             };
             ApplyUnsignedDefaultTabIfNeeded();
             UpdateTabToolbar(toolbarPanel);
+            RefreshShellTabStatus();
             if (MainTabControl.SelectedIndex == AuthShellGate.QuickStoreTabIndex)
                 _notesView.ActivateNotesTab();
         }
+    }
+
+    private void WireShellTabStatusSlot()
+    {
+        _shellTabStatusSlot = MainTabControl.Template?.FindName("ShellTabStatusSlot", MainTabControl) as DockPanel;
+        _shellTabStatusText = MainTabControl.Template?.FindName("ShellTabStatusText", MainTabControl) as TextBlock;
+        _shellTabStatusCancel = MainTabControl.Template?.FindName("ShellTabStatusCancel", MainTabControl) as System.Windows.Controls.Button;
+        _shellTabStatusRetry = MainTabControl.Template?.FindName("ShellTabStatusRetry", MainTabControl) as System.Windows.Controls.Button;
+        _shellTabStatusDetails = MainTabControl.Template?.FindName("ShellTabStatusDetails", MainTabControl) as System.Windows.Controls.Button;
+
+        if (_shellTabStatusCancel != null)
+            _shellTabStatusCancel.Click += (_, _) =>
+            {
+                if (_cloudViewModel?.CancelCloudOpCommand.CanExecute(null) == true)
+                    _cloudViewModel.CancelCloudOpCommand.Execute(null);
+            };
+        if (_shellTabStatusRetry != null)
+            _shellTabStatusRetry.Click += (_, _) =>
+            {
+                if (_cloudViewModel?.RetryCloudOpCommand.CanExecute(null) == true)
+                    _cloudViewModel.RetryCloudOpCommand.Execute(null);
+            };
+        if (_shellTabStatusDetails != null)
+            _shellTabStatusDetails.Click += (_, _) =>
+            {
+                if (_cloudViewModel?.ShowErrorDetailsCommand.CanExecute(null) == true)
+                    _cloudViewModel.ShowErrorDetailsCommand.Execute(null);
+            };
+
+        AttachCloudStatusListener();
+        AttachMessengerStatusListener();
+        RefreshShellTabStatus();
+    }
+
+    private void AttachCloudStatusListener()
+    {
+        if (_cloudViewModel == null)
+            return;
+        _cloudStatusChangedHandler ??= (_, e) =>
+        {
+            if (e.PropertyName is null
+                or nameof(CloudViewModel.StatusText)
+                or nameof(CloudViewModel.ShowStatusBanner)
+                or nameof(CloudViewModel.ShowNetworkBanner)
+                or nameof(CloudViewModel.ShowCancelCloudOp)
+                or nameof(CloudViewModel.ShowRetryCloudOp)
+                or nameof(CloudViewModel.HasErrorDetails))
+                RefreshShellTabStatus();
+        };
+        _cloudViewModel.PropertyChanged -= _cloudStatusChangedHandler;
+        _cloudViewModel.PropertyChanged += _cloudStatusChangedHandler;
+    }
+
+    private void DetachCloudStatusListener()
+    {
+        if (_cloudViewModel != null && _cloudStatusChangedHandler != null)
+            _cloudViewModel.PropertyChanged -= _cloudStatusChangedHandler;
+    }
+
+    private void AttachMessengerStatusListener()
+    {
+        if (_messengerViewModel == null)
+            return;
+        _messengerStatusChangedHandler ??= (_, e) =>
+        {
+            if (e.PropertyName is null
+                or nameof(MessengerViewModel.BottomStatusText)
+                or nameof(MessengerViewModel.ShowBottomStatusStrip)
+                or nameof(MessengerViewModel.IsChatLoading)
+                or nameof(MessengerViewModel.IsContactsLoading)
+                or nameof(MessengerViewModel.StatusText))
+                RefreshShellTabStatus();
+        };
+        _messengerViewModel.PropertyChanged -= _messengerStatusChangedHandler;
+        _messengerViewModel.PropertyChanged += _messengerStatusChangedHandler;
+    }
+
+    private void DetachMessengerStatusListener()
+    {
+        if (_messengerViewModel != null && _messengerStatusChangedHandler != null)
+            _messengerViewModel.PropertyChanged -= _messengerStatusChangedHandler;
+    }
+
+    private void RefreshShellTabStatus()
+    {
+        if (_shellTabStatusSlot == null || _shellTabStatusText == null)
+            return;
+
+        var display = ShellTabStatusPanel.ResolveDisplayText(
+            MainTabControl.SelectedIndex,
+            _messengerViewModel?.BottomStatusText,
+            _cloudViewModel?.StatusText,
+            _cloudViewModel?.ShowNetworkBanner == true,
+            _cloudViewModel?.ShowStatusBanner == true);
+
+        var show = ShellTabStatusPanel.ShowStatusText(display);
+        _shellTabStatusSlot.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        _shellTabStatusText.Text = display ?? string.Empty;
+
+        var cloudTab = MainTabControl.SelectedIndex == AuthShellGate.QuickStoreTabIndex;
+        var showCancel = cloudTab && _cloudViewModel?.ShowCancelCloudOp == true && show
+            && display != ShellTabStatusPanel.NetworkStatusText;
+        var showRetry = cloudTab && _cloudViewModel?.ShowRetryCloudOp == true && show
+            && display != ShellTabStatusPanel.NetworkStatusText;
+        var showDetails = cloudTab && _cloudViewModel?.HasErrorDetails == true && show
+            && display != ShellTabStatusPanel.NetworkStatusText;
+
+        if (_shellTabStatusCancel != null)
+            _shellTabStatusCancel.Visibility = showCancel ? Visibility.Visible : Visibility.Collapsed;
+        if (_shellTabStatusRetry != null)
+            _shellTabStatusRetry.Visibility = showRetry ? Visibility.Visible : Visibility.Collapsed;
+        if (_shellTabStatusDetails != null)
+            _shellTabStatusDetails.Visibility = showDetails ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateTabToolbar(System.Windows.Controls.Panel toolbarPanel)
@@ -702,6 +830,7 @@ public partial class MainWindow : Window
     private void ShowMessengerContent()
     {
         _messengerViewModel?.SyncBackgroundUnreadWatch(false);
+        DetachMessengerStatusListener();
         MessengerTabContent.Children.Clear();
         _messengerViewModel = null;
         if (!_authService.IsAuthenticated)
@@ -712,6 +841,7 @@ public partial class MainWindow : Window
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
                 VerticalAlignment = System.Windows.VerticalAlignment.Center
             });
+            RefreshShellTabStatus();
             _ = _realtime.DisconnectAsync();
             return;
         }
@@ -747,7 +877,9 @@ public partial class MainWindow : Window
             return await _cloudViewModel.TryOpenEntityAsync(entityId);
         };
         _messengerViewModel = vm;
+        AttachMessengerStatusListener();
         MessengerTabContent.Children.Add(new MessengerView { DataContext = vm });
+        RefreshShellTabStatus();
         _ = EnsureRealtimeConnectedAsync();
     }
 }

@@ -132,7 +132,7 @@
                           AutomationProperties.Name="Resize Cloud folders tree"/>
 
             <!-- Main browse: empty tree = contents|info side-by-side; populated tree = stacked contents+info (E9e).
-                 CSB2: status strip is MainPanesGrid Row=3 (full width under list + info), not ListPane-only. -->
+                 STP1: status texts live in shell bottom tabs panel (not under MainColumn). -->
             <Grid x:Name="MainPanesGrid" Grid.Column="2">
                 <Grid.RowDefinitions>
                     <!-- QS1: Notes editor when open folder has index.html (AT-QS1-4). -->
@@ -140,7 +140,6 @@
                     <RowDefinition x:Name="BrowseRowTop" Height="*"/>
                     <RowDefinition x:Name="BrowseRowSplitter" Height="0"/>
                     <RowDefinition x:Name="BrowseRowBottom" Height="0"/>
-                    <RowDefinition x:Name="BrowseRowStatus" Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="ListColumn" Width="*" MinWidth="280"/>
@@ -471,40 +470,7 @@
                 <!-- CFC1 note: EntityHeader chrome deleted; ShareSheet still overlays facts/preview rows. -->
             </Grid>
 
-            <!-- CSB2/CSB3: Offline / status banners full-width under MainColumn (list + Entity/info).
-                 CSB3: quiet Ready collapses (no reserved MinHeight idle chrome); busy/honest still
-                 show. Network strip swaps with status when offline; Force still beats network. -->
-            <StackPanel x:Name="CloudStatusStrip" Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3"
-                        AutomationProperties.Name="Cloud status strip">
-                <Border Padding="12,6" MinHeight="28" Background="{DynamicResource AccentSoftBrush}"
-                        BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,1,0,0"
-                        Visibility="{Binding ShowNetworkBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <TextBlock Text="Waiting for network…" FontSize="12"
-                               Foreground="{DynamicResource ForegroundBrush}"/>
-                </Border>
-                <Border Padding="12,6" MinHeight="28" Background="{DynamicResource ToolbarBackground}"
-                        BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,1,0,0"
-                        Visibility="{Binding ShowStatusBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <DockPanel LastChildFill="True">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button Content="Cancel" Margin="8,0,0,0" Padding="8,2"
-                                    Style="{DynamicResource GhostButton}"
-                                    Command="{Binding CancelCloudOpCommand}"
-                                    Visibility="{Binding ShowCancelCloudOp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                            <Button Content="Retry" Margin="8,0,0,0" Padding="8,2"
-                                    Style="{DynamicResource GhostButton}"
-                                    Command="{Binding RetryCloudOpCommand}"
-                                    Visibility="{Binding ShowRetryCloudOp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                            <Button Content="Details" Margin="8,0,0,0" Padding="8,2"
-                                    Style="{DynamicResource GhostButton}"
-                                    Command="{Binding ShowErrorDetailsCommand}"
-                                    Visibility="{Binding HasErrorDetails, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                        </StackPanel>
-                        <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource ForegroundMutedBrush}" FontSize="12"/>
-                    </DockPanel>
-                </Border>
-            </StackPanel>
+            <!-- STP1: Cloud/Quick store status text moved to shell bottom tabs panel (MainWindow ShellTabStatusSlot). -->
             </Grid><!-- MainPanesGrid -->
         </Grid>
     </Grid>

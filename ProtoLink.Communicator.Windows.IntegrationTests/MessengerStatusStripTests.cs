@@ -130,25 +130,17 @@ public class MessengerStatusStripTests
     }
 
     [Fact]
-    public void MessengerView_DocksStatusBottom_NoCenterChatLoadingOverlay()
+    public void MessengerView_NoLocalStatusStrips_Stp1ShellOwnsSlot()
     {
         var path = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Views", "MessengerView.xaml");
         var text = File.ReadAllText(path);
 
-        Assert.Contains("x:Name=\"ChatStatusStrip\"", text, StringComparison.Ordinal);
-        Assert.Contains("x:Name=\"ContactsStatusStrip\"", text, StringComparison.Ordinal);
-        Assert.Contains("BottomStatusText", text, StringComparison.Ordinal);
-        Assert.Contains("ShowBottomStatusStrip", text, StringComparison.Ordinal);
+        // STP1: local MLS3 strips removed — status paints in MainWindow ShellTabStatusSlot.
+        Assert.DoesNotContain("x:Name=\"ChatStatusStrip\"", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("x:Name=\"ContactsStatusStrip\"", text, StringComparison.Ordinal);
+        Assert.Contains("STP1", text, StringComparison.Ordinal);
 
-        // Chat loading AutomationProperties must live on the bottom strip, not a centered overlay.
-        var chatLoading = Regex.Match(
-            text,
-            @"AutomationProperties\.Name=""Chat loading""[\s\S]{0,200}",
-            RegexOptions.Multiline);
-        Assert.True(chatLoading.Success, "Chat loading a11y name missing");
-        Assert.DoesNotContain("VerticalAlignment=\"Center\"", chatLoading.Value, StringComparison.Ordinal);
-
-        // No IsChatLoading-bound centered Loading… TextBlock remains.
+        // No IsChatLoading-bound centered Loading… TextBlock remains (MLS1).
         Assert.DoesNotMatch(
             new Regex(
                 @"Text=""Loading…""[\s\S]{0,280}IsChatLoading",
@@ -162,19 +154,13 @@ public class MessengerStatusStripTests
     }
 
     [Fact]
-    public void MessengerView_ChatStatusStrip_UnderComposer()
+    public void MainWindow_ShellTabStatusSlot_OwnsMessengerStatus()
     {
-        var path = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Views", "MessengerView.xaml");
+        var path = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "MainWindow.xaml");
         var text = File.ReadAllText(path);
-
-        // MLS3: composer (ComposerBox) precedes ChatStatusStrip in ChatPane; strip is Grid.Row=3.
-        var composerIdx = text.IndexOf("x:Name=\"ComposerBox\"", StringComparison.Ordinal);
-        var stripIdx = text.IndexOf("x:Name=\"ChatStatusStrip\"", StringComparison.Ordinal);
-        Assert.True(composerIdx >= 0, "ComposerBox missing");
-        Assert.True(stripIdx >= 0, "ChatStatusStrip missing");
-        Assert.True(composerIdx < stripIdx, "MLS3: ChatStatusStrip must be under composer (after ComposerBox in XAML)");
-        Assert.Contains("x:Name=\"ChatStatusStrip\" Grid.Row=\"3\"", text, StringComparison.Ordinal);
-        Assert.Contains("MinHeight=\"28\"", text, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"ShellTabStatusSlot\"", text, StringComparison.Ordinal);
+        Assert.Contains("Shell bottom tabs", text, StringComparison.Ordinal);
+        Assert.Contains("STP1", text, StringComparison.Ordinal);
     }
 
     [Fact]

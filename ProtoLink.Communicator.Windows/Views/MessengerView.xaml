@@ -66,7 +66,6 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,0,0,1"
                     Padding="12,10" Background="{DynamicResource ToolbarBackground}">
@@ -159,17 +158,7 @@
                            AutomationProperties.Name="Contacts empty"
                            Visibility="{Binding ShowContactsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
             </Grid>
-            <!-- MLS1/MLS4: contacts load/sync strip — collapsed when idle (no Ready / no reserved blank) -->
-            <Border x:Name="ContactsStatusStrip" Grid.Row="2"
-                    Padding="12,6" MinHeight="28"
-                    Background="{DynamicResource ToolbarBackground}"
-                    BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0"
-                    Visibility="{Binding ShowBottomStatusStrip, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <TextBlock Text="{Binding BottomStatusText}" FontSize="12"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource ChatBubbleTimeBrush}"
-                           AutomationProperties.Name="Contacts loading"/>
-            </Border>
+            <!-- STP1: contacts status text moved to shell bottom tabs panel (MainWindow ShellTabStatusSlot). -->
         </Grid>
 
         <!-- Chat pane -->
@@ -178,7 +167,6 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
@@ -728,18 +716,7 @@
                     </Grid>
                 </Grid>
             </Border>
-
-            <!-- MLS3/MLS4: chat load/sync strip under composer — collapsed when idle -->
-            <Border x:Name="ChatStatusStrip" Grid.Row="3"
-                    Padding="12,6" MinHeight="28"
-                    Background="{DynamicResource ToolbarBackground}"
-                    BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="0,1,0,0"
-                    Visibility="{Binding ShowBottomStatusStrip, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <TextBlock Text="{Binding BottomStatusText}" FontSize="12"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource ChatBubbleTimeBrush}"
-                           AutomationProperties.Name="Chat loading"/>
-            </Border>
+            <!-- STP1: chat status text moved to shell bottom tabs panel (MainWindow ShellTabStatusSlot). -->
         </Grid>
     </Grid>
 </UserControl>

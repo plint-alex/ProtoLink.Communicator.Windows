@@ -1,10 +1,10 @@
 namespace ProtoLink.Communicator.Windows.Utilities;
 
 /// <summary>
-/// MLS1/MLS3/MLS4/MLS5 — Messenger load/sync chrome docks under the composer (or contacts list bottom)
-/// when busy. Center “Loading…” overlays are forbidden. MLS4 collapses the strip when idle
-/// (supersedes MLS2 reserved blank height); MLS3 under-composer placement stays when shown.
-/// MLS5: when ≥2 honest candidates apply concurrently, paint exactly one text and rotate.
+/// MLS1/MLS4/MLS5 + STP1 — Messenger load/sync status text paints in the shell tabs panel slot
+/// when busy. Center “Loading…” overlays are forbidden. MLS4/STP1 hide text when idle
+/// (supersedes MLS2 reserved blank height; never hide tabs). MLS5: when ≥2 honest candidates
+/// apply concurrently, paint exactly one text and rotate in the STP1 slot.
 /// </summary>
 public static class MessengerStatusStrip
 {

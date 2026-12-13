@@ -381,8 +381,8 @@ public partial class CloudViewModel : ViewModelBase
     public bool ShowNetworkBanner => ComputeShowNetworkBanner(_showNetworkBanner, _statusText);
 
     /// <summary>
-    /// CSB2/CSB3 status chrome under MainColumn: visible for busy/honest statuses; collapsed on
-    /// quiet Ready/idle (CSB3). Hidden when the network banner owns the strip unless Force wins.
+    /// CSB3/STP1: busy/honest statuses paint in the shell tabs-panel status slot; collapsed on
+    /// quiet Ready/idle. Hidden when the network banner owns the slot unless Force wins.
     /// </summary>
     public bool ShowStatusBanner => ComputeShowStatusBanner(_statusText, _showNetworkBanner);
 
@@ -1918,8 +1918,8 @@ public partial class CloudViewModel : ViewModelBase
         || string.Equals(statusText.Trim(), "Ready", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// CSB2/CSB3 bottom status strip under MainColumn: busy/honest statuses paint; quiet Ready
-    /// collapses (CSB3). Yields to network banner unless Force progress must stay painted.
+    /// CSB3/STP1 shell status slot: busy/honest statuses paint; quiet Ready collapses (CSB3).
+    /// Yields to network banner unless Force progress must stay painted.
     /// </summary>
     internal static bool ComputeShowStatusBanner(string? statusText, bool networkBannerFlag)
     {
