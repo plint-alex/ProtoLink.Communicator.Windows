@@ -6,7 +6,8 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// CNT1 ΓÇö Cloud list pane has top path strip (Up + clickable crumbs); Back Γëá Up on E9h.
+/// QSB1 — Quick store list chrome has no CNT1 path-strip crumbs/Up; tree-only path nav.
+/// Keeps CBR1/CIT1 helper coverage for residual title omit.
 /// </summary>
 [Trait("Category", "Offline")]
 public class CloudPathStripTests
@@ -28,47 +29,54 @@ public class CloudPathStripTests
         File.ReadAllText(Path.Combine(new[] { RepoRoot() }.Concat(parts).ToArray()));
 
     [Fact]
-    public void CloudView_ListPane_Has_PathStrip_Up_And_Breadcrumb_Wiring()
+    public void CloudView_ListPane_Has_No_PathStrip_Crumbs_Or_Up_Qsb1()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
-        Assert.Contains("AutomationProperties.Name=\"Cloud path strip\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"Up\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"Cloud breadcrumb trail\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("NavigateParentCommand", xaml, StringComparison.Ordinal);
-        Assert.Contains("NavigateToBreadcrumbCommand", xaml, StringComparison.Ordinal);
-        Assert.Contains("ItemsSource=\"{Binding PathStripBreadcrumbPath}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("CommandParameter=\"{Binding Index}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Cloud breadcrumb {0}", xaml, StringComparison.Ordinal);
-        Assert.Contains("Binding=\"{Binding IsLeading}\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Cloud path strip\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Cloud breadcrumb trail\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("PathStripBreadcrumbPath", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Cloud breadcrumb {0}", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Up\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("NavigateParentCommand", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("NavigateToBreadcrumbCommand", xaml, StringComparison.Ordinal);
 
-        // Path strip lives in list pane header (Grid.Row="0"); CSB2 docks status under MainColumn (not ListPane).
+        Assert.Contains("AutomationProperties.Name=\"Cloud list chrome\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Cloud Locations\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Cloud current folder title\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("ShowCompactListBack", xaml, StringComparison.Ordinal);
+        Assert.Contains("BackCommand", xaml, StringComparison.Ordinal);
+
         var listPane = Regex.Match(
             xaml,
             @"x:Name=""ListPane""[\s\S]*?</Grid>\s*<GridSplitter x:Name=""EntityPaneSplitter""",
             RegexOptions.Singleline);
         Assert.True(listPane.Success, "ListPane region missing");
-        Assert.Contains("Cloud path strip", listPane.Value, StringComparison.Ordinal);
-        Assert.Contains("NavigateParentCommand", listPane.Value, StringComparison.Ordinal);
-        Assert.Contains("PathStripBreadcrumbPath", listPane.Value, StringComparison.Ordinal);
-        Assert.Contains("<!-- Listing + column headers (Grid.Row=1)", listPane.Value, StringComparison.Ordinal);
+        Assert.Contains("Cloud list chrome", listPane.Value, StringComparison.Ordinal);
+        Assert.Contains("Cloud Locations", listPane.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("Cloud path strip", listPane.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("NavigateParentCommand", listPane.Value, StringComparison.Ordinal);
         Assert.DoesNotContain("CloudStatusStrip", listPane.Value, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CloudView_PathStrip_Keeps_E9h_Back_Distinct_From_Up()
+    public void CloudView_ListChrome_Keeps_E9h_Back_Without_Path_Up()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
-        Assert.Contains("AutomationProperties.Name=\"Back\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("ShowCompactListBack", xaml, StringComparison.Ordinal);
-        Assert.Contains("BackCommand", xaml, StringComparison.Ordinal);
-        Assert.Contains("CanNavigateParent", xaml, StringComparison.Ordinal);
-        // Back and Up are separate buttons/commands in the same strip.
-        Assert.Contains("Command=\"{Binding BackCommand}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Command=\"{Binding NavigateParentCommand}\"", xaml, StringComparison.Ordinal);
+        var chrome = Regex.Match(
+            xaml,
+            @"AutomationProperties\.Name=""Cloud list chrome"">(.*?)</Border>\s*<!-- Listing",
+            RegexOptions.Singleline);
+        Assert.True(chrome.Success, "Cloud list chrome missing");
+        var body = chrome.Groups[1].Value;
+        Assert.Contains("ShowCompactListBack", body, StringComparison.Ordinal);
+        Assert.Contains("Command=\"{Binding BackCommand}\"", body, StringComparison.Ordinal);
+        Assert.Contains("Cloud Locations", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("NavigateParentCommand", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Up\"", body, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CloudView_PathStrip_DoesNot_Reintroduce_Cif1_Or_Carg1_HeaderChrome()
+    public void CloudView_ListChrome_DoesNot_Reintroduce_Cif1_Or_Carg1_HeaderChrome()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         Assert.DoesNotContain("AutomationProperties.Name=\"Search in this folder\"", xaml, StringComparison.Ordinal);
@@ -84,7 +92,7 @@ public class CloudPathStripTests
     [InlineData(true, 0, false)]
     [InlineData(true, 1, true)]
     [InlineData(true, 2, true)]
-    public void CanNavigateParent_Matches_Cnt1_Up_Policy(bool isFile, int crumbCount, bool expected)
+    public void CanNavigateParent_Helper_Still_Matches_Policy(bool isFile, int crumbCount, bool expected)
     {
         Assert.Equal(expected, CloudFolderNavigation.CanNavigateParent(isFile, crumbCount));
     }

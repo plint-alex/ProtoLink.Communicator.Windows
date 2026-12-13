@@ -468,7 +468,7 @@ public partial class CloudView : System.Windows.Controls.UserControl
     }
 
     /// <summary>
-    /// CIP2: E9f Locations (SWM / SBM / Recent) open from CNT1 path-strip ⋮ — not EntityHeader.
+    /// QSB1/CIP2: E9f Locations (SWM / SBM / Recent) open from list-chrome ⋮ — not EntityHeader / path strip.
     /// Folder/file actions stay on list + Folders-tree context menus.
     /// </summary>
     private void OnLocationsMenuClick(object sender, RoutedEventArgs e)

@@ -1169,7 +1169,7 @@ public partial class CloudViewModel
     /// <summary>
     /// Listing IncludeValues hydrate updates the contents panel but historically never touched
     /// <see cref="_folderTreeNames"/>. Push non-synthetic folder Names into the tree cache
-    /// and refresh path-strip / Entity header crumbs (CSF1).
+    /// and refresh breadcrumb trail / Entity header titles (CSF1).
     /// </summary>
     private void ApplyHydratedNamesToFolderTree(IEnumerable<CloudItemViewModel> items)
     {
@@ -1208,7 +1208,7 @@ public partial class CloudViewModel
         }
 
         if (crumbsChanged)
-            SyncPathStripBreadcrumbs();
+            OnPropertyChanged(nameof(HeaderTitle));
 
         if (CurrentEntity is { IsFolder: true } cur
             && map.TryGetValue(cur.Id, out var entityName)

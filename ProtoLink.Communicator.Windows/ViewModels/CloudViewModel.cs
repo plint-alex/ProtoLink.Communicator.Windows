@@ -111,7 +111,6 @@ public partial class CloudViewModel : ViewModelBase
         _listingDiskCache = listingDiskCache ?? new CloudListingDiskCache();
         Items = new ObservableCollection<CloudItemViewModel>();
         BreadcrumbPath = new ObservableCollection<CloudBreadcrumbEntry>();
-        PathStripBreadcrumbPath = new ObservableCollection<CloudBreadcrumbEntry>();
         SyncMappings = new ObservableCollection<CloudSyncMapping>(_syncStore.Load());
         _mappedSync = new CloudMappedSyncCoordinator(
             folderSynchronizer,
@@ -223,8 +222,6 @@ public partial class CloudViewModel : ViewModelBase
 
     public ObservableCollection<CloudItemViewModel> Items { get; }
     public ObservableCollection<CloudBreadcrumbEntry> BreadcrumbPath { get; }
-    /// <summary>CBR1: path-strip crumbs with My Cloud root omitted (binds in CloudView).</summary>
-    public ObservableCollection<CloudBreadcrumbEntry> PathStripBreadcrumbPath { get; }
     public ObservableCollection<CloudSyncMapping> SyncMappings { get; }
     public bool IsEmpty => Items.Count == 0;
 
@@ -478,7 +475,7 @@ public partial class CloudViewModel : ViewModelBase
         : CurrentEntity.IsFolder ? "📁" : "📄";
     /// <summary>
     /// CIP3: Entity/info subtitle is share-root captions only — never parent lineage (<c>… › Parent</c>).
-    /// Path navigation stays on CNT1 path strip / Folders tree.
+    /// QSB1: path navigation is Folders tree only (no path-strip crumbs).
     /// </summary>
     public string HeaderSubtitle
     {

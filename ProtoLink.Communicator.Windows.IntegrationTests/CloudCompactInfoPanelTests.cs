@@ -4,7 +4,7 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// CIP2 — Cloud Entity/info pane is facts-only (no nav/actions). Locations on path strip; actions on list/tree menus.
+/// CIP2 — Cloud Entity/info pane is facts-only (no nav/actions). Locations on list chrome; actions on list/tree menus.
 /// </summary>
 [Trait("Category", "Offline")]
 public class CloudCompactInfoPanelTests
@@ -72,13 +72,15 @@ public class CloudCompactInfoPanelTests
     }
 
     [Fact]
-    public void CloudView_PathStrip_Hosts_Locations_And_TreeHasContextMenu()
+    public void CloudView_ListChrome_Hosts_Locations_And_TreeHasContextMenu()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
+        Assert.Contains("AutomationProperties.Name=\"Cloud list chrome\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Cloud Locations\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Click=\"OnLocationsMenuClick\"", xaml, StringComparison.Ordinal);
         Assert.Contains("ContextMenuOpening=\"OnFolderTreeContextMenuOpening\"", xaml, StringComparison.Ordinal);
         Assert.Contains("PreviewMouseRightButtonDown=\"OnFolderTreePreviewRightDown\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Cloud path strip\"", xaml, StringComparison.Ordinal);
 
         var cs = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml.cs");
         Assert.Contains("OnLocationsMenuClick", cs, StringComparison.Ordinal);
@@ -103,16 +105,16 @@ public class CloudCompactInfoPanelTests
     }
 
     [Fact]
-    public void CloudView_PathStrip_Keeps_Cnt1_Up_And_E9h_Back()
+    public void CloudView_ListChrome_Keeps_E9h_Back_Without_Path_Up_Qsb1()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
-        var strip = Regex.Match(
+        var chrome = Regex.Match(
             xaml,
-            @"AutomationProperties\.Name=""Cloud path strip"">(.*?)</Border>\s*<!-- Listing",
+            @"AutomationProperties\.Name=""Cloud list chrome"">(.*?)</Border>\s*<!-- Listing",
             RegexOptions.Singleline);
-        Assert.True(strip.Success, "Cloud path strip missing");
-        var body = strip.Groups[1].Value;
-        Assert.Contains("NavigateParentCommand", body, StringComparison.Ordinal);
+        Assert.True(chrome.Success, "Cloud list chrome missing");
+        var body = chrome.Groups[1].Value;
+        Assert.DoesNotContain("NavigateParentCommand", body, StringComparison.Ordinal);
         Assert.Contains("ShowCompactListBack", body, StringComparison.Ordinal);
         Assert.Contains("Cloud Locations", body, StringComparison.Ordinal);
     }
