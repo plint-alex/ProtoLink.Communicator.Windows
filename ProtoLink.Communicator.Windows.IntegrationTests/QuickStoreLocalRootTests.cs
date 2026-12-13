@@ -92,6 +92,27 @@ public class QuickStoreLocalRootTests
             || r.EndsWith("MyNotesFolder", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(unmapped, r => r.Contains("User_Test_1", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public void MergeAdditionalFolderRoots_Qsn1_NotesJoinSoftReadySeed()
+    {
+        // AT-QSN1-1/2: Soft Ready maps + Notes roots on first paint (no Api).
+        var mapId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var notesPath = @"C:\Temp\Qsn1Notes";
+        var notesId = QuickStoreLocalRoot.RootId(notesPath);
+        var softOnly = new[] { new CloudFolderTree.Node(mapId, "MappedFolder") };
+        var merged = CloudFolderTree.MergeAdditionalFolderRoots(
+            softOnly,
+            new[] { (notesId, "Qsn1Notes") });
+        Assert.Equal(2, merged.Count);
+        Assert.Contains(merged, n => n.Id == mapId);
+        Assert.Contains(merged, n => n.Id == notesId && n.Name == "Qsn1Notes");
+        // Idempotent — second merge must not duplicate.
+        var again = CloudFolderTree.MergeAdditionalFolderRoots(
+            merged,
+            new[] { (notesId, "Qsn1Notes") });
+        Assert.Equal(2, again.Count);
+    }
 }
 
 /// <summary>Tiny probe so QSL1 tests do not depend on CloudInteractiveListing internals beyond marker.</summary>

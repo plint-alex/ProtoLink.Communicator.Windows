@@ -486,6 +486,8 @@ public partial class CloudViewModel
                     .Select(i => (i.Id, i.Name, i.IsFolder)));
             // CTV1: Soft Ready/CML1 listing already carries presence + provisional ids — stamp tree cache.
             StampFolderTreePresenceFromListingItems(items);
+            // QSN1: Soft Ready maps must not displace Notes roots until Api (merge ASAP).
+            fromItems = MergeUnmappedLocalRootTreeNodes(root, fromItems);
         }
         else
         {
@@ -523,24 +525,29 @@ public partial class CloudViewModel
         Guid treeRootId,
         Guid listedFolderId)
     {
+        IReadOnlyList<CloudFolderTree.Node> seed;
         var soft = TryBuildSoftReadyItems(treeRootId);
         if (soft is { Count: > 0 })
         {
-            return CloudFolderTree.BuildFolderNodesFromListingRows(
+            seed = CloudFolderTree.BuildFolderNodesFromListingRows(
                 soft.Where(i => !i.IsVirtualEntry).Select(i => (i.Id, i.Name, i.IsFolder)));
         }
-
-        var fromDisk = TryBuildFolderNodesFromListingDisk(treeRootId);
-        if (fromDisk.Count > 0)
-            return fromDisk;
-
-        if (listedFolderId == treeRootId && Items.Count > 0)
+        else
         {
-            return CloudFolderTree.BuildFolderNodesFromListingRows(
-                Items.Where(i => !i.IsVirtualEntry).Select(i => (i.Id, i.Name, i.IsFolder)));
+            var fromDisk = TryBuildFolderNodesFromListingDisk(treeRootId);
+            if (fromDisk.Count > 0)
+                seed = fromDisk;
+            else if (listedFolderId == treeRootId && Items.Count > 0)
+            {
+                seed = CloudFolderTree.BuildFolderNodesFromListingRows(
+                    Items.Where(i => !i.IsVirtualEntry).Select(i => (i.Id, i.Name, i.IsFolder)));
+            }
+            else
+                seed = Array.Empty<CloudFolderTree.Node>();
         }
 
-        return Array.Empty<CloudFolderTree.Node>();
+        // QSN1: NotesRootPaths (unmapped) join ASAP seed — never wait for GetEntities / status.
+        return MergeUnmappedLocalRootTreeNodes(treeRootId, seed);
     }
 
     private IReadOnlyList<CloudFolderTree.Node> TryBuildFolderNodesFromListingDisk(Guid folderId)

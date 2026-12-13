@@ -258,11 +258,19 @@ public partial class CloudViewModel
     }
 
     /// <summary>
-    /// AT-QSL1-2: surface unmapped NotesRootPaths on My Cloud listing (inject survives hydrate).
+    /// AT-QSL1-2 / QSN1: surface unmapped NotesRootPaths on My Cloud listing (inject survives hydrate).
+    /// Hub match uses canonical My Cloud when known; else CFL1 omit / known CloudRoot so Soft Ready
+    /// disk paint before EnsureRoot still gets Notes (no await status).
     /// </summary>
     private void AppendUnmappedLocalRootRows(Guid folderId, List<CloudItemViewModel> fresh)
     {
-        if (folderId != _myCloudRootId || _myCloudRootId == Guid.Empty || fresh == null)
+        if (fresh == null)
+            return;
+
+        var isMyCloudHub = _myCloudRootId != Guid.Empty
+            ? folderId == _myCloudRootId
+            : ShouldOmitFolderTreeBrowseParent(folderId) || _knownCloudRootIds.Contains(folderId);
+        if (!isMyCloudHub)
             return;
 
         var localRows = BuildUnmappedLocalRootRows().ToList();
@@ -278,8 +286,9 @@ public partial class CloudViewModel
     }
 
     /// <summary>
-    /// AT-QSL1-2: stack unmapped local roots as depth-0 Folders siblings under My Cloud
-    /// so signed-in LastOpen ≠ My Cloud still shows Add-local entry points.
+    /// AT-QSL1-2 / QSN1: stack unmapped local roots as depth-0 Folders siblings under My Cloud
+    /// so signed-in LastOpen ≠ My Cloud still shows Add-local entry points — including ASAP seed
+    /// before GetEntities (Notes-first; no await status).
     /// </summary>
     private IReadOnlyList<CloudFolderTree.Node> MergeUnmappedLocalRootTreeNodes(
         Guid parentId,
@@ -292,16 +301,9 @@ public partial class CloudViewModel
         if (localRows.Count == 0)
             return folderKids;
 
-        var merged = folderKids?.ToList() ?? new List<CloudFolderTree.Node>();
-        var seen = new HashSet<Guid>(merged.Select(n => n.Id));
-        foreach (var row in localRows)
-        {
-            if (!seen.Add(row.Id))
-                continue;
-            merged.Add(new CloudFolderTree.Node(row.Id, row.Name));
-        }
-
-        return merged;
+        return CloudFolderTree.MergeAdditionalFolderRoots(
+            folderKids,
+            localRows.Select(r => (r.Id, r.Name)));
     }
 
     /// <summary>Resolve NotesRootPaths entry for a QSL1 LastOpen id (root marker only).</summary>

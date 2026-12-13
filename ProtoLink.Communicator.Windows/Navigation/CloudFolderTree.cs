@@ -341,6 +341,33 @@ public static class CloudFolderTree
     }
 
     /// <summary>
+    /// QSN1: append extra folder roots (e.g. unmapped NotesRootPaths) onto an ASAP / Soft Ready
+    /// seed without duplicates. Does not drop Loading placeholders — caller merges via
+    /// <see cref="ApplyFolderTreeSeedNodes"/> / PreferIncoming as needed.
+    /// </summary>
+    public static IReadOnlyList<Node> MergeAdditionalFolderRoots(
+        IReadOnlyList<Node>? baseKids,
+        IEnumerable<(Guid Id, string Name)> additional)
+    {
+        var merged = baseKids?.ToList() ?? new List<Node>();
+        var seen = new HashSet<Guid>(merged.Select(n => n.Id));
+        if (additional == null)
+            return merged;
+
+        foreach (var row in additional)
+        {
+            if (row.Id == Guid.Empty || IsStartupLoadingPlaceholder(row.Id) || !seen.Add(row.Id))
+                continue;
+            var name = string.IsNullOrWhiteSpace(row.Name)
+                ? row.Id.ToString("N")[..8]
+                : row.Name.Trim();
+            merged.Add(new Node(row.Id, name));
+        }
+
+        return merged;
+    }
+
+    /// <summary>
     /// CTF1 / CTS1: Soft Ready / disk / mappings may seed the Folders tree only when chrome is
     /// empty or Loading-only. Re-seeding after real rows already painted injects mapping Soft Ready
     /// orphans (e.g. MyNotesFolder) that Api Refresh then drops — appear→disappear flicker on click.
