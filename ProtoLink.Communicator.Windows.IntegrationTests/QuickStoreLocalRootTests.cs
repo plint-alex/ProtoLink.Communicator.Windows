@@ -67,6 +67,31 @@ public class QuickStoreLocalRootTests
         Assert.DoesNotContain("Cloud", add, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Cloud", map, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void ShouldSkipApiListing_For_Qsl1_Browse_Ids()
+    {
+        var root = QuickStoreLocalRoot.RootId(@"C:\Temp\Qsl1SkipApi");
+        var child = QuickStoreLocalRoot.ChildId(@"C:\Temp\Qsl1SkipApi", "kid");
+        Assert.True(QuickStoreLocalRoot.ShouldSkipApiListing(root));
+        Assert.True(QuickStoreLocalRoot.ShouldSkipApiListing(child));
+        Assert.False(QuickStoreLocalRoot.ShouldSkipApiListing(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void UnmappedRoots_Includes_Disposable_Fixture_Under_Notes_Parent()
+    {
+        // AT-QSL1-2 plant: qsl1-test-* under MyNotesFolder/ProtoLinkTests while maps stay User_Test_1.
+        var notesParent = @"D:\tmp\MyNotesFolder";
+        var fixture = @"D:\tmp\MyNotesFolder\ProtoLinkTests\disposable\qsl1-test-demo";
+        var unmapped = QuickStoreLocalRoot.UnmappedRoots(
+            new[] { notesParent, fixture, @"D:\Cloud\User_Test_1" },
+            new[] { @"D:\Cloud\User_Test_1", @"D:\- Projects\Protolink.ru" });
+        Assert.Contains(unmapped, r => r.Contains("qsl1-test-demo", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(unmapped, r => r.Equals(notesParent, StringComparison.OrdinalIgnoreCase)
+            || r.EndsWith("MyNotesFolder", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(unmapped, r => r.Contains("User_Test_1", StringComparison.OrdinalIgnoreCase));
+    }
 }
 
 /// <summary>Tiny probe so QSL1 tests do not depend on CloudInteractiveListing internals beyond marker.</summary>

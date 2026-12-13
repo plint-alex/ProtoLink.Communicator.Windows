@@ -970,20 +970,8 @@ public partial class CloudViewModel : ViewModelBase
                     fresh = ApplyMappedLocalUnion(folderId, fresh);
             }
 
-            // QSL1: surface unmapped Notes roots beside My Cloud kids (Explorer entry points).
-            if (folderId == _myCloudRootId && _myCloudRootId != Guid.Empty)
-            {
-                var localRows = BuildUnmappedLocalRootRows().ToList();
-                if (localRows.Count > 0)
-                {
-                    var existing = new HashSet<Guid>(fresh.Select(i => i.Id));
-                    foreach (var row in localRows)
-                    {
-                        if (existing.Add(row.Id))
-                            fresh.Add(row);
-                    }
-                }
-            }
+                // QSL1: surface unmapped Notes roots beside My Cloud kids (Explorer entry points).
+            AppendUnmappedLocalRootRows(folderId, fresh);
 
             // User may have navigated away / newer Refresh superseded this load.
             if (loadGen != _listingLoadGeneration || ListedFolderId != folderId) return;
@@ -1521,6 +1509,7 @@ public partial class CloudViewModel : ViewModelBase
     {
         var soft = TryBuildSoftReadyItems(folderId) ?? new List<CloudItemViewModel>();
         var fresh = ApplyMappedLocalUnion(folderId, soft);
+        AppendUnmappedLocalRootRows(folderId, fresh);
         if (fresh.Count == 0)
             return false;
         ApplyCheapItemSizes(fresh);
@@ -1554,6 +1543,7 @@ public partial class CloudViewModel : ViewModelBase
             .ThenByDescending(x => x.UpdateTime)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        AppendUnmappedLocalRootRows(folderId, fresh);
         if (fresh.Count == 0) return false;
         ApplyCheapItemSizes(fresh);
         MergeListing(fresh, selectedId, reset: reset);
@@ -1567,7 +1557,8 @@ public partial class CloudViewModel : ViewModelBase
             folderId,
             fresh
                 .Where(i => !i.IsVirtualEntry && !i.IsLocalProvisional
-                    && !CloudInteractiveListing.IsProvisionalLocalId(i.Id))
+                    && !CloudInteractiveListing.IsProvisionalLocalId(i.Id)
+                    && !QuickStoreLocalRoot.IsLocalBrowseId(i.Id))
                 .Select(i => new CloudListingDiskCache.CachedListingItem(
                     i.Id,
                     i.Name,
@@ -1682,8 +1673,9 @@ public partial class CloudViewModel : ViewModelBase
     /// </summary>
     private async Task HydrateListingValuesAsync(Guid folderId, Guid? selectedId, int generation)
     {
-        // CML1: provisional local-only browse has no Api Values page.
-        if (CloudInteractiveListing.IsProvisionalLocalId(folderId))
+        // CML1 provisional + QSL1 local-only browse: no Api Values page.
+        if (CloudInteractiveListing.IsProvisionalLocalId(folderId)
+            || QuickStoreLocalRoot.ShouldSkipApiListing(folderId))
             return;
         try
         {
@@ -1710,6 +1702,8 @@ public partial class CloudViewModel : ViewModelBase
                 return;
             // CML1: keep local-only rows across hydrate (Api-only fresh would wipe them).
             fresh = ApplyMappedLocalUnion(folderId, fresh);
+            // QSL1: re-inject unmapped Notes roots (Api hydrate would otherwise drop them).
+            AppendUnmappedLocalRootRows(folderId, fresh);
             ApplyCheapItemSizes(fresh);
             MergeListing(fresh, selectedId, reset: false);
             // Values-light tree cache never re-fetches IncludeValues — push hydrate Names into it.

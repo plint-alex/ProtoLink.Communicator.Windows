@@ -257,6 +257,73 @@ public partial class CloudViewModel
         }
     }
 
+    /// <summary>
+    /// AT-QSL1-2: surface unmapped NotesRootPaths on My Cloud listing (inject survives hydrate).
+    /// </summary>
+    private void AppendUnmappedLocalRootRows(Guid folderId, List<CloudItemViewModel> fresh)
+    {
+        if (folderId != _myCloudRootId || _myCloudRootId == Guid.Empty || fresh == null)
+            return;
+
+        var localRows = BuildUnmappedLocalRootRows().ToList();
+        if (localRows.Count == 0)
+            return;
+
+        var existing = new HashSet<Guid>(fresh.Select(i => i.Id));
+        foreach (var row in localRows)
+        {
+            if (existing.Add(row.Id))
+                fresh.Add(row);
+        }
+    }
+
+    /// <summary>
+    /// AT-QSL1-2: stack unmapped local roots as depth-0 Folders siblings under My Cloud
+    /// so signed-in LastOpen ≠ My Cloud still shows Add-local entry points.
+    /// </summary>
+    private IReadOnlyList<CloudFolderTree.Node> MergeUnmappedLocalRootTreeNodes(
+        Guid parentId,
+        IReadOnlyList<CloudFolderTree.Node> folderKids)
+    {
+        if (!ShouldOmitFolderTreeBrowseParent(parentId))
+            return folderKids;
+
+        var localRows = BuildUnmappedLocalRootRows().ToList();
+        if (localRows.Count == 0)
+            return folderKids;
+
+        var merged = folderKids?.ToList() ?? new List<CloudFolderTree.Node>();
+        var seen = new HashSet<Guid>(merged.Select(n => n.Id));
+        foreach (var row in localRows)
+        {
+            if (!seen.Add(row.Id))
+                continue;
+            merged.Add(new CloudFolderTree.Node(row.Id, row.Name));
+        }
+
+        return merged;
+    }
+
+    /// <summary>Resolve NotesRootPaths entry for a QSL1 LastOpen id (root marker only).</summary>
+    private bool TryFindLocalOnlyRootPathById(Guid folderId, out string rootFullPath)
+    {
+        rootFullPath = "";
+        if (!QuickStoreLocalRoot.IsLocalRootId(folderId))
+            return false;
+
+        var settings = _settingsService.LoadSettings();
+        foreach (var root in NotesRootSettings.ResolveRoots(settings))
+        {
+            if (QuickStoreLocalRoot.RootId(root) != folderId)
+                continue;
+            rootFullPath = root;
+            _folderTreeLocalDirectory[folderId] = root;
+            return true;
+        }
+
+        return false;
+    }
+
     private static string? GuessMime(string fileName)
     {
         var ext = Path.GetExtension(fileName);

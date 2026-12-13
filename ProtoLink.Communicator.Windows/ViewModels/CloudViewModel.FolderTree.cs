@@ -107,6 +107,16 @@ public partial class CloudViewModel
         // Paint tree selection immediately — never wait on ancestry GetEntities first.
         ApplyOptimisticFolderTreeSelection(row.Id);
 
+        // QSL1: local-only root → same OpenLocalOnlyRootAsync path as Add (Explorer listing).
+        if (QuickStoreLocalRoot.IsLocalRootId(row.Id)
+            && _folderTreeLocalDirectory.TryGetValue(row.Id, out var localRoot)
+            && !string.IsNullOrWhiteSpace(localRoot))
+        {
+            await OpenLocalOnlyRootAsync(localRoot).ConfigureAwait(true);
+            EntityOpened?.Invoke();
+            return;
+        }
+
         var treeRows = FolderTreeRows.Select(r => (r.Id, r.Name, r.Depth)).ToList();
         var ancestors = CloudFolderNavigation.BuildAncestorTrail(treeRows, row.Id);
         // E9g: stacked rows omit My Cloud — prepend browse parent so crumbs/Up stay correct.
@@ -768,6 +778,8 @@ public partial class CloudViewModel
                 twinOrphans,
                 parentId,
                 _knownCloudRootIds);
+            // QSL1: unmapped NotesRootPaths as stacked depth-0 siblings (signed-in LastOpen ≠ My Cloud).
+            folderKids = MergeUnmappedLocalRootTreeNodes(parentId, folderKids);
             foreach (var n in folderKids)
             {
                 _folderTreeNames[n.Id] = n.Name;

@@ -55,7 +55,28 @@ public partial class CloudViewModel
             return;
         }
 
-        var lastId = _settingsService.LoadSettings().LastOpenCloudEntityId;
+        var settings = _settingsService.LoadSettings();
+        var lastId = settings.LastOpenCloudEntityId;
+
+        // QSL1: LastOpen is a local-only root id — reopen disk browse (not Api GetEntities).
+        if (lastId is { } qslLast
+            && QuickStoreLocalRoot.IsLocalRootId(qslLast)
+            && TryFindLocalOnlyRootPathById(qslLast, out var qslRoot))
+        {
+            try
+            {
+                var userId = _authService.CurrentToken.UserId;
+                var underUser = await _api.GetEntitiesAsync(new[] { userId }, includeValues: false);
+                await ApplyCanonicalCloudRootFromUserChildrenAsync(underUser, userId).ConfigureAwait(true);
+            }
+            catch
+            {
+                // Sick Api: still open local-only root below.
+            }
+
+            await OpenLocalOnlyRootAsync(qslRoot).ConfigureAwait(true);
+            return;
+        }
 
         // CTS1: paint LastOpen from listing disk BEFORE Api discovery / ancestry walks so
         // Folders tree + contents are not blank for multi-second Sync/Api waits.

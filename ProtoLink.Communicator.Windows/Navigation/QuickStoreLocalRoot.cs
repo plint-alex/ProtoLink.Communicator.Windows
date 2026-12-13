@@ -20,6 +20,11 @@ public static class QuickStoreLocalRoot
 
     public static bool IsLocalBrowseId(Guid id) => IsLocalRootId(id) || IsLocalChildId(id);
 
+    /// <summary>
+    /// QSL1 browse ids are not Api entities — skip GetEntities listing/hydrate (same class as CML1 provisional).
+    /// </summary>
+    public static bool ShouldSkipApiListing(Guid id) => IsLocalBrowseId(id);
+
     /// <summary>Deterministic id for a NotesRootPaths entry (full normalized path).</summary>
     public static Guid RootId(string fullPath)
     {
