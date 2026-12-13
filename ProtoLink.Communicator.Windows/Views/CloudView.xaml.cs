@@ -693,6 +693,12 @@ public partial class CloudView : System.Windows.Controls.UserControl
         if (item.IsFolder)
         {
             menu.Items.Add(new MenuItem { Header = "Open", Command = _vm!.OpenCommand, CommandParameter = item });
+            if (_vm.CanRenameItem(item))
+            {
+                var renameItem = new MenuItem { Header = "Rename", Command = _vm.RenameCommand, CommandParameter = item };
+                System.Windows.Automation.AutomationProperties.SetName(renameItem, "Rename");
+                menu.Items.Add(renameItem);
+            }
             menu.Items.Add(new MenuItem { Header = "New subfolder", Command = _vm.NewSubfolderCommand, CommandParameter = item });
             menu.Items.Add(new MenuItem { Header = "Upload here", Command = _vm.UploadHereCommand, CommandParameter = item });
             menu.Items.Add(new Separator());

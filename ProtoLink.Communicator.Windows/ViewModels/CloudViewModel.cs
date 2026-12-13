@@ -164,6 +164,9 @@ public partial class CloudViewModel : ViewModelBase
         NewSubfolderCommand = new RelayCommand(
             p => NewSubfolder((CloudItemViewModel)p!),
             p => p is CloudItemViewModel item && item.IsFolder && !item.IsVirtualEntry && !CloudVirtualNodes.IsVirtual(item.Id));
+        RenameCommand = new RelayCommand(
+            p => RenameFolder((CloudItemViewModel)p!),
+            p => p is CloudItemViewModel item && CanRenameItem(item));
         UploadHereCommand = new RelayCommand(
             p => UploadHere((CloudItemViewModel)p!),
             p => p is CloudItemViewModel item && item.IsFolder && !item.IsVirtualEntry && !CloudVirtualNodes.IsVirtual(item.Id));
@@ -545,6 +548,8 @@ public partial class CloudViewModel : ViewModelBase
     public ICommand NavigateParentCommand { get; }
     public ICommand OpenCommand { get; }
     public ICommand NewSubfolderCommand { get; }
+    /// <summary>QFR1: Rename writable folder (tree + list context menu).</summary>
+    public ICommand RenameCommand { get; }
     public ICommand UploadHereCommand { get; }
     public ICommand DownloadCommand { get; }
     public ICommand DownloadCurrentCommand { get; }

@@ -91,6 +91,8 @@ public class CloudCompactInfoPanelTests
         Assert.DoesNotContain("CloudLocationsRecent", cs, StringComparison.Ordinal);
         Assert.Contains("OnFolderTreeContextMenuOpening", cs, StringComparison.Ordinal);
         Assert.Contains("CreateItemContextMenu", cs, StringComparison.Ordinal);
+        Assert.Contains("Header = \"Rename\"", cs, StringComparison.Ordinal);
+        Assert.Contains("CanRenameItem", cs, StringComparison.Ordinal);
         Assert.DoesNotContain("RebuildEntityMoreMenu", cs, StringComparison.Ordinal);
 
         var leave = ReadUnder("ProtoLink.Communicator.Windows", "ViewModels", "CloudViewModel.Leave.cs");

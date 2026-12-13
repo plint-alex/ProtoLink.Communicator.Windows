@@ -641,4 +641,213 @@ public partial class CloudViewModel
             ReportCaughtException(ex);
         }
     }
+
+    /// <summary>QFR1: Rename writable Cloud / mapped / local-only folder (tree + list menu).</summary>
+    public bool CanRenameItem(CloudItemViewModel item)
+    {
+        if (item == null) return false;
+        var allowsWrite = CanDeleteItem(item);
+        return CloudFolderRename.CanRenameFolder(
+            item.IsFolder,
+            item.IsVirtualEntry || CloudVirtualNodes.IsVirtual(item.Id),
+            item.Id,
+            allowsWrite,
+            _myCloudRootId,
+            _knownCloudRootIds);
+    }
+
+    private void RenameFolder(CloudItemViewModel item)
+    {
+        if (!CanRenameItem(item))
+        {
+            StatusText = "You don't have permission to rename this folder.";
+            return;
+        }
+
+        if (TrySoftBlockMutatingOp()) return;
+
+        if (!Dialogs.InputDialog.TryShow("Folder name:", "Rename", item.Name, out var raw)
+            || string.IsNullOrWhiteSpace(raw))
+            return;
+
+        var nameTrim = CloudFolderRename.SanitizeFolderName(raw);
+        if (string.IsNullOrEmpty(nameTrim))
+        {
+            StatusText = "Invalid folder name.";
+            return;
+        }
+
+        if (CloudFolderRename.NamesEqual(nameTrim, item.Name))
+            return;
+
+        var oldName = item.Name;
+        var localPath = ResolveRenameLocalPath(item);
+        var breadcrumbSnapshot = BreadcrumbPath.ToList();
+        var mappingsSnapshot = SyncMappings.ToList();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                string? newLocal = null;
+                CloudSyncMapping? syncRoot = null;
+
+                if (!string.IsNullOrWhiteSpace(localPath) && Directory.Exists(localPath))
+                {
+                    newLocal = CloudFolderRename.TrySiblingPath(localPath, nameTrim);
+                    if (newLocal == null)
+                        throw new InvalidOperationException("Cannot rename to that name.");
+                    if (Directory.Exists(newLocal) || File.Exists(newLocal))
+                        throw new InvalidOperationException($"A folder named \"{nameTrim}\" already exists.");
+
+                    Directory.Move(localPath, newLocal);
+
+                    // Mapped root: LocalPath must follow the directory move.
+                    var selfMap = mappingsSnapshot.FirstOrDefault(
+                        m => m.CloudFolderId == item.Id && !string.IsNullOrWhiteSpace(m.LocalPath));
+                    if (selfMap != null)
+                    {
+                        await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                        {
+                            selfMap.LocalPath = newLocal;
+                            selfMap.CloudFolderName = nameTrim;
+                            _syncStore.Save(SyncMappings);
+                        });
+                        syncRoot = selfMap;
+                    }
+                    else if (CloudMappingMirrorPaths.TryGetSyncedMirror(
+                                 ListedFolderId ?? item.Id,
+                                 breadcrumbSnapshot,
+                                 mappingsSnapshot,
+                                 out var mapUnder,
+                                 out _))
+                    {
+                        syncRoot = mapUnder;
+                    }
+                    else
+                    {
+                        // Walk mappings by path coverage when tree row ≠ listed tip.
+                        foreach (var m in mappingsSnapshot)
+                        {
+                            if (string.IsNullOrWhiteSpace(m.LocalPath)) continue;
+                            if (LocalPathCoverage.IsUnderOrEqual(localPath, m.LocalPath)
+                                || LocalPathCoverage.IsUnderOrEqual(newLocal, m.LocalPath))
+                            {
+                                syncRoot = m;
+                                break;
+                            }
+                        }
+                    }
+
+                    // QSL1 NotesRootPaths root rename — rewrite settings path.
+                    await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                    {
+                        TryRewriteNotesRootAfterLocalRename(localPath, newLocal);
+                    });
+                }
+
+                var isLocalBrowse = QuickStoreLocalRoot.IsLocalBrowseId(item.Id)
+                    || CloudInteractiveListing.IsProvisionalLocalId(item.Id);
+
+                if (syncRoot != null && !string.IsNullOrWhiteSpace(syncRoot.LocalPath))
+                {
+                    await _mappedSync.RunFolderSynchronizeAsync(
+                        syncRoot.CloudFolderId, syncRoot.LocalPath);
+                }
+                else if (!isLocalBrowse)
+                {
+                    await _api.AddValueAsync(item.Id, nameTrim);
+                }
+                else if (string.IsNullOrWhiteSpace(newLocal))
+                {
+                    throw new InvalidOperationException("Local folder path not found.");
+                }
+
+                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    ApplyRenamedFolderChrome(item.Id, oldName, nameTrim, newLocal);
+                    StatusText = "Renamed";
+                    _ = LoadCurrentAsync(quiet: true);
+                });
+            }
+            catch (Exception ex)
+            {
+                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() => ReportCaughtException(ex));
+            }
+        });
+    }
+
+    private string? ResolveRenameLocalPath(CloudItemViewModel item)
+    {
+        if (_folderTreeLocalDirectory.TryGetValue(item.Id, out var cached)
+            && !string.IsNullOrWhiteSpace(cached))
+            return cached;
+
+        if (TryResolveLocalOnlyDirectory(item.Id, out var qsl, out _, out _))
+            return qsl;
+
+        return CloudMappingMirrorPaths.GetLocalPathForCloudItem(
+            item, BreadcrumbPath, SyncMappings);
+    }
+
+    private void TryRewriteNotesRootAfterLocalRename(string oldPath, string newPath)
+    {
+        if (!NotesRootSettings.TryNormalize(oldPath, out var oldFull)
+            || !NotesRootSettings.TryNormalize(newPath, out var newFull))
+            return;
+
+        var settings = _settingsService.LoadSettings();
+        var roots = NotesRootSettings.ResolveRoots(settings);
+        if (!roots.Any(r => NotesRootSettings.PathsEqual(r, oldFull)))
+            return;
+
+        var next = CloudFolderRename.ReplaceRootPath(roots, oldFull, newFull);
+        var selected = NotesRootSettings.ResolveSelected(settings, roots);
+        if (NotesRootSettings.PathsEqual(selected, oldFull))
+            selected = newFull;
+        NotesRootSettings.Write(settings, next, selected);
+        _settingsService.SaveSettings(settings);
+        LocalOnlyRootsChanged?.Invoke();
+    }
+
+    private void ApplyRenamedFolderChrome(Guid id, string oldName, string newName, string? newLocalPath)
+    {
+        _folderTreeNames[id] = newName;
+        if (!string.IsNullOrWhiteSpace(newLocalPath))
+            _folderTreeLocalDirectory[id] = newLocalPath;
+
+        foreach (var row in FolderTreeRows)
+        {
+            if (row.Id == id)
+                row.Name = newName;
+        }
+
+        foreach (var b in BreadcrumbPath)
+        {
+            if (b.Id == id)
+                b.Name = newName;
+        }
+
+        OnPropertyChanged(nameof(BreadcrumbPath));
+
+        var listItem = Items.FirstOrDefault(i => i.Id == id);
+        if (listItem != null)
+            listItem.Name = newName;
+
+        if (CurrentEntity?.Id == id)
+        {
+            CurrentEntity = CurrentEntity with { Name = newName };
+            OnPropertyChanged(nameof(CurrentEntity));
+            OnPropertyChanged(nameof(HeaderTitle));
+        }
+
+        // Keep mapping display name when this id is a mapped root (path already updated).
+        var map = SyncMappings.FirstOrDefault(m => m.CloudFolderId == id);
+        if (map != null && !string.Equals(map.CloudFolderName, newName, StringComparison.Ordinal))
+        {
+            map.CloudFolderName = newName;
+            _syncStore.Save(SyncMappings);
+        }
+
+        _ = oldName;
+    }
 }
