@@ -1,5 +1,6 @@
 using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
+using Xunit;
 
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
