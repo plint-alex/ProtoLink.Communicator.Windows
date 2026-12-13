@@ -6,6 +6,7 @@ namespace ProtoLink.Communicator.Windows.Dialogs;
 public partial class InputDialog : Window
 {
     private string? _result;
+    private bool _isFinishing;
 
     public InputDialog()
     {
@@ -40,9 +41,10 @@ public partial class InputDialog : Window
 
     private void CommitAndClose()
     {
+        if (_isFinishing) return;
+        _isFinishing = true;
         _result = InputTextBox?.Text?.Trim();
-        DialogResult = true;
-        Close();
+        DialogResultGuard.TrySet(this, true);
     }
 
     private void OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -57,7 +59,8 @@ public partial class InputDialog : Window
 
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        if (_isFinishing) return;
+        _isFinishing = true;
+        DialogResultGuard.TrySet(this, false);
     }
 }
