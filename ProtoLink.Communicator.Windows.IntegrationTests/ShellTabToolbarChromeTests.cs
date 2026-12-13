@@ -59,7 +59,7 @@ public class ShellTabToolbarChromeTests
     }
 
     [Fact]
-    public void MainWindow_ShellTabs_LiveAtBottom_Wtb1()
+    public void MainWindow_ShellChrome_Wsa1_TabsBottom_ActionsTop()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         string? xamlPath = null;
@@ -75,12 +75,23 @@ public class ShellTabToolbarChromeTests
         }
         Assert.NotNull(xamlPath);
         var xaml = File.ReadAllText(xamlPath!);
+        Assert.Contains("WSA1", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Shell top actions\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Shell bottom tabs\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("WTB1", xaml, StringComparison.Ordinal);
+
+        var topIdx = xaml.IndexOf("Shell top actions", StringComparison.Ordinal);
         var contentIdx = xaml.IndexOf("PART_SelectedContentHost", StringComparison.Ordinal);
         var tabsIdx = xaml.IndexOf("Shell bottom tabs", StringComparison.Ordinal);
-        Assert.True(contentIdx >= 0 && tabsIdx > contentIdx, "Content host must precede bottom tab strip in template");
-        Assert.Contains("Grid.Row=\"0\" ContentSource=\"SelectedContent\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Grid.Row=\"1\" Background=\"{DynamicResource ToolbarBackground}\"", xaml, StringComparison.Ordinal);
+        Assert.True(topIdx >= 0 && contentIdx > topIdx && tabsIdx > contentIdx,
+            "Template order must be top actions → content → bottom tabs");
+
+        var bottomSlice = xaml[tabsIdx..];
+        Assert.Contains("TabPanel IsItemsHost=\"True\"", bottomSlice, StringComparison.Ordinal);
+        Assert.DoesNotContain("SettingsButtonInTemplate", bottomSlice, StringComparison.Ordinal);
+        Assert.DoesNotContain("TabToolbarPanel", bottomSlice, StringComparison.Ordinal);
+
+        Assert.Contains("Grid.Row=\"0\" Background=\"{DynamicResource ToolbarBackground}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Grid.Row=\"1\" ContentSource=\"SelectedContent\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Grid.Row=\"2\" Background=\"{DynamicResource ToolbarBackground}\"", xaml, StringComparison.Ordinal);
     }
 }
