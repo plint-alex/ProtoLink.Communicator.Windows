@@ -5,7 +5,8 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// MLS1/MLS2/MLS4 — loading ⇒ bottom status visible; idle strip collapsed; no Ready text; center overlay absent.
+/// MLS1/MLS2/MLS4/MLS5 — loading ⇒ bottom status visible; idle strip collapsed; no Ready;
+/// concurrent candidates rotate one-by-one.
 /// </summary>
 [Trait("Category", "Offline")]
 public class MessengerStatusStripTests
@@ -68,6 +69,67 @@ public class MessengerStatusStripTests
     }
 
     [Fact]
+    public void ListConcurrentCandidates_ListsAllHonestStatuses_NoConcat()
+    {
+        var both = MessengerStatusStrip.ListConcurrentCandidates(true, true);
+        Assert.Equal(
+            new[] { MessengerStatusStrip.LoadingStatus, MessengerStatusStrip.UpdatingStatus },
+            both);
+
+        var withSoft = MessengerStatusStrip.ListConcurrentCandidates(true, true, "Copied");
+        Assert.Equal(
+            new[]
+            {
+                MessengerStatusStrip.LoadingStatus,
+                MessengerStatusStrip.UpdatingStatus,
+                "Copied"
+            },
+            withSoft);
+
+        Assert.DoesNotContain(" / ", string.Join("", withSoft), StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", string.Join("", withSoft), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ResolveVisibleStatus_RotatesOneByOne_WhileMulti()
+    {
+        var candidates = MessengerStatusStrip.ListConcurrentCandidates(true, true, "Copied");
+        Assert.Equal(3, candidates.Count);
+
+        Assert.Equal(
+            MessengerStatusStrip.LoadingStatus,
+            MessengerStatusStrip.ResolveVisibleStatus(candidates, 0));
+        Assert.Equal(
+            MessengerStatusStrip.UpdatingStatus,
+            MessengerStatusStrip.ResolveVisibleStatus(candidates, MessengerStatusStrip.RotateIntervalMs));
+        Assert.Equal(
+            "Copied",
+            MessengerStatusStrip.ResolveVisibleStatus(candidates, MessengerStatusStrip.RotateIntervalMs * 2L));
+        Assert.Equal(
+            MessengerStatusStrip.LoadingStatus,
+            MessengerStatusStrip.ResolveVisibleStatus(candidates, MessengerStatusStrip.RotateIntervalMs * 3L));
+
+        // Never concatenates — always exactly one of the candidates.
+        for (var i = 0; i < 10; i++)
+        {
+            var visible = MessengerStatusStrip.ResolveVisibleStatus(
+                candidates,
+                i * (long)MessengerStatusStrip.RotateIntervalMs);
+            Assert.Contains(visible, candidates);
+            Assert.DoesNotContain(" / ", visible, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void ResolveVisibleStatus_SingleCandidate_ShowsImmediately()
+    {
+        var one = MessengerStatusStrip.ListConcurrentCandidates(true, false);
+        Assert.Equal(
+            MessengerStatusStrip.LoadingStatus,
+            MessengerStatusStrip.ResolveVisibleStatus(one, MessengerStatusStrip.RotateIntervalMs * 99L));
+    }
+
+    [Fact]
     public void MessengerView_DocksStatusBottom_NoCenterChatLoadingOverlay()
     {
         var path = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Views", "MessengerView.xaml");
@@ -113,5 +175,16 @@ public class MessengerStatusStripTests
         Assert.True(composerIdx < stripIdx, "MLS3: ChatStatusStrip must be under composer (after ComposerBox in XAML)");
         Assert.Contains("x:Name=\"ChatStatusStrip\" Grid.Row=\"3\"", text, StringComparison.Ordinal);
         Assert.Contains("MinHeight=\"28\"", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MessengerViewModel_WiresMls5RotateTimer()
+    {
+        var path = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "ViewModels", "MessengerViewModel.cs");
+        var text = File.ReadAllText(path);
+        Assert.Contains("EnsureStatusRotateTimer", text, StringComparison.Ordinal);
+        Assert.Contains("ListConcurrentCandidates", text, StringComparison.Ordinal);
+        Assert.Contains("RotateIntervalMs", text, StringComparison.Ordinal);
+        Assert.Contains("clockMs: _statusClockMs", text, StringComparison.Ordinal);
     }
 }

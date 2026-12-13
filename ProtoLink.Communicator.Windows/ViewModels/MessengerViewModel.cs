@@ -39,6 +39,8 @@ public partial class MessengerViewModel : ViewModelBase
     private readonly Dictionary<Guid, string> _userLoginCache = new();
     private readonly MessengerDiskCache _diskCache;
     private DispatcherTimer? _chatPollTimer;
+    private DispatcherTimer? _statusRotateTimer;
+    private long _statusClockMs;
     private int _loadMessagesBusy;
     private int _loadMessagesQueued;
     private int _loadOlderBusy;
@@ -162,8 +164,7 @@ public partial class MessengerViewModel : ViewModelBase
             if (_isChatLoading == value) return;
             _isChatLoading = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(BottomStatusText));
-            OnPropertyChanged(nameof(ShowBottomStatusStrip));
+            NotifyBottomStatusChanged();
         }
     }
 
@@ -179,20 +180,60 @@ public partial class MessengerViewModel : ViewModelBase
             _isContactsLoading = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(ShowContactsEmpty));
-            OnPropertyChanged(nameof(BottomStatusText));
-            OnPropertyChanged(nameof(ShowBottomStatusStrip));
+            NotifyBottomStatusChanged();
         }
     }
 
     /// <summary>
-    /// MLS1/MLS3/MLS4 — Loading… / Updating… under composer when busy; idle strip collapsed (no Ready).
+    /// MLS1/MLS3/MLS4/MLS5 — Loading… / Updating… under composer when busy (one-at-a-time rotate);
+    /// idle strip collapsed (no Ready).
     /// </summary>
     public string BottomStatusText =>
-        MessengerStatusStrip.ResolveBottomStatus(IsChatLoading, IsContactsLoading);
+        MessengerStatusStrip.ResolveBottomStatus(IsChatLoading, IsContactsLoading, clockMs: _statusClockMs);
 
     /// <summary>MLS4 — strip visible only when BottomStatusText is non-empty.</summary>
     public bool ShowBottomStatusStrip =>
         MessengerStatusStrip.ShowBottomStatusStrip(IsChatLoading, IsContactsLoading);
+
+    private void NotifyBottomStatusChanged()
+    {
+        EnsureStatusRotateTimer();
+        OnPropertyChanged(nameof(BottomStatusText));
+        OnPropertyChanged(nameof(ShowBottomStatusStrip));
+    }
+
+    /// <summary>MLS5 — tick the visible status while ≥2 candidates stay concurrent.</summary>
+    private void EnsureStatusRotateTimer()
+    {
+        var multi = MessengerStatusStrip
+            .ListConcurrentCandidates(IsChatLoading, IsContactsLoading)
+            .Count >= 2;
+        if (!multi)
+        {
+            _statusRotateTimer?.Stop();
+            _statusClockMs = 0;
+            return;
+        }
+
+        if (_statusRotateTimer == null)
+        {
+            _statusRotateTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(MessengerStatusStrip.RotateIntervalMs)
+            };
+            _statusRotateTimer.Tick += (_, _) =>
+            {
+                _statusClockMs += MessengerStatusStrip.RotateIntervalMs;
+                OnPropertyChanged(nameof(BottomStatusText));
+            };
+        }
+
+        if (!_statusRotateTimer.IsEnabled)
+        {
+            _statusClockMs = 0;
+            _statusRotateTimer.Start();
+        }
+    }
 
     /// <summary>Honest empty after load finished with zero rows (not silent in-flight empty).</summary>
     public bool ShowContactsEmpty =>
