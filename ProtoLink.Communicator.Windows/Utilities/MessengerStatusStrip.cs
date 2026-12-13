@@ -1,15 +1,15 @@
 namespace ProtoLink.Communicator.Windows.Utilities;
 
 /// <summary>
-/// MLS1/MLS3 — Messenger load/sync chrome docks in a reserved bottom strip under the composer
-/// (Cloud status no-jump family). Center “Loading…” overlays over chat / chats list are forbidden;
-/// leave-Loading budget stays elsewhere.
+/// MLS1/MLS3/MLS4 — Messenger load/sync chrome docks under the composer (or contacts list bottom)
+/// when busy. Center “Loading…” overlays are forbidden. MLS4 collapses the strip when idle
+/// (supersedes MLS2 reserved blank height); MLS3 under-composer placement stays when shown.
 /// </summary>
 public static class MessengerStatusStrip
 {
     public const string LoadingStatus = "Loading…";
     public const string UpdatingStatus = "Updating…";
-    /// <summary>Legacy idle label (MLS1). MLS2 keeps strip height but paints blank instead.</summary>
+    /// <summary>Legacy idle label (MLS1). MLS2/MLS4 never paint Ready.</summary>
     public const string ReadyStatus = "Ready";
 
     /// <summary>Center chat overlay must never paint (MLS1).</summary>
@@ -19,9 +19,14 @@ public static class MessengerStatusStrip
     public static bool ShowCenterContactsLoading(bool isContactsLoading) => false;
 
     /// <summary>
-    /// Reserved bottom strip stays visible across idle↔busy so the message/list pane does not reflow.
+    /// MLS4: strip visible only when there is honest status text (busy/ephemeral).
+    /// Idle/Ready collapses entirely — no reserved blank chrome.
     /// </summary>
-    public static bool ShowBottomStatusStrip => true;
+    public static bool ShowBottomStatusStrip(
+        bool isChatLoading,
+        bool isContactsLoading,
+        string? ephemeralStatus = null) =>
+        !string.IsNullOrEmpty(ResolveBottomStatus(isChatLoading, isContactsLoading, ephemeralStatus));
 
     /// <summary>
     /// Honest bottom status: chat load wins, then contacts refresh, else blank (MLS2 — no idle Ready).

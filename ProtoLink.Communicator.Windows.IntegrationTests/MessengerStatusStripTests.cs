@@ -5,7 +5,7 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// MLS1/MLS2 — loading ⇒ bottom status visible; idle Ready text blank; center overlay absent.
+/// MLS1/MLS2/MLS4 — loading ⇒ bottom status visible; idle strip collapsed; no Ready text; center overlay absent.
 /// </summary>
 [Trait("Category", "Offline")]
 public class MessengerStatusStripTests
@@ -58,9 +58,13 @@ public class MessengerStatusStripTests
     }
 
     [Fact]
-    public void BottomStrip_ReservedAlwaysVisible()
+    public void BottomStrip_CollapsedWhenIdle_VisibleWhenBusy()
     {
-        Assert.True(MessengerStatusStrip.ShowBottomStatusStrip);
+        // MLS4: supersedes MLS2 reserved idle height.
+        Assert.False(MessengerStatusStrip.ShowBottomStatusStrip(false, false));
+        Assert.True(MessengerStatusStrip.ShowBottomStatusStrip(true, false));
+        Assert.True(MessengerStatusStrip.ShowBottomStatusStrip(false, true));
+        Assert.True(MessengerStatusStrip.ShowBottomStatusStrip(false, false, "Copied"));
     }
 
     [Fact]
@@ -72,6 +76,7 @@ public class MessengerStatusStripTests
         Assert.Contains("x:Name=\"ChatStatusStrip\"", text, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"ContactsStatusStrip\"", text, StringComparison.Ordinal);
         Assert.Contains("BottomStatusText", text, StringComparison.Ordinal);
+        Assert.Contains("ShowBottomStatusStrip", text, StringComparison.Ordinal);
 
         // Chat loading AutomationProperties must live on the bottom strip, not a centered overlay.
         var chatLoading = Regex.Match(

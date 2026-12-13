@@ -471,20 +471,18 @@
                 <!-- CFC1 note: EntityHeader chrome deleted; ShareSheet still overlays facts/preview rows. -->
             </Grid>
 
-            <!-- CSB2: Offline / status banners (UX Pattern 5) full-width under MainColumn
-                 (list + Entity/info). Quiet Ready stays visible so listing height does not jump
-                 idle↔busy; network strip swaps with status when offline; Force progress still
-                 beats network. Layout code leaves BrowseRowStatus alone (List/Entity stay rows 0–2). -->
+            <!-- CSB2/CSB3: Offline / status banners full-width under MainColumn (list + Entity/info).
+                 CSB3: quiet Ready collapses (no reserved MinHeight idle chrome); busy/honest still
+                 show. Network strip swaps with status when offline; Force still beats network. -->
             <StackPanel x:Name="CloudStatusStrip" Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3"
-                        MinHeight="28"
                         AutomationProperties.Name="Cloud status strip">
-                <Border Padding="12,6" Background="{DynamicResource AccentSoftBrush}"
+                <Border Padding="12,6" MinHeight="28" Background="{DynamicResource AccentSoftBrush}"
                         BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,1,0,0"
                         Visibility="{Binding ShowNetworkBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <TextBlock Text="Waiting for network…" FontSize="12"
                                Foreground="{DynamicResource ForegroundBrush}"/>
                 </Border>
-                <Border Padding="12,6" Background="{DynamicResource ToolbarBackground}"
+                <Border Padding="12,6" MinHeight="28" Background="{DynamicResource ToolbarBackground}"
                         BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,1,0,0"
                         Visibility="{Binding ShowStatusBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <DockPanel LastChildFill="True">

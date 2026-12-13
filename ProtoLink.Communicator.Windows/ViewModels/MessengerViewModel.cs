@@ -163,6 +163,7 @@ public partial class MessengerViewModel : ViewModelBase
             _isChatLoading = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(BottomStatusText));
+            OnPropertyChanged(nameof(ShowBottomStatusStrip));
         }
     }
 
@@ -179,17 +180,19 @@ public partial class MessengerViewModel : ViewModelBase
             OnPropertyChanged();
             OnPropertyChanged(nameof(ShowContactsEmpty));
             OnPropertyChanged(nameof(BottomStatusText));
+            OnPropertyChanged(nameof(ShowBottomStatusStrip));
         }
     }
 
     /// <summary>
-    /// MLS1/MLS3 reserved bottom strip under composer — Loading… / Updating… / blank idle (no center overlay; no list jump).
+    /// MLS1/MLS3/MLS4 — Loading… / Updating… under composer when busy; idle strip collapsed (no Ready).
     /// </summary>
     public string BottomStatusText =>
         MessengerStatusStrip.ResolveBottomStatus(IsChatLoading, IsContactsLoading);
 
-    /// <summary>MLS1 — reserved strip always painted so chat/list height stays stable.</summary>
-    public bool ShowBottomStatusStrip => MessengerStatusStrip.ShowBottomStatusStrip;
+    /// <summary>MLS4 — strip visible only when BottomStatusText is non-empty.</summary>
+    public bool ShowBottomStatusStrip =>
+        MessengerStatusStrip.ShowBottomStatusStrip(IsChatLoading, IsContactsLoading);
 
     /// <summary>Honest empty after load finished with zero rows (not silent in-flight empty).</summary>
     public bool ShowContactsEmpty =>

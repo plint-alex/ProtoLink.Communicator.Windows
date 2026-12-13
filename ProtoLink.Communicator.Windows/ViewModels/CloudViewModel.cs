@@ -381,9 +381,8 @@ public partial class CloudViewModel : ViewModelBase
     public bool ShowNetworkBanner => ComputeShowNetworkBanner(_showNetworkBanner, _statusText);
 
     /// <summary>
-    /// Reserved status chrome (approach A): stays visible for Ready/idle/empty so the list pane
-    /// does not jump when status flips idle↔busy. Hidden only when the network banner owns the
-    /// strip (unless Force progress wins — tester FAIL 1.0.85–1.0.87).
+    /// CSB2/CSB3 status chrome under MainColumn: visible for busy/honest statuses; collapsed on
+    /// quiet Ready/idle (CSB3). Hidden when the network banner owns the strip unless Force wins.
     /// </summary>
     public bool ShowStatusBanner => ComputeShowStatusBanner(_statusText, _showNetworkBanner);
 
@@ -1913,10 +1912,21 @@ public partial class CloudViewModel : ViewModelBase
     internal static bool ComputeShowNetworkBanner(bool networkBannerFlag, string? statusText) =>
         networkBannerFlag && !IsForceProgressStatus(statusText);
 
+    /// <summary>Quiet Ready / blank — CSB3 collapses the status strip and never paints Ready.</summary>
+    internal static bool IsQuietReadyStatus(string? statusText) =>
+        string.IsNullOrWhiteSpace(statusText)
+        || string.Equals(statusText.Trim(), "Ready", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// Reserved bottom status strip (CSB2 under MainColumn): visible for Ready/idle so listing height stays stable;
-    /// yields to network banner unless Force progress must stay painted.
+    /// CSB2/CSB3 bottom status strip under MainColumn: busy/honest statuses paint; quiet Ready
+    /// collapses (CSB3). Yields to network banner unless Force progress must stay painted.
     /// </summary>
-    internal static bool ComputeShowStatusBanner(string? statusText, bool networkBannerFlag) =>
-        !networkBannerFlag || IsForceProgressStatus(statusText);
+    internal static bool ComputeShowStatusBanner(string? statusText, bool networkBannerFlag)
+    {
+        if (IsQuietReadyStatus(statusText))
+            return false;
+        if (IsForceProgressStatus(statusText))
+            return true;
+        return !networkBannerFlag;
+    }
 }

@@ -6,40 +6,51 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// Cloud MainColumn status chrome: reserved Ready/idle height (no listing jump) + CSB2 full-width
-/// bottom dock under list + Entity/info. Force still beats network banner.
+/// Cloud MainColumn status chrome: CSB3 hide quiet Ready + CSB2 full-width bottom dock under
+/// list + Entity/info. Force still beats network banner.
 /// </summary>
 [Trait("Category", "Offline")]
 public class CloudStatusBannerLayoutTests
 {
     [Theory]
     [InlineData("Ready")]
+    [InlineData("ready")]
     [InlineData("")]
     [InlineData("   ")]
+    [InlineData(null)]
+    public void ShowStatusBanner_HiddenOnQuietReady(string? status)
+    {
+        Assert.True(CloudViewModel.IsQuietReadyStatus(status));
+        Assert.False(CloudViewModel.ComputeShowStatusBanner(status, networkBannerFlag: false));
+        Assert.False(CloudViewModel.ComputeShowStatusBanner(status, networkBannerFlag: true));
+    }
+
+    [Theory]
     [InlineData("Loading...")]
     [InlineData("Loading…")]
     [InlineData("Syncing…")]
     [InlineData("Uploading…")]
+    [InlineData("Cancelling…")]
+    [InlineData("Deleting…")]
     [InlineData("Soft Ready")]
-    [InlineData(null)]
-    public void ShowStatusBanner_StaysVisibleAcrossIdleBusy_WhenNetworkOff(string? status)
+    [InlineData("Error: boom")]
+    public void ShowStatusBanner_VisibleForBusyHonest_WhenNetworkOff(string status)
     {
+        Assert.False(CloudViewModel.IsQuietReadyStatus(status));
         Assert.True(CloudViewModel.ComputeShowStatusBanner(status, networkBannerFlag: false));
     }
 
     [Fact]
-    public void ShowStatusBanner_NoFlipOnReadyLoadingReadyCycle()
+    public void ShowStatusBanner_ReadyBusyReadyCycle_CollapsesOnReady()
     {
-        Assert.True(CloudViewModel.ComputeShowStatusBanner("Ready", false));
+        Assert.False(CloudViewModel.ComputeShowStatusBanner("Ready", false));
         Assert.True(CloudViewModel.ComputeShowStatusBanner("Loading...", false));
         Assert.True(CloudViewModel.ComputeShowStatusBanner("Syncing…", false));
         Assert.True(CloudViewModel.ComputeShowStatusBanner("Uploading…", false));
-        Assert.True(CloudViewModel.ComputeShowStatusBanner("Soft Ready", false));
-        Assert.True(CloudViewModel.ComputeShowStatusBanner("Ready", false));
+        Assert.False(CloudViewModel.ComputeShowStatusBanner("Ready", false));
     }
 
     [Theory]
-    [InlineData("Ready")]
     [InlineData("Loading...")]
     [InlineData("Syncing…")]
     [InlineData("Soft Ready")]
@@ -61,22 +72,28 @@ public class CloudStatusBannerLayoutTests
     }
 
     [Fact]
-    public void CloudView_StatusStrip_DocksFullWidthUnderMainColumn()
+    public void CloudView_StatusStrip_DocksFullWidthUnderMainColumn_NoIdleMinHeight()
     {
         var path = Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         var text = File.ReadAllText(path);
 
-        // CSB2: CloudStatusStrip is MainPanesGrid Row=3 spanning list + Entity/info — not ListPane-only.
+        // CSB2: CloudStatusStrip is MainPanesGrid BrowseRowStatus (Row=4 with QS1 Notes row) spanning list + Entity/info.
         Assert.Contains(
-            "x:Name=\"CloudStatusStrip\" Grid.Row=\"3\" Grid.Column=\"0\" Grid.ColumnSpan=\"3\"",
+            "x:Name=\"CloudStatusStrip\" Grid.Row=\"4\" Grid.Column=\"0\" Grid.ColumnSpan=\"3\"",
             text,
             StringComparison.Ordinal);
         Assert.Contains("x:Name=\"BrowseRowStatus\" Height=\"Auto\"", text, StringComparison.Ordinal);
-        Assert.Contains("MinHeight=\"28\"", text, StringComparison.Ordinal);
+
+        // CSB3: outer strip must not reserve MinHeight when both banners collapsed.
+        var stripOpen = text.IndexOf("x:Name=\"CloudStatusStrip\"", StringComparison.Ordinal);
+        Assert.True(stripOpen >= 0);
+        var stripHeaderEnd = text.IndexOf('>', stripOpen);
+        var stripHeader = text.Substring(stripOpen, stripHeaderEnd - stripOpen);
+        Assert.DoesNotContain("MinHeight", stripHeader, StringComparison.Ordinal);
 
         var mainPanes = Regex.Match(
             text,
-            @"Grid x:Name=""MainPanesGrid""[\s\S]*?x:Name=""CloudStatusStrip"" Grid\.Row=""3"" Grid\.Column=""0"" Grid\.ColumnSpan=""3""",
+            @"Grid x:Name=""MainPanesGrid""[\s\S]*?x:Name=""CloudStatusStrip"" Grid\.Row=""4"" Grid\.Column=""0"" Grid\.ColumnSpan=""3""",
             RegexOptions.Singleline);
         Assert.True(mainPanes.Success, "CloudStatusStrip must live inside MainPanesGrid");
 

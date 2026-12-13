@@ -159,7 +159,7 @@
                            AutomationProperties.Name="Contacts empty"
                            Visibility="{Binding ShowContactsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
             </Grid>
-            <!-- MLS1: contacts load/sync in reserved bottom strip — no center Loading overlay -->
+            <!-- MLS1/MLS4: contacts load/sync strip — collapsed when idle (no Ready / no reserved blank) -->
             <Border x:Name="ContactsStatusStrip" Grid.Row="2"
                     Padding="12,6" MinHeight="28"
                     Background="{DynamicResource ToolbarBackground}"
@@ -729,7 +729,7 @@
                 </Grid>
             </Border>
 
-            <!-- MLS3: reserved chat load/sync strip under composer -->
+            <!-- MLS3/MLS4: chat load/sync strip under composer — collapsed when idle -->
             <Border x:Name="ChatStatusStrip" Grid.Row="3"
                     Padding="12,6" MinHeight="28"
                     Background="{DynamicResource ToolbarBackground}"
