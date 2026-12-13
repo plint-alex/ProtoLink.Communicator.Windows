@@ -517,7 +517,8 @@ public partial class MainWindow : Window
     private void UpdateTabToolbar(System.Windows.Controls.Panel toolbarPanel)
     {
         // QS1: Quick store gear chrome = CARG1 Refresh + Add-local + Map.
-        // MBP1: Messenger ← Back in this same panel, left of Settings (visibility-bound).
+        // MCA1: Messenger New group icon in this same panel (near Settings).
+        // MBP1: Messenger ← Back immediately left of Settings (visibility-bound).
         // QBP1: Quick store ← Back last in QS actions (immediately left of Settings).
         toolbarPanel.Children.Clear();
         var actionIds = ShellTabToolbarChrome.PermanentActionIds(MainTabControl.SelectedIndex);
@@ -528,11 +529,28 @@ public partial class MainWindow : Window
 
             toolbarPanel.Children.Add(id switch
             {
+                ShellTabToolbarChrome.MessengerNewGroupActionId => CreateMessengerNewGroupButton(),
                 ShellTabToolbarChrome.MessengerBackActionId => CreateMessengerBackButton(),
                 ShellTabToolbarChrome.QuickStoreBackActionId => CreateQuickStoreBackButton(),
                 _ => CreateCloudChromeButton(id)
             });
         }
+    }
+
+    private System.Windows.Controls.Button CreateMessengerNewGroupButton()
+    {
+        var button = CreateShellChromeButton();
+        button.Content = "👥";
+        button.ToolTip = "New group";
+        System.Windows.Automation.AutomationProperties.SetName(button, "New group");
+        if (_messengerViewModel == null)
+        {
+            button.IsEnabled = false;
+            return button;
+        }
+
+        button.Command = _messengerViewModel.CreateGroupCommand;
+        return button;
     }
 
     private System.Windows.Controls.Button CreateMessengerBackButton()

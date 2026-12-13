@@ -5,6 +5,7 @@ namespace ProtoLink.Communicator.Windows.Utilities;
 /// permanent shell TabToolbar (FAB / empty / context / entity ⋮ / Info own those jobs).
 /// QS1/QSL1: Quick store gear chrome = CARG1 Refresh + Add-local + Map-to-Cloud.
 /// MBP1: Messenger ← Back lives left of Settings in this same panel (visibility-bound).
+/// MCA1: Messenger New group icon in this same panel (no contacts Chats/Refresh header).
 /// QBP1: Quick store ← Back last in QS actions (immediately left of Settings).
 /// Notes-only Add/Remove/Map gear actions are deleted with the dual-tab IA.
 /// </summary>
@@ -32,11 +33,16 @@ public static class ShellTabToolbarChrome
     /// <summary>QBP1: ← Back to Folders — left of Settings; visibility = tree off-screen.</summary>
     public const string QuickStoreBackActionId = "quick-store-back";
 
-    /// <summary>MBP1: ← Back to chats — left of Settings; visibility = list off-screen.</summary>
+    /// <summary>MCA1: New group icon — left of MBP1 ← / Settings (always on Messenger tab).</summary>
+    public const string MessengerNewGroupActionId = "messenger-new-group";
+
+    /// <summary>MBP1: ← Back to chats — immediately left of Settings; visibility = list off-screen.</summary>
     public const string MessengerBackActionId = "messenger-back";
 
     private static readonly string[] MessengerChromeActions =
     {
+        MessengerNewGroupActionId,
+        // Last = immediately left of Settings gear (MBP1).
         MessengerBackActionId
     };
 
@@ -51,7 +57,7 @@ public static class ShellTabToolbarChrome
 
     /// <summary>
     /// Permanent TabToolbar actions for a shell tab.
-    /// Messenger: MBP1 ← Back (visibility-bound).
+    /// Messenger: MCA1 New group + MBP1 ← Back (visibility-bound).
     /// Quick store: Refresh + Add-local + Map + QBP1 ← Back.
     /// </summary>
     public static IReadOnlyList<string> PermanentActionIds(int selectedTabIndex) =>
@@ -80,7 +86,7 @@ public static class ShellTabToolbarChrome
         IsCloudChromeAction(actionId);
 
     public static bool IsMessengerChromeAction(string actionId) =>
-        actionId is MessengerBackActionId;
+        actionId is MessengerNewGroupActionId or MessengerBackActionId;
 
     public static bool IsWiredPermanentAction(string actionId) =>
         IsQuickStoreChromeAction(actionId) || IsMessengerChromeAction(actionId);

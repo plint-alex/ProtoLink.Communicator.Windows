@@ -7,12 +7,21 @@ namespace ProtoLink.Communicator.Windows.IntegrationTests;
 public class ShellTabToolbarChromeTests
 {
     [Fact]
-    public void PermanentActionIds_Messenger_IsMbp1BackOnly()
+    public void PermanentActionIds_Messenger_IsMca1NewGroupPlusMbp1Back()
     {
         var ids = ShellTabToolbarChrome.PermanentActionIds(ShellTabToolbarChrome.MessengerTabIndex);
-        Assert.Equal(new[] { ShellTabToolbarChrome.MessengerBackActionId }, ids);
+        Assert.Equal(
+            new[]
+            {
+                ShellTabToolbarChrome.MessengerNewGroupActionId,
+                ShellTabToolbarChrome.MessengerBackActionId
+            },
+            ids);
+        Assert.True(ShellTabToolbarChrome.IsMessengerChromeAction(ShellTabToolbarChrome.MessengerNewGroupActionId));
         Assert.True(ShellTabToolbarChrome.IsMessengerChromeAction(ShellTabToolbarChrome.MessengerBackActionId));
+        Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.MessengerNewGroupActionId));
         Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.MessengerBackActionId));
+        Assert.Equal(ShellTabToolbarChrome.MessengerBackActionId, ids[^1]);
     }
 
     [Fact]
@@ -59,11 +68,13 @@ public class ShellTabToolbarChromeTests
         Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.CloudAddLocalActionId));
         Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.CloudMapLocalActionId));
         Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.QuickStoreBackActionId));
+        Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.MessengerNewGroupActionId));
         Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.MessengerBackActionId));
         Assert.False(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.NotesAddRootActionId));
         Assert.False(ShellTabToolbarChrome.IsWiredPermanentAction("upload"));
         Assert.False(ShellTabToolbarChrome.IsCloudChromeAction(ShellTabToolbarChrome.NotesAddRootActionId));
         Assert.False(ShellTabToolbarChrome.IsCloudChromeAction(ShellTabToolbarChrome.MessengerBackActionId));
+        Assert.False(ShellTabToolbarChrome.IsCloudChromeAction(ShellTabToolbarChrome.MessengerNewGroupActionId));
         Assert.True(ShellTabToolbarChrome.IsCloudChromeAction(ShellTabToolbarChrome.QuickStoreBackActionId));
     }
 
