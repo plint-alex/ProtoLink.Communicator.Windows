@@ -48,7 +48,12 @@ public partial class CloudViewModel
 
     public async Task InitializeNavigationAsync()
     {
-        if (_authService.CurrentToken == null) return;
+        // QSL1: unsigned Quick store still opens local-only roots (Add + browse without login).
+        if (_authService.CurrentToken == null)
+        {
+            await TryInitializeLocalOnlyRootsAsync().ConfigureAwait(true);
+            return;
+        }
 
         var lastId = _settingsService.LoadSettings().LastOpenCloudEntityId;
 

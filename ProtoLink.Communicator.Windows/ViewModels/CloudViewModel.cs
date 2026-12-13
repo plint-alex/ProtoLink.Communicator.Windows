@@ -199,8 +199,11 @@ public partial class CloudViewModel : ViewModelBase
         ForceDownloadCurrentMappingCommand = new RelayCommand(_ => ForceDownloadCurrentMapping(), _ => HasCurrentFolderMapping);
         UnmapCurrentFolderCommand = new RelayCommand(_ => UnmapCurrentFolder(), _ => HasCurrentFolderMapping);
         AddLocalFolderCommand = new RelayCommand(
-            _ => _ = RunAddLocalFolderWizardAsync(),
+            _ => RunAddLocalOnlyRoot(),
             _ => ShowAddLocalFolderCta);
+        MapLocalFolderCommand = new RelayCommand(
+            _ => _ = RunAddLocalFolderWizardAsync(),
+            _ => ShowMapLocalFolderCta);
         ShowErrorDetailsCommand = new RelayCommand(_ => ShowErrorDetails(), _ => HasErrorDetails);
         CancelCloudOpCommand = new RelayCommand(
             _ => _ = CancelCloudOpAsync(),
@@ -551,6 +554,8 @@ public partial class CloudViewModel : ViewModelBase
     public string ShareButtonLabel =>
         ShareSheetStrings.ShareButton(_settingsService.LoadSettings().UiLanguage);
     public ICommand AddLocalFolderCommand { get; }
+    /// <summary>QSL1: explicit E6 Map (auth-gated) — not local-only Add.</summary>
+    public ICommand MapLocalFolderCommand { get; }
     public ICommand SyncCurrentMappingCommand { get; }
     public ICommand ForceUploadCurrentMappingCommand { get; }
     public ICommand ForceDownloadCurrentMappingCommand { get; }
@@ -661,8 +666,11 @@ public partial class CloudViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanMapCurrentFolder));
         OnPropertyChanged(nameof(CanDeleteCurrentEntity));
         OnPropertyChanged(nameof(ShowAddLocalFolderCta));
+        OnPropertyChanged(nameof(ShowMapLocalFolderCta));
         OnPropertyChanged(nameof(AddLocalFolderCtaLabel));
         OnPropertyChanged(nameof(AddLocalFolderAutomationName));
+        OnPropertyChanged(nameof(MapLocalFolderCtaLabel));
+        OnPropertyChanged(nameof(MapLocalFolderAutomationName));
         OnPropertyChanged(nameof(MapThisFolderLabel));
         OnPropertyChanged(nameof(IsInSharedWithMeScope));
         OnPropertyChanged(nameof(ShowSharedBrowseOnlyHint));
@@ -914,8 +922,19 @@ public partial class CloudViewModel : ViewModelBase
                 // Values-light + smaller Take (API-cached): IncludeValues Take=200 on MyNotesFolder
                 // ~15s alone / ~57s under cold-start; values-light alone still timed out on 1.0.93
                 // when tree hydrate + Refresh stacked Interactive GetEntities past UI timeout.
-                // CML1: provisional local-only folder — skip GetEntities (not an Api id).
-                if (CloudInteractiveListing.IsProvisionalLocalId(folderId))
+                // QSL1: unmapped local-only root / child — disk listing only (no Api / no SyncEngine).
+                if (QuickStoreLocalRoot.IsLocalBrowseId(folderId)
+                    || (_folderTreeLocalDirectory.ContainsKey(folderId)
+                        && !IsFolderSynced(folderId)
+                        && CloudInteractiveListing.IsProvisionalLocalId(folderId) == false
+                        && folderId != _myCloudRootId
+                        && !_knownCloudRootIds.Contains(folderId)
+                        && TryResolveLocalOnlyDirectory(folderId, out _, out _, out _)))
+                {
+                    fresh = BuildLocalOnlyListing(folderId);
+                }
+                // CML1: provisional local-only folder under a map — skip GetEntities (not an Api id).
+                else if (CloudInteractiveListing.IsProvisionalLocalId(folderId))
                 {
                     fresh = new List<CloudItemViewModel>();
                 }
@@ -949,7 +968,24 @@ public partial class CloudViewModel : ViewModelBase
                 }
 
                 // CML1: mapped folder → local disk ∪ cloud/graph children + presence.
-                fresh = ApplyMappedLocalUnion(folderId, fresh);
+                // QSL1 local-only browse skips union (no map / no presence invent).
+                if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId))
+                    fresh = ApplyMappedLocalUnion(folderId, fresh);
+            }
+
+            // QSL1: surface unmapped Notes roots beside My Cloud kids (Explorer entry points).
+            if (folderId == _myCloudRootId && _myCloudRootId != Guid.Empty)
+            {
+                var localRows = BuildUnmappedLocalRootRows().ToList();
+                if (localRows.Count > 0)
+                {
+                    var existing = new HashSet<Guid>(fresh.Select(i => i.Id));
+                    foreach (var row in localRows)
+                    {
+                        if (existing.Add(row.Id))
+                            fresh.Add(row);
+                    }
+                }
             }
 
             // User may have navigated away / newer Refresh superseded this load.
@@ -1053,8 +1089,11 @@ public partial class CloudViewModel : ViewModelBase
         OnPropertyChanged(nameof(EmptyListGlyph));
         OnPropertyChanged(nameof(CanMutateListedFolder));
         OnPropertyChanged(nameof(ShowAddLocalFolderCta));
+        OnPropertyChanged(nameof(ShowMapLocalFolderCta));
         OnPropertyChanged(nameof(AddLocalFolderCtaLabel));
         OnPropertyChanged(nameof(AddLocalFolderAutomationName));
+        OnPropertyChanged(nameof(MapLocalFolderCtaLabel));
+        OnPropertyChanged(nameof(MapLocalFolderAutomationName));
         OnPropertyChanged(nameof(ListedChildCount));
         OnPropertyChanged(nameof(ListedChildCountText));
         OnPropertyChanged(nameof(IsInSharedWithMeScope));

@@ -3,7 +3,7 @@ namespace ProtoLink.Communicator.Windows.Utilities;
 /// <summary>
 /// Chrome-minimal cycle-1: create + Download/Open must not live on the
 /// permanent shell TabToolbar (FAB / empty / context / entity ⋮ / Info own those jobs).
-/// QS1: Quick store gear chrome = CARG1 Refresh + Add-local (Cloud host).
+/// QS1/QSL1: Quick store gear chrome = CARG1 Refresh + Add-local + Map-to-Cloud.
 /// Notes-only Add/Remove/Map gear actions are deleted with the dual-tab IA.
 /// </summary>
 public static class ShellTabToolbarChrome
@@ -24,16 +24,19 @@ public static class ShellTabToolbarChrome
 
     public const string CloudRefreshActionId = "cloud-refresh";
     public const string CloudAddLocalActionId = "cloud-add-local";
+    /// <summary>QSL1: explicit E6 Map affordance (auth-gated) beside local-only Add.</summary>
+    public const string CloudMapLocalActionId = "cloud-map-local";
 
     private static readonly string[] QuickStoreChromeActions =
     {
         CloudRefreshActionId,
-        CloudAddLocalActionId
+        CloudAddLocalActionId,
+        CloudMapLocalActionId
     };
 
     /// <summary>
     /// Permanent TabToolbar actions for a shell tab.
-    /// Messenger: empty. Quick store: CARG1 Refresh + Add-local only.
+    /// Messenger: empty. Quick store: Refresh + Add-local + Map.
     /// </summary>
     public static IReadOnlyList<string> PermanentActionIds(int selectedTabIndex) =>
         selectedTabIndex == QuickStoreTabIndex
@@ -52,7 +55,7 @@ public static class ShellTabToolbarChrome
         actionId is NotesAddRootActionId or NotesRemoveRootActionId or NotesMapRootActionId;
 
     public static bool IsCloudChromeAction(string actionId) =>
-        actionId is CloudRefreshActionId or CloudAddLocalActionId;
+        actionId is CloudRefreshActionId or CloudAddLocalActionId or CloudMapLocalActionId;
 
     public static bool IsQuickStoreChromeAction(string actionId) =>
         IsCloudChromeAction(actionId);

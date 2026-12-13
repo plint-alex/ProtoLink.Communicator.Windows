@@ -16,16 +16,18 @@ public class ShellTabToolbarChromeTests
     public void PermanentActionIds_QuickStore_IsCloudChromeOnly()
     {
         var ids = ShellTabToolbarChrome.PermanentActionIds(ShellTabToolbarChrome.QuickStoreTabIndex);
-        Assert.Equal(2, ids.Count);
+        Assert.Equal(3, ids.Count);
         Assert.All(ids, id => Assert.True(ShellTabToolbarChrome.IsQuickStoreChromeAction(id)));
         Assert.Contains(ShellTabToolbarChrome.CloudRefreshActionId, ids);
         Assert.Contains(ShellTabToolbarChrome.CloudAddLocalActionId, ids);
+        Assert.Contains(ShellTabToolbarChrome.CloudMapLocalActionId, ids);
         Assert.DoesNotContain(ShellTabToolbarChrome.NotesMapRootActionId, ids);
         Assert.Equal(
             new[]
             {
                 ShellTabToolbarChrome.CloudRefreshActionId,
-                ShellTabToolbarChrome.CloudAddLocalActionId
+                ShellTabToolbarChrome.CloudAddLocalActionId,
+                ShellTabToolbarChrome.CloudMapLocalActionId
             },
             ids);
     }
@@ -50,6 +52,7 @@ public class ShellTabToolbarChromeTests
     {
         Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.CloudRefreshActionId));
         Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.CloudAddLocalActionId));
+        Assert.True(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.CloudMapLocalActionId));
         Assert.False(ShellTabToolbarChrome.IsWiredPermanentAction(ShellTabToolbarChrome.NotesAddRootActionId));
         Assert.False(ShellTabToolbarChrome.IsWiredPermanentAction("upload"));
         Assert.False(ShellTabToolbarChrome.IsCloudChromeAction(ShellTabToolbarChrome.NotesAddRootActionId));

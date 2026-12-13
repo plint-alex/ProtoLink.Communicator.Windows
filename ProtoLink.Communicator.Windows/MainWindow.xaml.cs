@@ -97,6 +97,8 @@ public partial class MainWindow : Window
         _notesView = new Views.NotesView { DataContext = _notesViewModel };
         _notesViewModel.EmbeddedInQuickStore = true;
         _notesViewModel.ContentSaved += _ => _cloudViewModel.RequestLocalPushAfterNoteSave();
+        // QSL1: NotesRootPaths changes from Quick store Add → keep Notes pane roots in sync.
+        _cloudViewModel.LocalOnlyRootsChanged += () => _notesViewModel.ReloadFromSettings();
         // QS1: Map/Add-local lives on Quick store chrome — no Notes→Cloud tab hop.
         FindQuickStoreCloudView()?.AttachQuickStoreNotesView(_notesView);
         _ = EnsureRealtimeConnectedAsync();
@@ -441,6 +443,29 @@ public partial class MainWindow : Window
                 button.SetBinding(
                     UIElement.VisibilityProperty,
                     new System.Windows.Data.Binding(nameof(CloudViewModel.ShowAddLocalFolderCta))
+                    {
+                        Source = _cloudViewModel,
+                        Converter = (System.Windows.Data.IValueConverter)FindResource("BooleanToVisibilityConverter")
+                    });
+                break;
+            case ShellTabToolbarChrome.CloudMapLocalActionId:
+                button.Content = "☁";
+                button.SetBinding(
+                    System.Windows.Controls.Button.ToolTipProperty,
+                    new System.Windows.Data.Binding(nameof(CloudViewModel.MapLocalFolderCtaLabel))
+                    {
+                        Source = _cloudViewModel
+                    });
+                button.SetBinding(
+                    System.Windows.Automation.AutomationProperties.NameProperty,
+                    new System.Windows.Data.Binding(nameof(CloudViewModel.MapLocalFolderAutomationName))
+                    {
+                        Source = _cloudViewModel
+                    });
+                button.Command = _cloudViewModel.MapLocalFolderCommand;
+                button.SetBinding(
+                    UIElement.VisibilityProperty,
+                    new System.Windows.Data.Binding(nameof(CloudViewModel.ShowMapLocalFolderCta))
                     {
                         Source = _cloudViewModel,
                         Converter = (System.Windows.Data.IValueConverter)FindResource("BooleanToVisibilityConverter")

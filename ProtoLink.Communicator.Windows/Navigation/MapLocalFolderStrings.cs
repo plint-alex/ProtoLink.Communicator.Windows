@@ -1,10 +1,24 @@
 namespace ProtoLink.Communicator.Windows.Navigation;
 
-/// <summary>RU/EN labels for E6 “Add local folder to Cloud…” wizard / hub CTA / Notes nudge.</summary>
+/// <summary>RU/EN labels for E6 Map wizard / QSL1 Add-local / hub CTAs / Notes nudge.</summary>
 public static class MapLocalFolderStrings
 {
     public static bool IsRussian(string? uiLanguage) => ShareAccountStrings.IsRussian(uiLanguage);
 
+    /// <summary>QSL1: primary Quick store Add — local-only root (no Cloud / Sync).</summary>
+    public static string AddLocalOnlyCta(string? lang) =>
+        IsRussian(lang) ? "Добавить локальную папку…" : "Add local folder…";
+
+    public static string AddLocalOnlyAutomationName(string? lang) =>
+        IsRussian(lang) ? "Добавить локальную папку" : "Add local folder";
+
+    public static string PickLocalOnlyTitle(string? lang) =>
+        IsRussian(lang) ? "Выберите локальную папку" : "Select local folder";
+
+    public static string AddLocalOnlyStatus(string? lang, string path) =>
+        IsRussian(lang) ? $"Добавлена локальная папка: {path}" : $"Added local folder: {path}";
+
+    /// <summary>E6 Map hub CTA — explicit Map to Cloud (not QSL1 Add).</summary>
     public static string HubCta(string? lang) =>
         IsRussian(lang) ? "Добавить локальную папку в облако…" : "Add local folder to Cloud…";
 

@@ -54,14 +54,26 @@ public class CloudAddRefreshNearGearTests
     }
 
     [Fact]
-    public void ShellTabToolbarChrome_CloudIds_Match_Carg1()
+    public void ShellTabToolbarChrome_CloudIds_Match_Carg1_Plus_Qsl1_Map()
     {
         Assert.Equal("cloud-refresh", ShellTabToolbarChrome.CloudRefreshActionId);
         Assert.Equal("cloud-add-local", ShellTabToolbarChrome.CloudAddLocalActionId);
+        Assert.Equal("cloud-map-local", ShellTabToolbarChrome.CloudMapLocalActionId);
         var ids = ShellTabToolbarChrome.PermanentActionIds(ShellTabToolbarChrome.CloudTabIndex);
-        Assert.Equal(2, ids.Count);
+        Assert.Equal(3, ids.Count);
         Assert.Equal(ShellTabToolbarChrome.CloudRefreshActionId, ids[0]);
         Assert.Equal(ShellTabToolbarChrome.CloudAddLocalActionId, ids[1]);
+        Assert.Equal(ShellTabToolbarChrome.CloudMapLocalActionId, ids[2]);
+    }
+
+    [Fact]
+    public void MainWindow_Wires_MapLocal_Beside_AddLocal()
+    {
+        var cs = ReadUnder("ProtoLink.Communicator.Windows", "MainWindow.xaml.cs");
+        Assert.Contains("CloudMapLocalActionId", cs, StringComparison.Ordinal);
+        Assert.Contains("_cloudViewModel.MapLocalFolderCommand", cs, StringComparison.Ordinal);
+        Assert.Contains("CloudViewModel.ShowMapLocalFolderCta", cs, StringComparison.Ordinal);
+        Assert.Contains("_cloudViewModel.AddLocalFolderCommand", cs, StringComparison.Ordinal);
     }
 
     [Fact]

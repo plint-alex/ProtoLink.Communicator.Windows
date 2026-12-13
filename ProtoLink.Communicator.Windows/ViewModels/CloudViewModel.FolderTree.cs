@@ -700,6 +700,26 @@ public partial class CloudViewModel
         if (priorKids != null)
             _folderTreeFolderCount = Math.Max(0, _folderTreeFolderCount - priorKids.Count);
 
+        // QSL1: unmapped local-only root/child — disk folders only (no Api / no CML1 presence).
+        if (QuickStoreLocalRoot.IsLocalBrowseId(parentId)
+            || (_folderTreeLocalDirectory.ContainsKey(parentId)
+                && !IsFolderSynced(parentId)
+                && !CloudInteractiveListing.IsProvisionalLocalId(parentId)
+                && parentId != _myCloudRootId
+                && !_knownCloudRootIds.Contains(parentId)
+                && TryResolveLocalOnlyDirectory(parentId, out _, out _, out _)))
+        {
+            var qslKids = BuildQuickStoreLocalOnlyFolderTreeKids(parentId);
+            qslKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, qslKids);
+            _folderTreeFolderCount += qslKids.Count(
+                n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
+            _folderTreeChildren[parentId] = qslKids;
+            _folderTreeLoaded.Add(parentId);
+            _folderTreeLoading.Remove(parentId);
+            _folderTreeLoading.Remove(CloudFolderTree.StartupLoadingPlaceholderId);
+            return;
+        }
+
         // CTV1: provisional local-only tree folder — no Api id; list nested local folders only.
         if (CloudInteractiveListing.IsProvisionalLocalId(parentId))
         {
@@ -791,6 +811,14 @@ public partial class CloudViewModel
             && !string.IsNullOrWhiteSpace(cached))
         {
             localDirectory = cached;
+            return true;
+        }
+
+        // QSL1: unmapped Notes root / nested local browse.
+        if (TryResolveLocalOnlyDirectory(folderId, out var qslDir, out _, out _))
+        {
+            localDirectory = qslDir;
+            _folderTreeLocalDirectory[folderId] = localDirectory;
             return true;
         }
 
@@ -1005,6 +1033,28 @@ public partial class CloudViewModel
                 m => m.CloudFolderId == n.Id && !string.IsNullOrWhiteSpace(m.LocalPath));
             if (map != null)
                 _folderTreeLocalDirectory[n.Id] = map.LocalPath;
+        }
+
+        return result;
+    }
+
+    /// <summary>QSL1: expand unmapped local-only tree — nested folders only; Presence stays Unknown.</summary>
+    private IReadOnlyList<CloudFolderTree.Node> BuildQuickStoreLocalOnlyFolderTreeKids(Guid parentId)
+    {
+        if (!TryResolveLocalOnlyDirectory(parentId, out var localDir, out var rootPath, out var relPrefix))
+            return Array.Empty<CloudFolderTree.Node>();
+
+        var localKids = CloudInteractiveListing.TryListLocalChildren(localDir);
+        var result = new List<CloudFolderTree.Node>();
+        foreach (var kid in localKids.Where(k => k.IsFolder))
+        {
+            var rel = string.IsNullOrEmpty(relPrefix) ? kid.LeafName : relPrefix + "/" + kid.LeafName;
+            var id = QuickStoreLocalRoot.ChildId(rootPath, rel);
+            _folderTreeNames[id] = kid.LeafName;
+            _folderTreeCodes.TryAdd(id, CloudEntityCodes.CloudFolder);
+            _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.Unknown;
+            _folderTreeLocalDirectory[id] = Path.Combine(localDir, kid.LeafName);
+            result.Add(new CloudFolderTree.Node(id, kid.LeafName));
         }
 
         return result;

@@ -7,6 +7,7 @@ using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Services.Cloud;
+using ProtoLink.Communicator.Windows.Utilities;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -15,11 +16,16 @@ public partial class CloudViewModel
     public bool IsFolderSynced(Guid folderId) => SyncMappings.Any(m => m.CloudFolderId == folderId);
 
     /// <summary>
-    /// E6 hub / writable folder / inside a mapped tree (AT-MAP-1 + affordance when mapped) —
-    /// not Shared browse-only (AT-MAP-5).
+    /// QSL1: Add local folder (local-only root) — unsigned OK; hide Shared browse-only only.
     /// </summary>
     public bool ShowAddLocalFolderCta =>
-        MapLocalFolderCta.ShouldShow(
+        MapLocalFolderCta.ShouldShowAddLocal(ShowSharedBrowseOnlyHint);
+
+    /// <summary>
+    /// E6 Map hub CTA (AT-MAP-1 + affordance when mapped) — not Shared browse-only (AT-MAP-5).
+    /// </summary>
+    public bool ShowMapLocalFolderCta =>
+        MapLocalFolderCta.ShouldShowMap(
             _authService.IsAuthenticated,
             ShowSharedBrowseOnlyHint,
             IsCloudHubListing,
@@ -31,9 +37,15 @@ public partial class CloudViewModel
         || (CurrentEntity is { IsFolder: true } e && IsFolderSynced(e.Id));
 
     public string AddLocalFolderCtaLabel =>
-        MapLocalFolderStrings.HubCta(_settingsService.LoadSettings().UiLanguage);
+        MapLocalFolderStrings.AddLocalOnlyCta(_settingsService.LoadSettings().UiLanguage);
 
     public string AddLocalFolderAutomationName =>
+        MapLocalFolderStrings.AddLocalOnlyAutomationName(_settingsService.LoadSettings().UiLanguage);
+
+    public string MapLocalFolderCtaLabel =>
+        MapLocalFolderStrings.HubCta(_settingsService.LoadSettings().UiLanguage);
+
+    public string MapLocalFolderAutomationName =>
         MapLocalFolderStrings.HubCtaAutomationName(_settingsService.LoadSettings().UiLanguage);
 
     public string MapThisFolderLabel =>
@@ -201,6 +213,27 @@ public partial class CloudViewModel
         // Full reconcile into the existing CloudFolderId — never create a new root folder for the map.
         _ = _mappedSync.RequestFullSyncAsync();
         return true;
+    }
+
+    /// <summary>
+    /// QSL1: pick an existing disk folder → NotesRootPaths only (no SyncMappings / SyncEngine).
+    /// Works signed-out. Opens Explorer-like browse of that root.
+    /// </summary>
+    public void RunAddLocalOnlyRoot()
+    {
+        var lang = _settingsService.LoadSettings().UiLanguage;
+        var path = FolderPicker.PickFolder(MapLocalFolderStrings.PickLocalOnlyTitle(lang));
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        if (!TryAttachLocalOnlyRoot(path, out var full, out var error))
+        {
+            if (!string.IsNullOrWhiteSpace(error))
+                StatusText = error;
+            return;
+        }
+
+        StatusText = MapLocalFolderStrings.AddLocalOnlyStatus(lang, full);
+        _ = OpenLocalOnlyRootAsync(full);
     }
 
     /// <summary>
