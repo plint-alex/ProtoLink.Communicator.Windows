@@ -454,14 +454,17 @@ public partial class CloudViewModel : ViewModelBase
         || CloudExplorerColumnLayout.ShouldShowBackToTree(IsCompactLayout, CompactBrowsePanel, ShowFolderTree)
         || (_history.CanGoBack && !IsOnCompactTreePanel);
     public bool ShowBack => CanGoBack;
-    /// <summary>List toolbar ← on compact contents (E9h/HBT1; CFC1 EntityHeader removed). Never co-paint with Folders tree.</summary>
-    public bool ShowCompactListBack =>
-        CloudExplorerColumnLayout.ShouldShowCompactListBack(
-            IsCompactLayout, CompactBrowsePanel, ShowFolderTree, CanGoBack, ShowListPane);
+    /// <summary>QBP1 shell ← (Settings/actions panel). HBT1: never co-paint with Folders tree.</summary>
+    public bool ShowShellBack =>
+        QuickStoreShellBackChrome.ShouldShowShellBack(
+            IsCompactLayout, CompactBrowsePanel, ShowFolderTree, CanGoBack);
 
-    /// <summary>CFC1/QSC1: show list chrome only when Back or a real folder title is present.</summary>
+    /// <summary>Legacy alias — list chrome no longer hosts ← (QBP1).</summary>
+    public bool ShowCompactListBack => ShowShellBack && ShowListPane;
+
+    /// <summary>CFC1/QSC1: show list chrome only when a real folder title is present (QBP1: ← is shell).</summary>
     public bool ShowListChrome =>
-        ShowCompactListBack || !string.IsNullOrWhiteSpace(HeaderTitle);
+        !string.IsNullOrWhiteSpace(HeaderTitle);
 
     /// <summary>
     /// QSC1/CIT1: never paint product word Cloud as Quick store top title; omit when no entity / My Cloud root.
@@ -627,6 +630,7 @@ public partial class CloudViewModel : ViewModelBase
         OnPropertyChanged(nameof(ShowQuickStoreContentsList));
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(ShowBack));
+        OnPropertyChanged(nameof(ShowShellBack));
         OnPropertyChanged(nameof(ShowCompactListBack));
         OnPropertyChanged(nameof(ShowListChrome));
         CommandManager.InvalidateRequerySuggested();
@@ -686,6 +690,8 @@ public partial class CloudViewModel : ViewModelBase
         OnPropertyChanged(nameof(ShareButtonLabel));
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(ShowBack));
+        OnPropertyChanged(nameof(ShowShellBack));
+        OnPropertyChanged(nameof(ShowCompactListBack));
     }
 
     private static string FormatByteSize(long bytes)

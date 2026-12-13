@@ -83,16 +83,25 @@ public static class CloudExplorerColumnLayout
         => !ShouldShowTreePanel(isCompactLayout, panel, showFolderTree);
 
     /// <summary>
-    /// HBT1 list-chrome ←: compact contents list + CanGoBack + tree panel not painted.
+    /// HBT1 / QBP1 shell ←: compact + CanGoBack + tree panel not painted.
+    /// Placement is shell Settings/actions panel (not list-chrome strip).
     /// </summary>
+    public static bool ShouldShowShellBack(
+        bool isCompactLayout,
+        CompactPanel panel,
+        bool showFolderTree,
+        bool canGoBack)
+        => isCompactLayout
+           && canGoBack
+           && MayPaintBackChrome(isCompactLayout, panel, showFolderTree);
+
+    /// <summary>Legacy alias — QBP1 moved ← out of list chrome; prefer <see cref="ShouldShowShellBack"/>.</summary>
     public static bool ShouldShowCompactListBack(
         bool isCompactLayout,
         CompactPanel panel,
         bool showFolderTree,
         bool canGoBack,
         bool showListPane)
-        => isCompactLayout
-           && showListPane
-           && canGoBack
-           && MayPaintBackChrome(isCompactLayout, panel, showFolderTree);
+        => showListPane
+           && ShouldShowShellBack(isCompactLayout, panel, showFolderTree, canGoBack);
 }

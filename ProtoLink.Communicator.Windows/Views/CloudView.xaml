@@ -162,21 +162,14 @@
                 </Grid.RowDefinitions>
 
                 <!-- QSB1: list chrome only — no CNT1 crumbs/Up. Path nav = Folders tree.
-                     HBT1/E9h: ← only when Folders tree off-screen (narrow contents); never co-paint with tree.
+                     QBP1: ← Back lives in shell Settings/actions panel (TabToolbar), not this strip.
                      CFC1/QSC1: no Locations ⋮; no product word Cloud as title (folder names OK;
-                     chrome collapses when Back+title both empty). -->
+                     chrome collapses when title empty). -->
                 <Border Grid.Row="0" Background="{DynamicResource ToolbarBackground}"
                         BorderBrush="{DynamicResource ToolbarBorderBrush}" BorderThickness="0,0,0,1" Padding="8,6"
                         AutomationProperties.Name="Cloud list chrome"
                         Visibility="{Binding ShowListChrome, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <DockPanel LastChildFill="True">
-                        <Button DockPanel.Dock="Left" Content="←" Width="36" Height="32" FontSize="16" Margin="0,0,4,0"
-                                VerticalAlignment="Center"
-                                Style="{DynamicResource GhostButton}"
-                                Command="{Binding BackCommand}"
-                                ToolTip="Back to Folders (Alt+←)"
-                                AutomationProperties.Name="Back"
-                                Visibility="{Binding ShowCompactListBack, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                         <TextBlock Text="{Binding HeaderTitle}" FontSize="13" FontWeight="SemiBold"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource ForegroundBrush}"

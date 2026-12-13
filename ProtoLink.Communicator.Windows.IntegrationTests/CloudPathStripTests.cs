@@ -43,9 +43,10 @@ public class CloudPathStripTests
         Assert.Contains("AutomationProperties.Name=\"Cloud list chrome\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("AutomationProperties.Name=\"Cloud Locations\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Cloud current folder title\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("ShowCompactListBack", xaml, StringComparison.Ordinal);
         Assert.Contains("ShowListChrome", xaml, StringComparison.Ordinal);
-        Assert.Contains("BackCommand", xaml, StringComparison.Ordinal);
+        // QBP1: ← lives in shell TabToolbar, not list chrome.
+        Assert.DoesNotContain("ShowCompactListBack", xaml, StringComparison.Ordinal);
+        Assert.Contains("QBP1", xaml, StringComparison.Ordinal);
 
         var listPane = Regex.Match(
             xaml,
@@ -60,7 +61,7 @@ public class CloudPathStripTests
     }
 
     [Fact]
-    public void CloudView_ListChrome_Keeps_E9h_Back_Without_Path_Up()
+    public void CloudView_ListChrome_NoBack_Qbp1_ShellOwnsSlot()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         var chrome = Regex.Match(
@@ -69,12 +70,14 @@ public class CloudPathStripTests
             RegexOptions.Singleline);
         Assert.True(chrome.Success, "Cloud list chrome missing");
         var body = chrome.Groups["block"].Value;
-        Assert.Contains("ShowCompactListBack", body, StringComparison.Ordinal);
-        Assert.Contains("Command=\"{Binding BackCommand}\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("ShowCompactListBack", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Command=\"{Binding BackCommand}\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Content=\"←\"", body, StringComparison.Ordinal);
         Assert.DoesNotContain("Cloud Locations", body, StringComparison.Ordinal);
         Assert.DoesNotContain("NavigateParentCommand", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AutomationProperties.Name=\"Up\"", body, StringComparison.Ordinal);
         Assert.Contains("ShowListChrome", body, StringComparison.Ordinal);
+        Assert.Contains("QBP1", xaml, StringComparison.Ordinal);
     }
 
     [Fact]

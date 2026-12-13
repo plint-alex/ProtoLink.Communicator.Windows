@@ -123,19 +123,27 @@ public class CloudExplorerColumnLayoutTests
     }
 
     [Fact]
-    public void Hbt1_ShowCompactListBack_RequiresTreeOffScreen()
+    public void Hbt1_ShowShellBack_RequiresTreeOffScreen()
     {
         var tree = CloudExplorerColumnLayout.CompactPanel.Tree;
         var contents = CloudExplorerColumnLayout.CompactPanel.Contents;
 
+        Assert.True(CloudExplorerColumnLayout.ShouldShowShellBack(
+            true, contents, true, canGoBack: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowShellBack(
+            true, tree, true, canGoBack: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowShellBack(
+            false, contents, true, canGoBack: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowShellBack(
+            true, contents, true, canGoBack: false));
+    }
+
+    [Fact]
+    public void Hbt1_ShowCompactListBack_LegacyAlias_RequiresListPane()
+    {
+        var contents = CloudExplorerColumnLayout.CompactPanel.Contents;
         Assert.True(CloudExplorerColumnLayout.ShouldShowCompactListBack(
             true, contents, true, canGoBack: true, showListPane: true));
-        Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
-            true, tree, true, canGoBack: true, showListPane: true));
-        Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
-            false, contents, true, canGoBack: true, showListPane: true));
-        Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
-            true, contents, true, canGoBack: false, showListPane: true));
         Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
             true, contents, true, canGoBack: true, showListPane: false));
     }

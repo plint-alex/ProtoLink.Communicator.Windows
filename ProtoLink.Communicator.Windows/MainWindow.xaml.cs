@@ -518,6 +518,7 @@ public partial class MainWindow : Window
     {
         // QS1: Quick store gear chrome = CARG1 Refresh + Add-local + Map.
         // MBP1: Messenger ← Back in this same panel, left of Settings (visibility-bound).
+        // QBP1: Quick store ← Back last in QS actions (immediately left of Settings).
         toolbarPanel.Children.Clear();
         var actionIds = ShellTabToolbarChrome.PermanentActionIds(MainTabControl.SelectedIndex);
         foreach (var id in actionIds)
@@ -525,10 +526,12 @@ public partial class MainWindow : Window
             if (!ShellTabToolbarChrome.IsWiredPermanentAction(id))
                 throw new InvalidOperationException($"Shell TabToolbar action '{id}' is not wired; extend UpdateTabToolbar.");
 
-            toolbarPanel.Children.Add(
-                id == ShellTabToolbarChrome.MessengerBackActionId
-                    ? CreateMessengerBackButton()
-                    : CreateCloudChromeButton(id));
+            toolbarPanel.Children.Add(id switch
+            {
+                ShellTabToolbarChrome.MessengerBackActionId => CreateMessengerBackButton(),
+                ShellTabToolbarChrome.QuickStoreBackActionId => CreateQuickStoreBackButton(),
+                _ => CreateCloudChromeButton(id)
+            });
         }
     }
 
@@ -550,6 +553,29 @@ public partial class MainWindow : Window
             new System.Windows.Data.Binding(nameof(MessengerViewModel.ShowChatBackButton))
             {
                 Source = _messengerViewModel,
+                Converter = (System.Windows.Data.IValueConverter)FindResource("BooleanToVisibilityConverter")
+            });
+        return button;
+    }
+
+    private System.Windows.Controls.Button CreateQuickStoreBackButton()
+    {
+        var button = CreateShellChromeButton();
+        button.Content = "←";
+        button.ToolTip = "Back to Folders (Alt+←)";
+        System.Windows.Automation.AutomationProperties.SetName(button, "Back");
+        if (_cloudViewModel == null)
+        {
+            button.Visibility = Visibility.Collapsed;
+            return button;
+        }
+
+        button.Command = _cloudViewModel.BackCommand;
+        button.SetBinding(
+            UIElement.VisibilityProperty,
+            new System.Windows.Data.Binding(nameof(CloudViewModel.ShowShellBack))
+            {
+                Source = _cloudViewModel,
                 Converter = (System.Windows.Data.IValueConverter)FindResource("BooleanToVisibilityConverter")
             });
         return button;

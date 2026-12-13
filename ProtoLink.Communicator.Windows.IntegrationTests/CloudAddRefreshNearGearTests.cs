@@ -60,10 +60,11 @@ public class CloudAddRefreshNearGearTests
         Assert.Equal("cloud-add-local", ShellTabToolbarChrome.CloudAddLocalActionId);
         Assert.Equal("cloud-map-local", ShellTabToolbarChrome.CloudMapLocalActionId);
         var ids = ShellTabToolbarChrome.PermanentActionIds(ShellTabToolbarChrome.CloudTabIndex);
-        Assert.Equal(3, ids.Count);
+        Assert.Equal(4, ids.Count);
         Assert.Equal(ShellTabToolbarChrome.CloudRefreshActionId, ids[0]);
         Assert.Equal(ShellTabToolbarChrome.CloudAddLocalActionId, ids[1]);
         Assert.Equal(ShellTabToolbarChrome.CloudMapLocalActionId, ids[2]);
+        Assert.Equal(ShellTabToolbarChrome.QuickStoreBackActionId, ids[3]);
     }
 
     [Fact]

@@ -5,6 +5,7 @@ namespace ProtoLink.Communicator.Windows.Utilities;
 /// permanent shell TabToolbar (FAB / empty / context / entity ⋮ / Info own those jobs).
 /// QS1/QSL1: Quick store gear chrome = CARG1 Refresh + Add-local + Map-to-Cloud.
 /// MBP1: Messenger ← Back lives left of Settings in this same panel (visibility-bound).
+/// QBP1: Quick store ← Back last in QS actions (immediately left of Settings).
 /// Notes-only Add/Remove/Map gear actions are deleted with the dual-tab IA.
 /// </summary>
 public static class ShellTabToolbarChrome
@@ -28,6 +29,9 @@ public static class ShellTabToolbarChrome
     /// <summary>QSL1: explicit E6 Map affordance (auth-gated) beside local-only Add.</summary>
     public const string CloudMapLocalActionId = "cloud-map-local";
 
+    /// <summary>QBP1: ← Back to Folders — left of Settings; visibility = tree off-screen.</summary>
+    public const string QuickStoreBackActionId = "quick-store-back";
+
     /// <summary>MBP1: ← Back to chats — left of Settings; visibility = list off-screen.</summary>
     public const string MessengerBackActionId = "messenger-back";
 
@@ -40,12 +44,15 @@ public static class ShellTabToolbarChrome
     {
         CloudRefreshActionId,
         CloudAddLocalActionId,
-        CloudMapLocalActionId
+        CloudMapLocalActionId,
+        // Last = immediately left of Settings gear (QBP1).
+        QuickStoreBackActionId
     };
 
     /// <summary>
     /// Permanent TabToolbar actions for a shell tab.
-    /// Messenger: MBP1 ← Back (visibility-bound). Quick store: Refresh + Add-local + Map.
+    /// Messenger: MBP1 ← Back (visibility-bound).
+    /// Quick store: Refresh + Add-local + Map + QBP1 ← Back.
     /// </summary>
     public static IReadOnlyList<string> PermanentActionIds(int selectedTabIndex) =>
         selectedTabIndex == QuickStoreTabIndex
@@ -66,7 +73,8 @@ public static class ShellTabToolbarChrome
         actionId is NotesAddRootActionId or NotesRemoveRootActionId or NotesMapRootActionId;
 
     public static bool IsCloudChromeAction(string actionId) =>
-        actionId is CloudRefreshActionId or CloudAddLocalActionId or CloudMapLocalActionId;
+        actionId is CloudRefreshActionId or CloudAddLocalActionId or CloudMapLocalActionId
+            or QuickStoreBackActionId;
 
     public static bool IsQuickStoreChromeAction(string actionId) =>
         IsCloudChromeAction(actionId);

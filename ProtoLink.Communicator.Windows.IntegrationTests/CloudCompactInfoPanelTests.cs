@@ -30,7 +30,7 @@ public class CloudCompactInfoPanelTests
     {
         var match = Regex.Match(
             xaml,
-            @"x:Name=""EntityPane""(?<body>.*?)</Grid>\s*<!-- CSB2",
+            @"x:Name=""EntityPane""(?<body>.*?)</Grid>\s*<!-- STP1",
             RegexOptions.Singleline);
         Assert.True(match.Success, "EntityPane block missing");
         return match.Groups["body"].Value;
@@ -101,7 +101,7 @@ public class CloudCompactInfoPanelTests
     }
 
     [Fact]
-    public void CloudView_ListChrome_Keeps_E9h_Back_Without_Path_Up_Or_Locations_Qsb1_Cfc1()
+    public void CloudView_ListChrome_NoBack_Without_Path_Up_Or_Locations_Qsb1_Cfc1_Qbp1()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         var chrome = Regex.Match(
@@ -111,9 +111,10 @@ public class CloudCompactInfoPanelTests
         Assert.True(chrome.Success, "Cloud list chrome missing");
         var body = chrome.Groups["block"].Value;
         Assert.DoesNotContain("NavigateParentCommand", body, StringComparison.Ordinal);
-        Assert.Contains("ShowCompactListBack", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("ShowCompactListBack", body, StringComparison.Ordinal);
         Assert.DoesNotContain("Cloud Locations", body, StringComparison.Ordinal);
         Assert.Contains("ShowListChrome", body, StringComparison.Ordinal);
+        Assert.Contains("QBP1", xaml, StringComparison.Ordinal);
     }
 
     /// <summary>CIP3 — Entity/info HeaderSubtitle omits parent lineage; share captions remain.</summary>
