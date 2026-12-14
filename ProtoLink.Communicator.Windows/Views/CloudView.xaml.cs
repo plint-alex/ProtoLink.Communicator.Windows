@@ -610,7 +610,9 @@ public partial class CloudView : System.Windows.Controls.UserControl
         {
             Id = row.Id,
             Name = row.Name,
-            IsFolder = true
+            IsFolder = true,
+            // FPI2: carry tree Presence so Info is not Id-only for QSL1 / Soft Ready rows.
+            Presence = row.Presence
         };
         if (_vm != null)
             item.IsShareRoot = _vm.IsSwmShareRootItem(item);

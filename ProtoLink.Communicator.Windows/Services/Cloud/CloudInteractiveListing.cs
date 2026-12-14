@@ -348,6 +348,32 @@ public static class CloudInteractiveListing
     }
 
     /// <summary>
+    /// FPI2: coalesce Folders-tree presence stamps. True local-browse (QSL1) always LocalOnly;
+    /// Soft Ready / listing must never overwrite LocalOnly → CloudOnly.
+    /// </summary>
+    public static CloudPresenceKind CoalesceFolderTreePresence(
+        CloudPresenceKind existing,
+        CloudPresenceKind incoming,
+        bool isLocalBrowseId)
+    {
+        if (isLocalBrowseId)
+            return CloudPresenceKind.LocalOnly;
+        if (incoming == CloudPresenceKind.Unknown)
+            return existing == CloudPresenceKind.Unknown ? CloudPresenceKind.Unknown : existing;
+        if (existing == CloudPresenceKind.LocalOnly
+            && incoming == CloudPresenceKind.CloudOnly)
+            return CloudPresenceKind.LocalOnly;
+        return incoming;
+    }
+
+    /// <summary>FPI2 Info popup Presence fact — FPI1 chrome vocabulary when known.</summary>
+    public static string InfoPresenceLabel(CloudPresenceKind presence, bool underSyncMap)
+    {
+        var chrome = ResolveFolderTreeChrome(presence, underSyncMap);
+        return FolderTreeChromeLabel(chrome);
+    }
+
+    /// <summary>
     /// Deterministic provisional UI Guid for a local-only child (relative path under the map).
     /// Marker bytes distinguish from Api Guids — must not be posted as CreateEntity.
     /// </summary>

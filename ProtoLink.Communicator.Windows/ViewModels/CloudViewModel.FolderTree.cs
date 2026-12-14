@@ -514,8 +514,14 @@ public partial class CloudViewModel
         foreach (var item in items)
         {
             if (item.IsVirtualEntry || !item.IsFolder) continue;
-            if (item.Presence != CloudInteractiveListing.CloudPresenceKind.Unknown)
-                _folderTreePresence[item.Id] = item.Presence;
+            var isLocal = QuickStoreLocalRoot.IsLocalBrowseId(item.Id);
+            _folderTreePresence.TryGetValue(item.Id, out var existing);
+            var coalesced = CloudInteractiveListing.CoalesceFolderTreePresence(
+                existing, item.Presence, isLocal);
+            if (coalesced != CloudInteractiveListing.CloudPresenceKind.Unknown)
+                _folderTreePresence[item.Id] = coalesced;
+            if (isLocal)
+                _folderTreeUnderMap.Remove(item.Id);
             if (item.IsLocalProvisional
                 && !string.IsNullOrWhiteSpace(item.LocalRelativePath))
             {
@@ -1055,8 +1061,14 @@ public partial class CloudViewModel
                 }
                 else
                 {
-                    _folderTreePresence[n.Id] = CloudInteractiveListing.CloudPresenceKind.CloudOnly;
-                    _folderTreeUnderMap.Remove(n.Id);
+                    // FPI2: Soft Ready / Api refresh must not Cloud-stamp a prior LocalOnly row.
+                    _folderTreePresence.TryGetValue(n.Id, out var prior);
+                    _folderTreePresence[n.Id] = CloudInteractiveListing.CoalesceFolderTreePresence(
+                        prior,
+                        CloudInteractiveListing.CloudPresenceKind.CloudOnly,
+                        isLocalBrowseId: false);
+                    if (_folderTreePresence[n.Id] != CloudInteractiveListing.CloudPresenceKind.LocalOnly)
+                        _folderTreeUnderMap.Remove(n.Id);
                 }
             }
 

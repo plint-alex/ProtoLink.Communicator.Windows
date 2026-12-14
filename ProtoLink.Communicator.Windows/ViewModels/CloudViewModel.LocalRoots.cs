@@ -265,6 +265,9 @@ public partial class CloudViewModel
                 name = root;
             _folderTreeLocalDirectory[id] = root;
             _folderTreeNames[id] = name;
+            // FPI2: QSL1 Notes roots stamp LocalOnly immediately — Soft Ready must not Cloud-paint them.
+            _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+            _folderTreeUnderMap.Remove(id);
             yield return new CloudItemViewModel
             {
                 Id = id,
@@ -274,7 +277,7 @@ public partial class CloudViewModel
                 TypeGlyphOverride = "📂",
                 SubtitleOverride = root,
                 UpdateTime = Directory.Exists(root) ? Directory.GetLastWriteTimeUtc(root) : DateTime.UtcNow,
-                Presence = CloudInteractiveListing.CloudPresenceKind.Unknown
+                Presence = CloudInteractiveListing.CloudPresenceKind.LocalOnly
             };
         }
     }

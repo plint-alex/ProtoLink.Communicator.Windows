@@ -541,7 +541,7 @@ public partial class CloudViewModel : ViewModelBase
     public int ListedChildCount => Items.Count;
     public string ListedChildCountText => ListedChildCount == 1 ? "1 item" : $"{ListedChildCount} items";
 
-    /// <summary>QDN1 — CIP2 facts snapshot for the Info popup (selected/current item).</summary>
+    /// <summary>QDN1 / FPI2 — CIP2 facts snapshot for the Info popup (selected/current item).</summary>
     public CloudItemInfoFacts.Snapshot BuildInfoSnapshot(CloudItemViewModel item)
     {
         string? sync = null;
@@ -590,8 +590,31 @@ public partial class CloudViewModel : ViewModelBase
                 mapping = map.LocalPath;
         }
 
+        // FPI2: Presence from listing/tree chrome — never leave Id-only when presence is known.
+        string? presence = null;
+        if (item.IsFolder && !item.IsVirtualEntry && !CloudVirtualNodes.IsVirtual(item.Id))
+        {
+            var presenceKind = item.Presence;
+            if (presenceKind == CloudInteractiveListing.CloudPresenceKind.Unknown
+                && _folderTreePresence.TryGetValue(item.Id, out var treePresence))
+                presenceKind = treePresence;
+            if (presenceKind == CloudInteractiveListing.CloudPresenceKind.Unknown
+                && QuickStoreLocalRoot.IsLocalBrowseId(item.Id))
+                presenceKind = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+            if (presenceKind == CloudInteractiveListing.CloudPresenceKind.Unknown
+                && (IsFolderSynced(item.Id) || CloudInteractiveListing.IsProvisionalLocalId(item.Id)))
+                presenceKind = CloudInteractiveListing.CloudPresenceKind.Both;
+            var underMap = _folderTreeUnderMap.Contains(item.Id)
+                || IsFolderSynced(item.Id)
+                || CloudInteractiveListing.IsProvisionalLocalId(item.Id);
+            presence = CloudInteractiveListing.InfoPresenceLabel(presenceKind, underMap);
+            if (string.IsNullOrEmpty(presence))
+                presence = null;
+        }
+
         return new CloudItemInfoFacts.Snapshot(
             Title: string.IsNullOrWhiteSpace(item.Name) ? "Info" : item.Name,
+            PresenceLabel: presence,
             SyncLabel: sync,
             IdText: idText,
             ChildCountText: childCount,

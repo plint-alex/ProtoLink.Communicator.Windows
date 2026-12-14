@@ -647,4 +647,42 @@ public class CloudInteractiveListingTests
         Assert.Equal("Folder", CloudInteractiveListing.FolderTreeCompositeAutomationName(
             CloudInteractiveListing.FolderTreeChromeKind.Unknown));
     }
+
+    [Fact]
+    public void CoalesceFolderTreePresence_Fpi2_LocalNeverCloud()
+    {
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            CloudInteractiveListing.CoalesceFolderTreePresence(
+                CloudInteractiveListing.CloudPresenceKind.Unknown,
+                CloudInteractiveListing.CloudPresenceKind.CloudOnly,
+                isLocalBrowseId: true));
+
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            CloudInteractiveListing.CoalesceFolderTreePresence(
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                CloudInteractiveListing.CloudPresenceKind.CloudOnly,
+                isLocalBrowseId: false));
+
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.CloudOnly,
+            CloudInteractiveListing.CoalesceFolderTreePresence(
+                CloudInteractiveListing.CloudPresenceKind.Unknown,
+                CloudInteractiveListing.CloudPresenceKind.CloudOnly,
+                isLocalBrowseId: false));
+
+        Assert.Equal(
+            "Local",
+            CloudInteractiveListing.InfoPresenceLabel(
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: false));
+        Assert.Equal(
+            "Cloud",
+            CloudInteractiveListing.InfoPresenceLabel(
+                CloudInteractiveListing.CloudPresenceKind.CloudOnly, underSyncMap: false));
+        Assert.Equal(
+            "Mapped",
+            CloudInteractiveListing.InfoPresenceLabel(
+                CloudInteractiveListing.CloudPresenceKind.Both, underSyncMap: true));
+    }
 }
