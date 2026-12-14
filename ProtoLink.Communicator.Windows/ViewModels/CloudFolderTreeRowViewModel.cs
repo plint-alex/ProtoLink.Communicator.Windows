@@ -13,6 +13,7 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
     private bool _isLoading;
     private CloudInteractiveListing.CloudPresenceKind _presence =
         CloudInteractiveListing.CloudPresenceKind.Unknown;
+    private bool _underSyncMap;
 
     public Guid Id
     {
@@ -82,7 +83,7 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
         }
     }
 
-    /// <summary>CML1/CTV1 presence under a mapped folder (Unknown when unmapped / E8).</summary>
+    /// <summary>CML1/CTV1 raw presence (QSL1 LocalOnly / unmapped CloudOnly / mapped union).</summary>
     public CloudInteractiveListing.CloudPresenceKind Presence
     {
         get => _presence;
@@ -91,17 +92,41 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
             if (_presence == value) return;
             _presence = value;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(PresenceLabel));
-            OnPropertyChanged(nameof(PresenceGlyph));
-            OnPropertyChanged(nameof(ShowPresence));
+            NotifyFolderTreeChromeChanged();
         }
     }
 
-    public string PresenceLabel => CloudInteractiveListing.PresenceLabel(Presence);
+    /// <summary>FPI1: true when this row is a SyncMapping root or under a mapped union.</summary>
+    public bool UnderSyncMap
+    {
+        get => _underSyncMap;
+        set
+        {
+            if (_underSyncMap == value) return;
+            _underSyncMap = value;
+            OnPropertyChanged();
+            NotifyFolderTreeChromeChanged();
+        }
+    }
 
-    public string PresenceGlyph => CloudInteractiveListing.PresenceGlyph(Presence);
+    public CloudInteractiveListing.FolderTreeChromeKind FolderTreeChrome =>
+        CloudInteractiveListing.ResolveFolderTreeChrome(Presence, UnderSyncMap);
 
-    public bool ShowPresence => Presence != CloudInteractiveListing.CloudPresenceKind.Unknown;
+    /// <summary>FPI1 Folders-tree tooltip (Local / Cloud / Mapped / Mapped · not synced).</summary>
+    public string PresenceLabel => CloudInteractiveListing.FolderTreeChromeLabel(FolderTreeChrome);
+
+    public string PresenceGlyph => CloudInteractiveListing.FolderTreeChromeGlyph(FolderTreeChrome);
+
+    public bool ShowPresence =>
+        FolderTreeChrome != CloudInteractiveListing.FolderTreeChromeKind.Unknown;
+
+    private void NotifyFolderTreeChromeChanged()
+    {
+        OnPropertyChanged(nameof(FolderTreeChrome));
+        OnPropertyChanged(nameof(PresenceLabel));
+        OnPropertyChanged(nameof(PresenceGlyph));
+        OnPropertyChanged(nameof(ShowPresence));
+    }
 
     /// <summary>Generic folder glyph for Folders tree (AT-CE11).</summary>
     public string FolderGlyph => "📁";

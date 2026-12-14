@@ -242,6 +242,19 @@ public static class CloudInteractiveListing
         Both = 3
     }
 
+    /// <summary>
+    /// FPI1 Folders-tree human chrome (distinct from CML1 browse short labels).
+    /// Local / Cloud / Mapped / Mapped-but-not-synced.
+    /// </summary>
+    public enum FolderTreeChromeKind
+    {
+        Unknown = 0,
+        Local = 1,
+        Cloud = 2,
+        Mapped = 3,
+        MappedNotSynced = 4
+    }
+
     /// <summary>Immediate local-disk child under a mapped folder (CML1).</summary>
     public readonly record struct LocalDiskChild(string LeafName, bool IsFolder, DateTime LastWriteUtc);
 
@@ -267,6 +280,53 @@ public static class CloudInteractiveListing
         CloudPresenceKind.LocalOnly => "⌂",
         CloudPresenceKind.CloudOnly => "☁",
         CloudPresenceKind.Both => "⇄",
+        _ => ""
+    };
+
+    /// <summary>
+    /// FPI1: map CML1 presence + under-SyncMapping into Folders-tree chrome.
+    /// Unmapped LocalOnly → Local; unmapped CloudOnly → Cloud; under map Both → Mapped;
+    /// under map LocalOnly/CloudOnly → MappedNotSynced. Under map with Unknown → Mapped.
+    /// </summary>
+    public static FolderTreeChromeKind ResolveFolderTreeChrome(
+        CloudPresenceKind presence,
+        bool underSyncMap)
+    {
+        if (underSyncMap)
+        {
+            return presence switch
+            {
+                CloudPresenceKind.Both => FolderTreeChromeKind.Mapped,
+                CloudPresenceKind.LocalOnly or CloudPresenceKind.CloudOnly =>
+                    FolderTreeChromeKind.MappedNotSynced,
+                _ => FolderTreeChromeKind.Mapped
+            };
+        }
+
+        return presence switch
+        {
+            CloudPresenceKind.LocalOnly => FolderTreeChromeKind.Local,
+            CloudPresenceKind.CloudOnly => FolderTreeChromeKind.Cloud,
+            CloudPresenceKind.Both => FolderTreeChromeKind.Mapped,
+            _ => FolderTreeChromeKind.Unknown
+        };
+    }
+
+    public static string FolderTreeChromeGlyph(FolderTreeChromeKind chrome) => chrome switch
+    {
+        FolderTreeChromeKind.Local => "⌂",
+        FolderTreeChromeKind.Cloud => "☁",
+        FolderTreeChromeKind.Mapped => "⇄",
+        FolderTreeChromeKind.MappedNotSynced => "⇅",
+        _ => ""
+    };
+
+    public static string FolderTreeChromeLabel(FolderTreeChromeKind chrome) => chrome switch
+    {
+        FolderTreeChromeKind.Local => "Local",
+        FolderTreeChromeKind.Cloud => "Cloud",
+        FolderTreeChromeKind.Mapped => "Mapped",
+        FolderTreeChromeKind.MappedNotSynced => "Mapped · not synced",
         _ => ""
     };
 

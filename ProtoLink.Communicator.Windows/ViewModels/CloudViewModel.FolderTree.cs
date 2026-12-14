@@ -17,8 +17,10 @@ public partial class CloudViewModel
     private readonly Dictionary<Guid, string> _folderTreeCodes = new();
     private readonly Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>> _folderTreeChildren = new();
     private readonly Dictionary<Guid, string> _folderTreeNames = new();
-    /// <summary>CTV1: CML1 presence for Folders-tree rows under a map (Unknown = unmapped / E8).</summary>
+    /// <summary>CTV1/FPI1: CML1 presence for Folders-tree rows (LocalOnly/CloudOnly/Both; QSL1 Local).</summary>
     private readonly Dictionary<Guid, CloudInteractiveListing.CloudPresenceKind> _folderTreePresence = new();
+    /// <summary>FPI1: tree ids that sit under a SyncMapping (mapped chrome vs plain Local/Cloud).</summary>
+    private readonly HashSet<Guid> _folderTreeUnderMap = new();
     /// <summary>CTV1: known local mirror directory for a tree folder id (mapped / provisional).</summary>
     private readonly Dictionary<Guid, string> _folderTreeLocalDirectory = new();
     /// <summary>CTV1: relative path under map root for provisional local-only tree ids.</summary>
@@ -636,6 +638,7 @@ public partial class CloudViewModel
             _folderTreeChildren.ToDictionary(kv => kv.Key, kv => kv.Value),
             _folderTreeNames.ToDictionary(kv => kv.Key, kv => kv.Value),
             _folderTreePresence.ToDictionary(kv => kv.Key, kv => kv.Value),
+            new HashSet<Guid>(_folderTreeUnderMap),
             _folderTreeLocalDirectory.ToDictionary(kv => kv.Key, kv => kv.Value),
             _folderTreeLocalRelPath.ToDictionary(kv => kv.Key, kv => kv.Value),
             new HashSet<Guid>(_folderTreeExpanded),
@@ -654,6 +657,9 @@ public partial class CloudViewModel
         _folderTreePresence.Clear();
         foreach (var kv in snap.Presence)
             _folderTreePresence[kv.Key] = kv.Value;
+        _folderTreeUnderMap.Clear();
+        foreach (var id in snap.UnderMap)
+            _folderTreeUnderMap.Add(id);
         _folderTreeLocalDirectory.Clear();
         foreach (var kv in snap.LocalDirectory)
             _folderTreeLocalDirectory[kv.Key] = kv.Value;
@@ -676,6 +682,7 @@ public partial class CloudViewModel
         Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>> Children,
         Dictionary<Guid, string> Names,
         Dictionary<Guid, CloudInteractiveListing.CloudPresenceKind> Presence,
+        HashSet<Guid> UnderMap,
         Dictionary<Guid, string> LocalDirectory,
         Dictionary<Guid, string> LocalRelPath,
         HashSet<Guid> Expanded,
@@ -1021,20 +1028,36 @@ public partial class CloudViewModel
     }
 
     /// <summary>
-    /// CTV1: under a mapping, merge local-disk folders into Folders-tree kids and stamp presence.
-    /// Unmapped → clear presence (E8). Missing LocalPath soft-fails empty local (NFR-SYNC-1).
+    /// CTV1/FPI1: under a mapping, merge local-disk folders into Folders-tree kids and stamp presence.
+    /// Unmapped Api kids → CloudOnly tree chrome (FPI1). Missing LocalPath soft-fails empty local (NFR-SYNC-1).
     /// </summary>
     private IReadOnlyList<CloudFolderTree.Node> ApplyMappedLocalUnionToFolderTreeKids(
         Guid parentId,
         IReadOnlyList<CloudFolderTree.Node> cloudKids)
     {
         cloudKids ??= Array.Empty<CloudFolderTree.Node>();
-        if (!TryGetFolderTreeLocalDirectory(parentId, out var localDir))
+        if (!TryGetFolderTreeLocalDirectory(parentId, out var localDir)
+            || !IsFolderTreeParentUnderMap(parentId))
         {
             foreach (var n in cloudKids)
             {
-                if (!CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
-                    _folderTreePresence.Remove(n.Id);
+                if (CloudFolderTree.IsStartupLoadingPlaceholder(n.Id)) continue;
+                // FPI1: unmapped cloud folder → Cloud chrome (not blank Unknown).
+                if (IsFolderSynced(n.Id))
+                {
+                    _folderTreePresence[n.Id] = CloudInteractiveListing.CloudPresenceKind.Both;
+                    _folderTreeUnderMap.Add(n.Id);
+                }
+                else if (QuickStoreLocalRoot.IsLocalBrowseId(n.Id))
+                {
+                    _folderTreePresence[n.Id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+                    _folderTreeUnderMap.Remove(n.Id);
+                }
+                else
+                {
+                    _folderTreePresence[n.Id] = CloudInteractiveListing.CloudPresenceKind.CloudOnly;
+                    _folderTreeUnderMap.Remove(n.Id);
+                }
             }
 
             return cloudKids;
@@ -1062,6 +1085,7 @@ public partial class CloudViewModel
             _folderTreeNames[row.Id] = row.Name;
             _folderTreeCodes.TryAdd(row.Id, CloudEntityCodes.CloudFolder);
             _folderTreePresence[row.Id] = row.Presence;
+            _folderTreeUnderMap.Add(row.Id);
             if (!string.IsNullOrWhiteSpace(row.LocalRelativePath))
                 _folderTreeLocalRelPath[row.Id] = row.LocalRelativePath!;
             var childLocal = Path.Combine(localDir, row.Name);
@@ -1081,7 +1105,17 @@ public partial class CloudViewModel
         return result;
     }
 
-    /// <summary>QSL1: expand unmapped local-only tree — nested folders only; Presence stays Unknown.</summary>
+    /// <summary>True when parent is a SyncMapping root, under a map, or provisional local-only.</summary>
+    private bool IsFolderTreeParentUnderMap(Guid parentId)
+    {
+        if (parentId == Guid.Empty) return false;
+        if (IsFolderSynced(parentId)) return true;
+        if (CloudInteractiveListing.IsProvisionalLocalId(parentId)) return true;
+        if (_folderTreeUnderMap.Contains(parentId)) return true;
+        return false;
+    }
+
+    /// <summary>QSL1/FPI1: expand unmapped local-only tree — nested folders stamp Local chrome.</summary>
     private IReadOnlyList<CloudFolderTree.Node> BuildQuickStoreLocalOnlyFolderTreeKids(Guid parentId)
     {
         if (!TryResolveLocalOnlyDirectory(parentId, out var localDir, out var rootPath, out var relPrefix))
@@ -1095,7 +1129,8 @@ public partial class CloudViewModel
             var id = QuickStoreLocalRoot.ChildId(rootPath, rel);
             _folderTreeNames[id] = kid.LeafName;
             _folderTreeCodes.TryAdd(id, CloudEntityCodes.CloudFolder);
-            _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.Unknown;
+            _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+            _folderTreeUnderMap.Remove(id);
             _folderTreeLocalDirectory[id] = Path.Combine(localDir, kid.LeafName);
             result.Add(new CloudFolderTree.Node(id, kid.LeafName));
         }
@@ -1122,6 +1157,7 @@ public partial class CloudViewModel
             _folderTreeNames[row.Id] = row.Name;
             _folderTreeCodes.TryAdd(row.Id, CloudEntityCodes.CloudFolder);
             _folderTreePresence[row.Id] = row.Presence;
+            _folderTreeUnderMap.Add(row.Id);
             if (!string.IsNullOrWhiteSpace(row.LocalRelativePath))
                 _folderTreeLocalRelPath[row.Id] = row.LocalRelativePath!;
             _folderTreeLocalDirectory[row.Id] = Path.Combine(localDir, row.Name);
@@ -1306,7 +1342,10 @@ public partial class CloudViewModel
         FolderTreeRows.Clear();
         foreach (var row in visible)
         {
+            StampFolderTreePresenceForVisibleRow(row.Id);
             _folderTreePresence.TryGetValue(row.Id, out var presence);
+            var underMap = _folderTreeUnderMap.Contains(row.Id) || IsFolderSynced(row.Id)
+                || CloudInteractiveListing.IsProvisionalLocalId(row.Id);
             FolderTreeRows.Add(new CloudFolderTreeRowViewModel
             {
                 Id = row.Id,
@@ -1316,7 +1355,8 @@ public partial class CloudViewModel
                 IsExpanded = row.IsExpanded,
                 CanExpand = row.CanExpand,
                 IsLoading = row.IsLoading,
-                Presence = presence
+                Presence = presence,
+                UnderSyncMap = underMap
             });
         }
 
@@ -1324,11 +1364,46 @@ public partial class CloudViewModel
         NotifyCompactChromeChanged();
     }
 
+    /// <summary>
+    /// FPI1: ensure visible stacked roots have Local / Cloud / Mapped chrome before paint.
+    /// </summary>
+    private void StampFolderTreePresenceForVisibleRow(Guid id)
+    {
+        if (id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(id)) return;
+
+        if (QuickStoreLocalRoot.IsLocalBrowseId(id))
+        {
+            _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+            _folderTreeUnderMap.Remove(id);
+            return;
+        }
+
+        if (IsFolderSynced(id) || CloudInteractiveListing.IsProvisionalLocalId(id))
+        {
+            _folderTreeUnderMap.Add(id);
+            if (!_folderTreePresence.ContainsKey(id)
+                || _folderTreePresence[id] == CloudInteractiveListing.CloudPresenceKind.Unknown)
+            {
+                _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.Both;
+            }
+            return;
+        }
+
+        if (!_folderTreePresence.ContainsKey(id)
+            || _folderTreePresence[id] == CloudInteractiveListing.CloudPresenceKind.Unknown)
+        {
+            // Unmapped Api / Soft Ready cloud folder at depth-0.
+            _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.CloudOnly;
+            _folderTreeUnderMap.Remove(id);
+        }
+    }
+
     private void ResetFolderTreeCache()
     {
         _folderTreeChildren.Clear();
         _folderTreeNames.Clear();
         _folderTreePresence.Clear();
+        _folderTreeUnderMap.Clear();
         _folderTreeLocalDirectory.Clear();
         _folderTreeLocalRelPath.Clear();
         _folderTreeExpanded.Clear();

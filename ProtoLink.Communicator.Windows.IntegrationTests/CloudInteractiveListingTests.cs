@@ -566,4 +566,54 @@ public class CloudInteractiveListingTests
         Assert.Equal("Local only", CloudInteractiveListing.PresenceLabel(
             CloudInteractiveListing.CloudPresenceKind.LocalOnly));
     }
+
+    [Fact]
+    public void FolderTreeChrome_Fpi1_FourDistinctStates()
+    {
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Local,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: false));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Cloud,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.CloudOnly, underSyncMap: false));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.Both, underSyncMap: true));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: true));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.CloudOnly, underSyncMap: true));
+
+        Assert.Equal("Local", CloudInteractiveListing.FolderTreeChromeLabel(
+            CloudInteractiveListing.FolderTreeChromeKind.Local));
+        Assert.Equal("Cloud", CloudInteractiveListing.FolderTreeChromeLabel(
+            CloudInteractiveListing.FolderTreeChromeKind.Cloud));
+        Assert.Equal("Mapped", CloudInteractiveListing.FolderTreeChromeLabel(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped));
+        Assert.Equal("Mapped · not synced", CloudInteractiveListing.FolderTreeChromeLabel(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced));
+
+        Assert.Equal("⌂", CloudInteractiveListing.FolderTreeChromeGlyph(
+            CloudInteractiveListing.FolderTreeChromeKind.Local));
+        Assert.Equal("☁", CloudInteractiveListing.FolderTreeChromeGlyph(
+            CloudInteractiveListing.FolderTreeChromeKind.Cloud));
+        Assert.Equal("⇄", CloudInteractiveListing.FolderTreeChromeGlyph(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped));
+        Assert.Equal("⇅", CloudInteractiveListing.FolderTreeChromeGlyph(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced));
+
+        // Mapped LocalOnly must not read as plain Local.
+        Assert.NotEqual(
+            CloudInteractiveListing.FolderTreeChromeLabel(
+                CloudInteractiveListing.FolderTreeChromeKind.Local),
+            CloudInteractiveListing.FolderTreeChromeLabel(
+                CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced));
+    }
 }
