@@ -1,25 +1,28 @@
 using ProtoLink.Communicator.Windows.Models;
+using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
+using ProtoLink.Communicator.Windows.Utilities;
 using ProtoLink.Communicator.Windows.ViewModels;
 using ProtoLink.Communicator.Windows.Views;
 using Xunit;
 
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
-/// <summary>NTC1 — Notes note-panel: no EntityHeader; compact ← only in narrow (offline).</summary>
+/// <summary>NTC1 + NBP1 — Notes note-panel: no EntityHeader; no lasting note-panel ← (shell XOR hosts Back).</summary>
 [Trait("Category", "Offline")]
 public class NotesNotePanelTopNavTests
 {
     [Fact]
-    public void NotesView_Xaml_HasNoEntityHeader_HasCompactBack()
+    public void NotesView_Xaml_HasNoEntityHeader_NoNotePanelBackChrome()
     {
         var xaml = File.ReadAllText(Path.Combine(RepoRoot(), "ProtoLink.Communicator.Windows", "Views", "NotesView.xaml"));
         Assert.DoesNotContain("controls:EntityHeader", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("NotesEntityHeader", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("CopyLinkCommand", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("NavigateParentCommand", xaml, StringComparison.Ordinal);
-        Assert.Contains("ShowCompactNoteBack", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"Back\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ShowCompactNoteBack", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Notes compact back chrome", xaml, StringComparison.Ordinal);
+        Assert.Contains("NBP1", xaml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -33,19 +36,18 @@ public class NotesNotePanelTopNavTests
     }
 
     [Fact]
-    public void WideLayout_ShowCompactNoteBackFalse()
+    public void WideLayout_ShowBackFalse_WithoutHistory()
     {
         var vm = new NotesViewModel(new MemorySettingsService(new AppSettings()));
         vm.IsCompactLayout = false;
 
-        Assert.False(vm.ShowCompactNoteBack);
         Assert.False(vm.ShowBack);
     }
 
     [Fact]
-    public void NarrowEditorOpen_ShowCompactNoteBack_BackReturnsToTree()
+    public void NarrowEditorOpen_BackCommand_ReturnsToTree_WithoutNotePanelChrome()
     {
-        var root = Path.Combine(Path.GetTempPath(), "ProtoLinkNotesNTC1_" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "ProtoLinkNotesNBP1_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
@@ -58,7 +60,6 @@ public class NotesNotePanelTopNavTests
             vm.ShowEditorInCompact = true;
             vm.RecordOpenedPage(null, note, pushHistory: false, resolveRemote: false);
 
-            Assert.True(vm.ShowCompactNoteBack);
             Assert.True(vm.ShowBack);
 
             var returned = false;
@@ -67,7 +68,6 @@ public class NotesNotePanelTopNavTests
 
             Assert.True(returned);
             Assert.False(vm.ShowEditorInCompact);
-            Assert.False(vm.ShowCompactNoteBack);
             Assert.False(vm.ShowBack);
         }
         finally
@@ -76,10 +76,36 @@ public class NotesNotePanelTopNavTests
         }
     }
 
+    [Theory]
+    [InlineData(false, CloudExplorerColumnLayout.CompactPanel.Contents, true, true, false)]
+    [InlineData(true, CloudExplorerColumnLayout.CompactPanel.Tree, true, true, false)]
+    [InlineData(true, CloudExplorerColumnLayout.CompactPanel.Contents, true, true, true)]
+    public void Nbp1_OpenNote_ShellBack_MatchesFolderXor(
+        bool compact,
+        CloudExplorerColumnLayout.CompactPanel panel,
+        bool showFolderTree,
+        bool canGoBack,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            QuickStoreShellBackChrome.ShouldShowShellBackForOpenNote(compact, panel, showFolderTree, canGoBack));
+        Assert.Equal(
+            expected,
+            QuickStoreShellBackChrome.ShouldShowShellBack(compact, panel, showFolderTree, canGoBack));
+        Assert.Equal(
+            expected,
+            CloudExplorerColumnLayout.ShouldShowShellBack(compact, panel, showFolderTree, canGoBack));
+        Assert.Equal(
+            CloudExplorerColumnLayout.MayPaintBackChrome(compact, panel, showFolderTree),
+            !CloudExplorerColumnLayout.ShouldShowTreePanel(compact, panel, showFolderTree));
+    }
+
     [Fact]
     public void CompactBreakpoint_Still700()
     {
         Assert.Equal(700, NotesView.CompactBreakpoint);
+        Assert.Equal(NotesView.CompactBreakpoint, QuickStoreShellBackChrome.CompactBreakpoint);
     }
 
     private static string RepoRoot()

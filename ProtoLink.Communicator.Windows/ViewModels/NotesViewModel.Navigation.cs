@@ -24,7 +24,6 @@ public partial class NotesViewModel
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanGoBack));
             OnPropertyChanged(nameof(ShowBack));
-            OnPropertyChanged(nameof(ShowCompactNoteBack));
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -39,16 +38,12 @@ public partial class NotesViewModel
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanGoBack));
             OnPropertyChanged(nameof(ShowBack));
-            OnPropertyChanged(nameof(ShowCompactNoteBack));
             CommandManager.InvalidateRequerySuggested();
         }
     }
 
     public bool CanGoBack => _history.CanGoBack || (IsCompactLayout && ShowEditorInCompact);
     public bool ShowBack => CanGoBack;
-
-    /// <summary>NTC1 / NNB1 — minimal ← on note panel in narrow only (no EntityHeader chrome).</summary>
-    public bool ShowCompactNoteBack => IsCompactLayout && CanGoBack;
 
     /// <summary>Open note folder name (Share sheet caption); not painted as top header after NTC1.</summary>
     public string HeaderTitle =>
@@ -89,7 +84,6 @@ public partial class NotesViewModel
         {
             OnPropertyChanged(nameof(CanGoBack));
             OnPropertyChanged(nameof(ShowBack));
-            OnPropertyChanged(nameof(ShowCompactNoteBack));
             CommandManager.InvalidateRequerySuggested();
         };
     }
