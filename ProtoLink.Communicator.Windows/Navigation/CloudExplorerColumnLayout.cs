@@ -1,8 +1,9 @@
 namespace ProtoLink.Communicator.Windows.Navigation;
 
 /// <summary>
-/// Cloud Explorer column policy (E9 / E9d / E9e / E9h).
-/// Wide (≥700): E9e two-panel. Narrow (&lt;700): E9h tree XOR contents.
+/// Cloud Explorer column policy (E9 / E9d / E9e / E9h / TWX1).
+/// Wide (≥700): E9e two-panel with TWX1 permanence when rows exist.
+/// Narrow (&lt;700): E9h tree XOR contents. Back chrome XOR tree paint (HBT1/TWX1).
 /// </summary>
 public static class CloudExplorerColumnLayout
 {
@@ -28,11 +29,19 @@ public static class CloudExplorerColumnLayout
     public static CompactPanel AfterBackToTree() => CompactPanel.Tree;
 
     /// <summary>
-    /// AT-CE15 / E9d (wide only): reserve the Folders column + splitter when the tree has rows.
+    /// TWX1 / AT-CE15 / E9d (wide only): reserve the Folders column + splitter when the tree has rows.
     /// Compact uses <see cref="ShouldShowTreePanel"/> XOR instead — never a side-by-side tree strip.
+    /// Wide + rows ⇒ always reserve through folder open / Sync / Soft Ready / tab return (TWX1 permanence).
     /// </summary>
     public static bool ShouldReserveTreeColumn(bool isCompactLayout, bool showFolderTree)
         => !isCompactLayout && showFolderTree;
+
+    /// <summary>
+    /// TWX1 AT-TWX1-1: wide shell with ≥1 Folders row must keep the tree column reserved.
+    /// Alias of <see cref="ShouldReserveTreeColumn"/> — panel / browse stack must not collapse it.
+    /// </summary>
+    public static bool MustKeepWideTreePainted(bool isCompactLayout, bool showFolderTree)
+        => ShouldReserveTreeColumn(isCompactLayout, showFolderTree);
 
     /// <summary>
     /// AT-CE16 / E9e / QDN1: when the Folders tree is reserved on wide <strong>and</strong> open-file
@@ -60,7 +69,8 @@ public static class CloudExplorerColumnLayout
 
     /// <summary>
     /// Whether the Folders tree panel should paint.
-    /// Wide: when non-empty. Narrow: only when stack is on Tree.
+    /// Wide (TWX1): when non-empty — <paramref name="panel"/> ignored (never contents-only while rows exist).
+    /// Narrow: only when stack is on Tree.
     /// </summary>
     public static bool ShouldShowTreePanel(bool isCompactLayout, CompactPanel panel, bool showFolderTree)
     {
@@ -85,15 +95,25 @@ public static class CloudExplorerColumnLayout
         => isCompactLayout && showFolderTree && panel == CompactPanel.Contents;
 
     /// <summary>
-    /// HBT1 / AT-HBT1: ← chrome may paint only when the Folders tree panel is <strong>not</strong> painted.
+    /// HBT1 / TWX1 AT-TWX1-2: ← chrome may paint only when the Folders tree panel is <strong>not</strong> painted.
     /// Wide two-pane and narrow panel=tree keep Back hidden; narrow contents (tree off-screen) may show it.
     /// </summary>
     public static bool MayPaintBackChrome(bool isCompactLayout, CompactPanel panel, bool showFolderTree)
         => !ShouldShowTreePanel(isCompactLayout, panel, showFolderTree);
 
     /// <summary>
-    /// HBT1 / QBP1 shell ←: compact + CanGoBack + tree panel not painted.
-    /// Placement is shell Settings/actions panel (not list-chrome strip).
+    /// TWX1 hard XOR: tree panel painted ⇔ Back chrome must not paint (and vice versa for MayPaint).
+    /// </summary>
+    public static bool TreeXorBackHolds(bool isCompactLayout, CompactPanel panel, bool showFolderTree)
+    {
+        var tree = ShouldShowTreePanel(isCompactLayout, panel, showFolderTree);
+        var back = MayPaintBackChrome(isCompactLayout, panel, showFolderTree);
+        return tree != back;
+    }
+
+    /// <summary>
+    /// HBT1 / QBP1 / TWX1 shell ←: compact + CanGoBack + tree panel not painted.
+    /// Placement is shell Settings/actions panel (not list-chrome strip). Never co-paint with tree.
     /// </summary>
     public static bool ShouldShowShellBack(
         bool isCompactLayout,

@@ -150,4 +150,41 @@ public class CloudExplorerColumnLayoutTests
         Assert.False(CloudExplorerColumnLayout.ShouldShowCompactListBack(
             true, contents, true, canGoBack: true, showListPane: false));
     }
+
+    /// <summary>TWX1 AT-TWX1-1: wide + rows ⇒ tree stays painted regardless of compact panel leftover.</summary>
+    [Fact]
+    public void Twx1_WidePermanence_TreeStaysRegardlessOfCompactPanel()
+    {
+        var tree = CloudExplorerColumnLayout.CompactPanel.Tree;
+        var contents = CloudExplorerColumnLayout.CompactPanel.Contents;
+
+        Assert.True(CloudExplorerColumnLayout.MustKeepWideTreePainted(false, true));
+        Assert.False(CloudExplorerColumnLayout.MustKeepWideTreePainted(false, false));
+        Assert.False(CloudExplorerColumnLayout.MustKeepWideTreePainted(true, true));
+
+        Assert.True(CloudExplorerColumnLayout.ShouldShowTreePanel(false, tree, true));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowTreePanel(false, contents, true));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowContentsPanel(false, contents, true));
+        Assert.False(CloudExplorerColumnLayout.MayPaintBackChrome(false, contents, true));
+        Assert.False(CloudExplorerColumnLayout.ShouldShowShellBack(false, contents, true, canGoBack: true));
+    }
+
+    /// <summary>TWX1 AT-TWX1-2: tree painted XOR MayPaintBackChrome for every compact/panel/rows combo.</summary>
+    [Theory]
+    [InlineData(false, CloudExplorerColumnLayout.CompactPanel.Tree, true)]
+    [InlineData(false, CloudExplorerColumnLayout.CompactPanel.Contents, true)]
+    [InlineData(true, CloudExplorerColumnLayout.CompactPanel.Tree, true)]
+    [InlineData(true, CloudExplorerColumnLayout.CompactPanel.Contents, true)]
+    [InlineData(false, CloudExplorerColumnLayout.CompactPanel.Tree, false)]
+    [InlineData(true, CloudExplorerColumnLayout.CompactPanel.Contents, false)]
+    public void Twx1_HardXor_TreePaintedVsMayPaintBack(
+        bool compact,
+        CloudExplorerColumnLayout.CompactPanel panel,
+        bool showTree)
+    {
+        Assert.True(CloudExplorerColumnLayout.TreeXorBackHolds(compact, panel, showTree));
+        var painted = CloudExplorerColumnLayout.ShouldShowTreePanel(compact, panel, showTree);
+        Assert.False(painted && CloudExplorerColumnLayout.ShouldShowShellBack(
+            compact, panel, showTree, canGoBack: true));
+    }
 }

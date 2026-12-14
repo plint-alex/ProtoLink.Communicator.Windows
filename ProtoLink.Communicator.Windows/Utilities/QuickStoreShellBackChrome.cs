@@ -3,9 +3,10 @@ using ProtoLink.Communicator.Windows.Navigation;
 namespace ProtoLink.Communicator.Windows.Utilities;
 
 /// <summary>
-/// QBP1 — Quick store/Cloud ← Back visibility: show only when the Folders tree is
+/// QBP1 / TWX1 — Quick store/Cloud ← Back visibility: show only when the Folders tree is
 /// off-screen (narrow contents). Wide two-pane always paints the tree ⇒ never show ←.
-/// Placement lives in shell Settings/actions panel (CLOSED WSA1), not list-chrome strip.
+/// Hard XOR with tree paint (AT-TWX1-2). Placement lives in shell Settings/actions panel
+/// (CLOSED WSA1), not list-chrome strip.
 /// </summary>
 public static class QuickStoreShellBackChrome
 {

@@ -237,9 +237,10 @@ public partial class CloudView : System.Windows.Controls.UserControl
 
         ExpandMainColumn();
 
-        // Wide: Folders column only when tree has rows (E9d / AT-CE15).
+        // TWX1 / E9d / AT-CE15: wide + folder rows ⇒ tree column always reserved (never contents-only).
+        // CompactBrowsePanel is ignored on wide — open/Sync/tab return must not collapse the tree.
         // QDN1: stack contents+preview only when EntityPane (open file); else contents fill.
-        if (!CloudExplorerColumnLayout.ShouldReserveTreeColumn(_vm.IsCompactLayout, _vm.ShowFolderTree))
+        if (!CloudExplorerColumnLayout.MustKeepWideTreePainted(_vm.IsCompactLayout, _vm.ShowFolderTree))
         {
             if (TreeColumn.Width.Value > 0)
                 _treeColumnWidth = TreeColumn.Width;
