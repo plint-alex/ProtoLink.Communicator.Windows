@@ -133,7 +133,8 @@ public partial class CloudView : System.Windows.Controls.UserControl
             or nameof(CloudViewModel.ShowFolderTree)
             or nameof(CloudViewModel.CompactBrowsePanel)
             or nameof(CloudViewModel.ShowQuickStoreNotesPane)
-            or nameof(CloudViewModel.ShowQuickStoreContentsList))
+            or nameof(CloudViewModel.ShowQuickStoreContentsList)
+            or nameof(CloudViewModel.IsFileOpen))
             ApplyColumnLayout();
 
         if (e.PropertyName is nameof(CloudViewModel.ShowPreviewPdf)
@@ -237,7 +238,7 @@ public partial class CloudView : System.Windows.Controls.UserControl
         ExpandMainColumn();
 
         // Wide: Folders column only when tree has rows (E9d / AT-CE15).
-        // E9e / AT-CE16: with tree → Tree | stacked contents+info; without → contents | info.
+        // QDN1: stack contents+preview only when EntityPane (open file); else contents fill.
         if (!CloudExplorerColumnLayout.ShouldReserveTreeColumn(_vm.IsCompactLayout, _vm.ShowFolderTree))
         {
             if (TreeColumn.Width.Value > 0)
@@ -252,7 +253,45 @@ public partial class CloudView : System.Windows.Controls.UserControl
         TreeColumn.Width = _treeColumnWidth.Value > 0 ? _treeColumnWidth : new GridLength(220);
         TreeSplitterColumn.Width = new GridLength(4);
         TreePaneSplitter.Visibility = Visibility.Visible;
-        ApplyStackedBrowsePanes();
+        if (CloudExplorerColumnLayout.ShouldStackBrowsePanes(
+                _vm.IsCompactLayout, _vm.ShowFolderTree, _vm.ShowEntityPane))
+            ApplyStackedBrowsePanes();
+        else
+            ApplyContentsFillWithTree();
+    }
+
+    /// <summary>QDN1: tree reserved + folder browse — contents fill main; no lasting info strip.</summary>
+    private void ApplyContentsFillWithTree()
+    {
+        RememberStackedRowHeightsIfActive();
+        ApplyQuickStoreNotesRow();
+
+        ListColumn.MinWidth = 0;
+        ListColumn.Width = new GridLength(1, GridUnitType.Star);
+        EntitySplitterColumn.Width = new GridLength(0);
+        EntityColumn.MinWidth = 0;
+        EntityColumn.Width = new GridLength(0);
+        EntityPaneSplitter.Visibility = Visibility.Collapsed;
+
+        var expandContents = _vm == null
+            || QuickStoreNotesPaneVisibility.ExpandFolderContentsBrowseRow(_vm.QuickStoreNotesMode);
+        BrowseRowTop.Height = expandContents
+            ? new GridLength(1, GridUnitType.Star)
+            : new GridLength(0);
+        BrowseRowSplitter.Height = new GridLength(0);
+        BrowseRowBottom.Height = new GridLength(0);
+
+        Grid.SetRow(ListPane, 1);
+        Grid.SetColumn(ListPane, 0);
+        Grid.SetColumnSpan(ListPane, 3);
+        Grid.SetRowSpan(ListPane, 1);
+
+        Grid.SetRow(EntityPaneSplitter, 2);
+        Grid.SetColumn(EntityPaneSplitter, 0);
+        Grid.SetColumnSpan(EntityPaneSplitter, 3);
+        Grid.SetRow(EntityPane, 3);
+        Grid.SetColumn(EntityPane, 0);
+        Grid.SetColumnSpan(EntityPane, 3);
     }
 
     private void CollapseTreeColumn()
@@ -330,12 +369,23 @@ public partial class CloudView : System.Windows.Controls.UserControl
             return;
         }
 
+        // QDN1: side-by-side Entity column only when open-file preview needs it.
         ListColumn.MinWidth = 280;
         ListColumn.Width = new GridLength(1, GridUnitType.Star);
-        EntitySplitterColumn.Width = new GridLength(4);
-        EntityPaneSplitter.Visibility = Visibility.Visible;
-        EntityColumn.MinWidth = 240;
-        EntityColumn.Width = new GridLength(1, GridUnitType.Star);
+        if (_vm?.ShowEntityPane == true)
+        {
+            EntitySplitterColumn.Width = new GridLength(4);
+            EntityPaneSplitter.Visibility = Visibility.Visible;
+            EntityColumn.MinWidth = 240;
+            EntityColumn.Width = new GridLength(1, GridUnitType.Star);
+        }
+        else
+        {
+            EntitySplitterColumn.Width = new GridLength(0);
+            EntityPaneSplitter.Visibility = Visibility.Collapsed;
+            EntityColumn.MinWidth = 0;
+            EntityColumn.Width = new GridLength(0);
+        }
     }
 
     /// <summary>Populated tree (E9e): stack contents above info inside one main pane.
@@ -769,6 +819,11 @@ public partial class CloudView : System.Windows.Controls.UserControl
         menu.Items.Insert(2, new MenuItem { Header = _vm.CopyIdLabel, Command = _vm.CopyIdCommand, CommandParameter = item });
         menu.Items.Insert(3, new MenuItem { Header = "Share…", Command = _vm.OpenShareCommand, CommandParameter = item });
         menu.Items.Insert(4, new MenuItem { Header = "Open in browser", Command = _vm.OpenInBrowserCommand, CommandParameter = item });
+        // QDN1: CIP2 facts via Info popup (not lasting Entity pane).
+        var infoItem = new MenuItem { Header = "Info" };
+        System.Windows.Automation.AutomationProperties.SetName(infoItem, "Info");
+        infoItem.Click += (_, _) => ShowItemInfo(item);
+        menu.Items.Insert(5, infoItem);
         if (_vm.CanLeaveSharedRow(item))
         {
             var lang = _vm.ShareSheet.Lang;
@@ -778,6 +833,14 @@ public partial class CloudView : System.Windows.Controls.UserControl
             menu.Items.Add(leaveItem);
         }
         return menu;
+    }
+
+    private void ShowItemInfo(CloudItemViewModel item)
+    {
+        if (_vm == null) return;
+        CloudItemInfoDialog.Show(
+            _vm.BuildInfoSnapshot(item),
+            System.Windows.Window.GetWindow(this));
     }
 
     private void AddDeleteMenuItem(ContextMenu menu, CloudItemViewModel item)
@@ -853,6 +916,19 @@ public partial class CloudView : System.Windows.Controls.UserControl
         menu.Items.Add(new MenuItem { Header = "New folder", Command = _vm!.NewFolderCommand });
         menu.Items.Add(new MenuItem { Header = "Upload", Command = _vm.UploadCommand });
         menu.Items.Add(new MenuItem { Header = "Refresh", Command = _vm.RefreshCommand });
+        if (_vm.CurrentEntity is { } current)
+        {
+            var currentItem = new CloudItemViewModel
+            {
+                Id = current.Id,
+                Name = current.Name,
+                IsFolder = current.IsFolder
+            };
+            var infoItem = new MenuItem { Header = "Info" };
+            System.Windows.Automation.AutomationProperties.SetName(infoItem, "Info");
+            infoItem.Click += (_, _) => ShowItemInfo(currentItem);
+            menu.Items.Add(infoItem);
+        }
         return menu;
     }
 

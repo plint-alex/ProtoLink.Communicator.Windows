@@ -444,7 +444,15 @@ public partial class CloudViewModel : ViewModelBase
             : CloudExplorerColumnLayout.CompactPanel.Tree;
 
     public bool ShowListPane => !IsCompactLayout || (ShowContentsInCompact && !ShowEntityInCompact) || (!ShowFolderTree && !ShowEntityInCompact);
-    public bool ShowEntityPane => !IsCompactLayout || (ShowContentsInCompact && ShowEntityInCompact) || (!ShowFolderTree && ShowEntityInCompact);
+    /// <summary>
+    /// QDN1: Entity pane is open-file preview only — no lasting CIP2 folder-facts strip.
+    /// Wide/narrow folder browse keeps EntityPane collapsed; Info menu hosts facts.
+    /// </summary>
+    public bool ShowEntityPane =>
+        IsFileOpen
+        && (!IsCompactLayout
+            || (ShowContentsInCompact && ShowEntityInCompact)
+            || (!ShowFolderTree && ShowEntityInCompact));
 
     /// <summary>E9h: on compact Folders-tree panel, history Back must not fire under the tree.</summary>
     private bool IsOnCompactTreePanel =>
@@ -532,6 +540,66 @@ public partial class CloudViewModel : ViewModelBase
         CurrentEntity != null && !CloudVirtualNodes.IsVirtual(CurrentEntity.Id);
     public int ListedChildCount => Items.Count;
     public string ListedChildCountText => ListedChildCount == 1 ? "1 item" : $"{ListedChildCount} items";
+
+    /// <summary>QDN1 — CIP2 facts snapshot for the Info popup (selected/current item).</summary>
+    public CloudItemInfoFacts.Snapshot BuildInfoSnapshot(CloudItemViewModel item)
+    {
+        string? sync = null;
+        if (!item.IsVirtualEntry && !CloudVirtualNodes.IsVirtual(item.Id))
+        {
+            if (_pendingDeleteIds.Contains(item.Id))
+                sync = CloudItemSyncStatus.PendingDelete;
+            else
+            {
+                var phase = ResolveSyncPhase(item.Id);
+                if (!string.IsNullOrEmpty(phase))
+                    sync = CloudItemSyncStatus.LabelForPhase(phase);
+                else if (item.IsFolder && IsFolderSynced(item.Id))
+                    sync = CloudItemSyncStatus.Synced;
+                else if (!string.IsNullOrWhiteSpace(item.SyncBadgeText))
+                    sync = item.SyncBadgeText;
+            }
+        }
+
+        string? idText = null;
+        if (!item.IsVirtualEntry && !CloudVirtualNodes.IsVirtual(item.Id) && item.Id != Guid.Empty)
+            idText = item.Id.ToString("D");
+
+        string? childCount = null;
+        string? size = null;
+        string? shareHint = null;
+        var isCurrent = CurrentEntity?.Id == item.Id;
+        if (item.IsFolder && isCurrent)
+        {
+            childCount = ListedChildCountText;
+            if (!string.IsNullOrWhiteSpace(FolderSizeSummary))
+                size = FolderSizeSummary;
+            if (ShowSharedBrowseOnlyHint)
+                shareHint = SharedBrowseOnlyHintText;
+        }
+        else if (!string.IsNullOrWhiteSpace(item.SizeDisplay) && item.SizeDisplay != "—")
+        {
+            size = item.SizeDisplay;
+        }
+
+        string? mapping = null;
+        if (item.IsFolder)
+        {
+            var map = SyncMappings.FirstOrDefault(m => m.CloudFolderId == item.Id);
+            if (!string.IsNullOrWhiteSpace(map?.LocalPath))
+                mapping = map.LocalPath;
+        }
+
+        return new CloudItemInfoFacts.Snapshot(
+            Title: string.IsNullOrWhiteSpace(item.Name) ? "Info" : item.Name,
+            SyncLabel: sync,
+            IdText: idText,
+            ChildCountText: childCount,
+            SizeText: size,
+            MappingPath: mapping,
+            ShareHint: shareHint);
+    }
+
     /// <summary>
     /// Mapped local folder size. Cached and refreshed off the UI thread — never walk
     /// AllDirectories synchronously during CurrentEntity change (#cloud-folder-responsiveness).

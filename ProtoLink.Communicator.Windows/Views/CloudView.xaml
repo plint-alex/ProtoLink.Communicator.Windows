@@ -49,13 +49,15 @@
             </Grid.ColumnDefinitions>
 
             <!-- Folders tree — full height left column (AT-CE1 / AT-CE7); collapsed when empty (E9d / AT-CE15).
-                 CFL1: no Dock Top “Folders” heading — tree rows only. -->
+                 CFL1: no Dock Top “Folders” heading — tree rows only.
+                 QDN1: VerticalAlignment=Top so rows flush top (no reserved empty Back-host dead zone). -->
             <Grid x:Name="TreePane" Grid.Column="0" Background="{DynamicResource ListBackground}"
                   Visibility="{Binding ShowFolderTree, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <ListBox x:Name="FolderTreeListBox" ItemsSource="{Binding FolderTreeRows}"
                          BorderThickness="0" Background="{DynamicResource ListBackground}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         VerticalAlignment="Stretch"
+                         VerticalAlignment="Top"
+                         HorizontalAlignment="Stretch"
                          MouseDoubleClick="OnFolderTreeDoubleClick"
                          PreviewMouseLeftButtonUp="OnFolderTreeItemClick"
                          PreviewMouseRightButtonDown="OnFolderTreePreviewRightDown"
@@ -125,7 +127,8 @@
                           ResizeBehavior="PreviousAndNext" ShowsPreview="True"
                           AutomationProperties.Name="Resize Cloud folders tree"/>
 
-            <!-- Main browse: empty tree = contents|info side-by-side; populated tree = stacked contents+info (E9e).
+            <!-- Main browse: QDN1 — lasting CIP2 info strip removed; EntityPane = open-file preview only.
+                 Tree reserved + file open ⇒ stacked contents+preview (E9e); folder browse ⇒ contents fill.
                  STP1: status texts live in shell bottom tabs panel (not under MainColumn). -->
             <Grid x:Name="MainPanesGrid" Grid.Column="2">
                 <Grid.RowDefinitions>
@@ -336,77 +339,11 @@
                           ResizeBehavior="PreviousAndNext" ShowsPreview="True"
                           AutomationProperties.Name="Resize Cloud contents and info"/>
 
-            <!-- Entity pane (info / preview) — stacked under list when Folders tree is present (E9e / AT-CE16) -->
+            <!-- Entity pane — QDN1: open-file preview only (folder CIP2 facts → Info popup). -->
             <Grid x:Name="EntityPane" Grid.Row="1" Grid.Column="2"
                   Visibility="{Binding ShowEntityPane, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-
-                <!-- CFC1: no Entity/info top header title line (EntityHeader removed). CIP2 facts body below. -->
-
-                <!-- CMS1 CIP2: sync status for folder or file (facts only — no Cancel/Retry here). -->
-                <StackPanel Grid.Row="0" Margin="20,8,20,0"
-                            Visibility="{Binding HasCurrentEntitySyncStatus, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <TextBlock Text="Sync" FontSize="12"
-                               Foreground="{DynamicResource ForegroundMutedBrush}"/>
-                    <TextBlock Text="{Binding CurrentEntitySyncStatusText}" FontSize="13"
-                               Foreground="{DynamicResource ForegroundBrush}"
-                               AutomationProperties.Name="Entity sync status"/>
-                </StackPanel>
-
-                <!-- Folder facts (CIP1/CIP2: no Info heading / action chrome; CFC1 no header title line) -->
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,16"
-                              Visibility="{Binding IsFolderOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
-                    <StackPanel MaxWidth="520" HorizontalAlignment="Left">
-                        <!-- CIP3: share-root captions as facts (no parent lineage). -->
-                        <TextBlock Text="{Binding HeaderSubtitle}" FontSize="13" Margin="0,0,0,8"
-                                   Foreground="{DynamicResource ForegroundMutedBrush}"
-                                   AutomationProperties.Name="Entity subtitle"
-                                   Visibility="{Binding HeaderSubtitle, Converter={StaticResource StringToVisibilityConverter}}"/>
-                        <TextBlock Text="{Binding ListedChildCountText}" FontSize="13" Margin="0,0,0,8"
-                                   Foreground="{DynamicResource ForegroundMutedBrush}"/>
-                        <TextBlock Text="{Binding FolderSizeSummary, StringFormat=Size: {0}}" FontSize="13" Margin="0,0,0,8"
-                                   Foreground="{DynamicResource ForegroundMutedBrush}"
-                                   Visibility="{Binding FolderSizeSummary, Converter={StaticResource StringToVisibilityConverter}}"/>
-
-                        <!-- AT-S40: id as read-only fact (Copy link via context menu / Ctrl+Shift+C) -->
-                        <StackPanel Margin="0,4,0,12"
-                                    Visibility="{Binding HasCurrentEntityId, Converter={StaticResource BooleanToVisibilityConverter}}">
-                            <TextBlock Text="Id" FontSize="12"
-                                       Foreground="{DynamicResource ForegroundMutedBrush}"/>
-                            <TextBlock Text="{Binding CurrentEntityIdText}" FontSize="13" TextWrapping="Wrap"
-                                       FontFamily="Consolas"
-                                       Foreground="{DynamicResource ForegroundBrush}"
-                                       AutomationProperties.Name="Entity id"/>
-                        </StackPanel>
-
-                        <Border Margin="0,8,0,0" Padding="12,10" CornerRadius="10"
-                                Background="{DynamicResource PanelCardBackground}"
-                                BorderBrush="{DynamicResource BorderBrushStandard}" BorderThickness="1"
-                                Visibility="{Binding HasCurrentFolderMapping, Converter={StaticResource BooleanToVisibilityConverter}}">
-                            <StackPanel>
-                                <TextBlock Text="Synced mapping" FontWeight="SemiBold" Margin="0,0,0,4"
-                                           Foreground="{DynamicResource ForegroundBrush}"/>
-                                <TextBlock Text="{Binding CurrentFolderMappingPath}" FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{DynamicResource ForegroundMutedBrush}"
-                                           AutomationProperties.Name="Synced mapping path"/>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- AT-S42: Shared with me is browse-only (no Map / one-way sync in cycle 1) -->
-                        <TextBlock Text="{Binding SharedBrowseOnlyHintText}" FontSize="12" TextWrapping="Wrap"
-                                   Margin="0,12,0,0" MaxWidth="420"
-                                   Foreground="{DynamicResource ForegroundMutedBrush}"
-                                   Visibility="{Binding ShowSharedBrowseOnlyHint, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                   AutomationProperties.Name="Shared folder browse-only hint"/>
-                    </StackPanel>
-                </ScrollViewer>
-
                 <!-- File preview (image / text / PDF / other) -->
-                <Grid Grid.Row="1"
-                      Visibility="{Binding IsFileOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Grid Visibility="{Binding IsFileOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <TextBlock Text="Loading preview…" HorizontalAlignment="Center" VerticalAlignment="Center"
                                Foreground="{DynamicResource ForegroundMutedBrush}" FontSize="13"
                                Visibility="{Binding ShowPreviewLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
@@ -434,7 +371,7 @@
                     <wv2:WebView2 x:Name="PdfPreviewWebView" DefaultBackgroundColor="Transparent"
                                   Visibility="{Binding ShowPreviewPdf, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
-                    <!-- CIP2: type glyph + title + hint only — no Open/Download action chrome in info pane. -->
+                    <!-- CIP2: type glyph + title + hint only — no Open/Download action chrome in preview. -->
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24"
                                 Visibility="{Binding ShowPreviewOther, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <Border Width="88" Height="88" CornerRadius="18" Margin="0,0,0,16"
@@ -450,12 +387,12 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Share side sheet (UX §§2–3 / AT-S41) over entity pane -->
-                <Border Grid.Row="0" Grid.RowSpan="2" HorizontalAlignment="Right"
+                <!-- Share side sheet (UX §§2–3 / AT-S41) over preview -->
+                <Border HorizontalAlignment="Right"
                         Visibility="{Binding ShareSheet.IsOpen, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <views:ShareSheetView DataContext="{Binding ShareSheet}"/>
                 </Border>
-                <!-- CFC1 note: EntityHeader chrome deleted; ShareSheet still overlays facts/preview rows. -->
+                <!-- QDN1: lasting folder CIP2 strip removed; CloudItemInfoDialog hosts facts. -->
             </Grid>
 
             <!-- STP1: Cloud/Quick store status text moved to shell bottom tabs panel (MainWindow ShellTabStatusSlot). -->

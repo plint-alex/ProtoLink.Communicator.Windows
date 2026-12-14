@@ -35,10 +35,19 @@ public static class CloudExplorerColumnLayout
         => !isCompactLayout && showFolderTree;
 
     /// <summary>
-    /// AT-CE16 / E9e: when the Folders tree is reserved on wide, stack contents + info in one main pane.
+    /// AT-CE16 / E9e / QDN1: when the Folders tree is reserved on wide <strong>and</strong> open-file
+    /// preview needs the Entity pane, stack contents above preview. Folder CIP2 facts moved to Info popup —
+    /// do not stack a lasting info strip under folder browse.
     /// </summary>
+    public static bool ShouldStackBrowsePanes(
+        bool isCompactLayout,
+        bool showFolderTree,
+        bool showEntityPreview)
+        => ShouldReserveTreeColumn(isCompactLayout, showFolderTree) && showEntityPreview;
+
+    /// <summary>Legacy E9e alias — assumes preview/entity pane is present.</summary>
     public static bool ShouldStackBrowsePanes(bool isCompactLayout, bool showFolderTree)
-        => ShouldReserveTreeColumn(isCompactLayout, showFolderTree);
+        => ShouldStackBrowsePanes(isCompactLayout, showFolderTree, showEntityPreview: true);
 
     /// <summary>
     /// Wide layout always shows exactly two panes: contents|info (empty tree) or tree|combined (populated).

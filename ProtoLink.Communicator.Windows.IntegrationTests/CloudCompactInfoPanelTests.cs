@@ -40,7 +40,7 @@ public class CloudCompactInfoPanelTests
     public void CloudView_FolderPane_HasNo_InfoHeading_Or_ActionChrome()
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
-        Assert.DoesNotContain("Text=\"Info\"", xaml, StringComparison.Ordinal);
+        // QDN1: lasting CIP2 facts left EntityPane; menu "Info" lives in code-behind, not XAML Text="Info".
         Assert.DoesNotContain("AutomationProperties.Name=\"Share from Info\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("AutomationProperties.Name=\"Map from Info\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("OnMapCurrentFolderClick", xaml, StringComparison.Ordinal);
@@ -49,13 +49,14 @@ public class CloudCompactInfoPanelTests
         Assert.DoesNotContain("ForceDownloadCurrentMappingCommand", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("UnmapCurrentFolderCommand", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("controls:EntityHeader", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"Entity id\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"Synced mapping path\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Shared folder browse-only hint", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Entity id\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Synced mapping path\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Shared folder browse-only hint", xaml, StringComparison.Ordinal);
+        Assert.Contains("CloudItemInfoDialog", xaml, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CloudView_EntityPane_IsFactsOnly_NoNav_NoActions_NoHeaderTitleLine_Cfc1()
+    public void CloudView_EntityPane_IsPreviewOnly_NoNav_NoActions_NoHeaderTitleLine_Cfc1_Qdn1()
     {
         var entity = EntityPaneXaml(ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml"));
         Assert.DoesNotContain("controls:EntityHeader", entity, StringComparison.Ordinal);
@@ -69,7 +70,9 @@ public class CloudCompactInfoPanelTests
         Assert.Contains("ShowPreviewImage", entity, StringComparison.Ordinal);
         Assert.Contains("ShowPreviewText", entity, StringComparison.Ordinal);
         Assert.Contains("ShowPreviewPdf", entity, StringComparison.Ordinal);
-        Assert.Contains("AutomationProperties.Name=\"Entity subtitle\"", entity, StringComparison.Ordinal);
+        // QDN1: folder CIP2 facts moved to Info popup — EntityPane is preview-only.
+        Assert.DoesNotContain("AutomationProperties.Name=\"Entity subtitle\"", entity, StringComparison.Ordinal);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Entity id\"", entity, StringComparison.Ordinal);
     }
 
     [Fact]

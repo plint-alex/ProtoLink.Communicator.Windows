@@ -21,9 +21,12 @@ public class CloudExplorerColumnLayoutTests
     [InlineData(false, false, false)]
     [InlineData(true, true, false)]
     [InlineData(true, false, false)]
-    public void ShouldStackBrowsePanes_MatchesE9eWidePolicy(bool compact, bool showTree, bool expected)
+    public void ShouldStackBrowsePanes_MatchesE9eWidePolicy_WhenPreviewPresent(bool compact, bool showTree, bool expected)
     {
+        // Legacy 2-arg overload assumes preview present (pre-QDN1 callers).
         Assert.Equal(expected, CloudExplorerColumnLayout.ShouldStackBrowsePanes(compact, showTree));
+        Assert.Equal(expected, CloudExplorerColumnLayout.ShouldStackBrowsePanes(compact, showTree, showEntityPreview: true));
+        Assert.False(CloudExplorerColumnLayout.ShouldStackBrowsePanes(compact, showTree, showEntityPreview: false));
     }
 
     [Theory]
