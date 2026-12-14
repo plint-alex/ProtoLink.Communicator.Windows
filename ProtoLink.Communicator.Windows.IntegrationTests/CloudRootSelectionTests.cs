@@ -390,9 +390,14 @@ public class CloudRootSelectionTests
         var counts = new Dictionary<Guid, int> { [emptyTwin] = 0, [healthy] = 24 };
         Assert.Equal(healthy, CloudRootSelection.PickCanonicalPreferringRichness(
             roots, preferredId: emptyTwin, folderChildCountByRemoteId: counts));
-        Assert.Equal(emptyTwin, CloudRootSelection.PickCanonicalPreferringRichness(
+        // AT-FPI1-5: sparse preferred (2 kids) still loses to richer sibling (24).
+        Assert.Equal(healthy, CloudRootSelection.PickCanonicalPreferringRichness(
             roots, preferredId: emptyTwin,
             folderChildCountByRemoteId: new Dictionary<Guid, int> { [emptyTwin] = 2, [healthy] = 24 }));
+        // Tied counts keep LastOpen preferred.
+        Assert.Equal(emptyTwin, CloudRootSelection.PickCanonicalPreferringRichness(
+            roots, preferredId: emptyTwin,
+            folderChildCountByRemoteId: new Dictionary<Guid, int> { [emptyTwin] = 24, [healthy] = 24 }));
     }
 
     /// <summary>

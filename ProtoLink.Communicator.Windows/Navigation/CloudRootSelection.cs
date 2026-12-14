@@ -50,8 +50,8 @@ public static class CloudRootSelection
     }
 
     /// <summary>
-    /// Same pool as <see cref="PickCanonical"/>, but empty preferred/LastOpen loses to a richer
-    /// CloudRoot (folder-child counts). Android Soft Ready empty-listing cousin.
+    /// Same pool as <see cref="PickCanonical"/>, but empty/sparse preferred/LastOpen loses to a
+    /// strictly richer CloudRoot (folder-child counts). Android Soft Ready / AT-FPI1-5 cousin.
     /// </summary>
     public static Guid? PickCanonicalPreferringRichness(
         IReadOnlyList<Candidate> roots,
@@ -78,9 +78,10 @@ public static class CloudRootSelection
                 .OrderByDescending(x => x.Count)
                 .ThenBy(x => x.Id)
                 .FirstOrDefault();
-            if (prefCount > 0 || richer.Id == Guid.Empty)
-                return pref;
-            return richer.Id;
+            // Empty or sparse LastOpen loses to a strictly richer sibling (AT-FPI1-5 parity).
+            if (richer.Id != Guid.Empty)
+                return richer.Id;
+            return pref;
         }
 
         return pool
