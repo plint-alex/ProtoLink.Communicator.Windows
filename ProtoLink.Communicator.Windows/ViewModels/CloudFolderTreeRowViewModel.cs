@@ -1,4 +1,5 @@
 using ProtoLink.Communicator.Windows.Services;
+using Media = System.Windows.Media;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -14,6 +15,8 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
     private CloudInteractiveListing.CloudPresenceKind _presence =
         CloudInteractiveListing.CloudPresenceKind.Unknown;
     private bool _underSyncMap;
+    private CloudInteractiveListing.FolderContentKind _folderContentKind =
+        CloudInteractiveListing.FolderContentKind.Plain;
 
     public Guid Id
     {
@@ -109,28 +112,69 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
         }
     }
 
-    /// <summary>FPI1 chrome kind — kept for FPI2 Info Presence honesty (RSI1 tree paint is plain).</summary>
+    /// <summary>RSC1 content kind (Note / NoteMixed / Plain) — shape channel.</summary>
+    public CloudInteractiveListing.FolderContentKind FolderContentKind
+    {
+        get => _folderContentKind;
+        set
+        {
+            if (_folderContentKind == value) return;
+            _folderContentKind = value;
+            OnPropertyChanged();
+            NotifyFolderContentChanged();
+        }
+    }
+
+    /// <summary>FPI1 chrome kind — kept for FPI2 Info Presence honesty + RSC1 status tint.</summary>
     public CloudInteractiveListing.FolderTreeChromeKind FolderTreeChrome =>
         CloudInteractiveListing.ResolveFolderTreeChrome(Presence, UnderSyncMap);
 
-    /// <summary>FPI1 vocabulary for Info / soft cues (not lasting tree paint).</summary>
+    /// <summary>FPI1 vocabulary for Info / soft cues / a11y.</summary>
     public string PresenceLabel => CloudInteractiveListing.FolderTreeChromeLabel(FolderTreeChrome);
 
     public bool ShowPresence =>
         FolderTreeChrome != CloudInteractiveListing.FolderTreeChromeKind.Unknown;
 
-    /// <summary>RSI1 lasting tree chrome: plain folder only (AT-RSI1-1/3).</summary>
-    public string FolderGlyph => CloudInteractiveListing.FolderTreePlainGlyph;
+    /// <summary>RSC1 lasting tree chrome: content glyph tinted by status (AT-RSC1-1/2).</summary>
+    public string FolderGlyph =>
+        CloudInteractiveListing.FolderTreeContentGlyphTintable(FolderContentKind);
 
-    /// <summary>RSI1 accessible name for the plain folder slot.</summary>
+    /// <summary>RSC1: whole-glyph status brush (AT-RSC1-1).</summary>
+    public Media.Brush FolderGlyphForeground
+    {
+        get
+        {
+            var argb = CloudInteractiveListing.FolderTreeStatusArgb(FolderTreeChrome, ThemeManager.IsDark);
+            return new Media.SolidColorBrush(Media.Color.FromArgb(
+                (byte)((argb >> 24) & 0xFF),
+                (byte)((argb >> 16) & 0xFF),
+                (byte)((argb >> 8) & 0xFF),
+                (byte)(argb & 0xFF)));
+        }
+    }
+
+    /// <summary>RSC1 accessible name for content + status (AT-RSC1-6).</summary>
     public string FolderTreeIconAutomationName =>
-        CloudInteractiveListing.FolderTreePlainAutomationName;
+        CloudInteractiveListing.FolderTreeContentAutomationName(FolderContentKind, FolderTreeChrome);
+
+    /// <summary>Tooltip mirrors a11y (content · status).</summary>
+    public string FolderTreeIconToolTip => FolderTreeIconAutomationName;
 
     private void NotifyFolderTreeChromeChanged()
     {
         OnPropertyChanged(nameof(FolderTreeChrome));
         OnPropertyChanged(nameof(PresenceLabel));
         OnPropertyChanged(nameof(ShowPresence));
+        OnPropertyChanged(nameof(FolderGlyphForeground));
+        OnPropertyChanged(nameof(FolderTreeIconAutomationName));
+        OnPropertyChanged(nameof(FolderTreeIconToolTip));
+    }
+
+    private void NotifyFolderContentChanged()
+    {
+        OnPropertyChanged(nameof(FolderGlyph));
+        OnPropertyChanged(nameof(FolderTreeIconAutomationName));
+        OnPropertyChanged(nameof(FolderTreeIconToolTip));
     }
 
     public bool ShowExpandAffordance => CanExpand || IsLoading;

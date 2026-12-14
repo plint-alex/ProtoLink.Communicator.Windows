@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
+using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Services.Sync;
 using Xunit;
@@ -620,30 +621,115 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
-    public void FolderTreePlainGlyph_Rsi1_SameFaceForAllChromeKinds()
+    public void FolderTreeContentGlyph_Rsc1_NoStatusMarksDistinctShapes()
     {
-        var kinds = new[]
-        {
-            CloudInteractiveListing.FolderTreeChromeKind.Local,
-            CloudInteractiveListing.FolderTreeChromeKind.Cloud,
-            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
-            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
-            CloudInteractiveListing.FolderTreeChromeKind.Unknown
-        };
+        var note = CloudInteractiveListing.FolderTreeContentGlyph(
+            CloudInteractiveListing.FolderContentKind.Note);
+        var mixed = CloudInteractiveListing.FolderTreeContentGlyph(
+            CloudInteractiveListing.FolderContentKind.NoteMixed);
+        var plain = CloudInteractiveListing.FolderTreeContentGlyph(
+            CloudInteractiveListing.FolderContentKind.Plain);
 
-        foreach (var kind in kinds)
+        Assert.Equal("📄", note);
+        Assert.Equal("📑", mixed);
+        Assert.Equal("📁", plain);
+        Assert.Equal(3, new HashSet<string> { note, mixed, plain }.Count);
+
+        foreach (var g in new[] { note, mixed, plain })
         {
-            Assert.Equal(
-                CloudInteractiveListing.FolderTreePlainGlyph,
-                CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
-            Assert.DoesNotContain("⌂", CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
-            Assert.DoesNotContain("☁", CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
-            Assert.DoesNotContain("⇄", CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
-            Assert.DoesNotContain("⇅", CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
+            Assert.DoesNotContain("⌂", g);
+            Assert.DoesNotContain("☁", g);
+            Assert.DoesNotContain("⇄", g);
+            Assert.DoesNotContain("⇅", g);
         }
 
-        Assert.Equal("Folder", CloudInteractiveListing.FolderTreePlainAutomationName);
-        Assert.Single(kinds.Select(CloudInteractiveListing.FolderTreePlainGlyphFor).Distinct());
+        // RSI1 residual: chrome kind never fuses status marks into lasting glyph API.
+        foreach (var kind in new[]
+                 {
+                     CloudInteractiveListing.FolderTreeChromeKind.Local,
+                     CloudInteractiveListing.FolderTreeChromeKind.Cloud,
+                     CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+                     CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+                     CloudInteractiveListing.FolderTreeChromeKind.Unknown
+                 })
+        {
+            var plainFor = CloudInteractiveListing.FolderTreePlainGlyphFor(kind);
+            Assert.Equal(CloudInteractiveListing.FolderTreePlainGlyph, plainFor);
+            Assert.DoesNotContain("⌂", plainFor);
+            Assert.DoesNotContain("☁", plainFor);
+            Assert.DoesNotContain("⇄", plainFor);
+            Assert.DoesNotContain("⇅", plainFor);
+        }
+    }
+
+    [Fact]
+    public void FolderTreeStatusArgb_Rsc1_ColorMapDistinct()
+    {
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusLocalArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Local, darkChrome: false));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusCloudLightArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Cloud, darkChrome: false));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusCloudDarkArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Cloud, darkChrome: true));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusMappedArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped, darkChrome: false));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusMappedNotSyncedArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, darkChrome: false));
+
+        var light = new HashSet<uint>
+        {
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Local, false),
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Cloud, false),
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped, false),
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, false)
+        };
+        Assert.Equal(4, light.Count);
+
+        var tintable = CloudInteractiveListing.FolderTreeContentGlyphTintable(
+            CloudInteractiveListing.FolderContentKind.Note);
+        Assert.Contains("\uFE0E", tintable, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FolderContentKind_Rsc1_MapsQuickStoreDecide()
+    {
+        Assert.Equal(
+            CloudInteractiveListing.FolderContentKind.Note,
+            CloudInteractiveListing.FolderContentKindFromQuickStoreMode(
+                QuickStoreNotesPaneMode.NotesOnly));
+        Assert.Equal(
+            CloudInteractiveListing.FolderContentKind.NoteMixed,
+            CloudInteractiveListing.FolderContentKindFromQuickStoreMode(
+                QuickStoreNotesPaneMode.Both));
+        Assert.Equal(
+            CloudInteractiveListing.FolderContentKind.Plain,
+            CloudInteractiveListing.FolderContentKindFromQuickStoreMode(
+                QuickStoreNotesPaneMode.HideNotes));
+
+        Assert.Equal(
+            "Note · Local",
+            CloudInteractiveListing.FolderTreeContentAutomationName(
+                CloudInteractiveListing.FolderContentKind.Note,
+                CloudInteractiveListing.FolderTreeChromeKind.Local));
+        Assert.Equal(
+            "Folder",
+            CloudInteractiveListing.FolderTreeContentAutomationName(
+                CloudInteractiveListing.FolderContentKind.Plain,
+                CloudInteractiveListing.FolderTreeChromeKind.Unknown));
     }
 
     [Fact]

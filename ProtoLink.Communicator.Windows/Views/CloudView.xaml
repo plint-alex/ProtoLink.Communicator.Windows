@@ -93,13 +93,13 @@
                                                             AutomationProperties.Name="Expand or collapse folder"
                                                             ToolTip="Expand / collapse"/>
                                                 </Grid>
-                                                <!-- RSI1: one leading plain folder slot (no FPI1/FCI1/FTC1 lasting status paint). -->
+                                                <!-- RSC1: one leading content glyph tinted by FPI1 status (no lasting status marks). -->
                                                 <TextBlock DockPanel.Dock="Left"
                                                            Text="{Binding FolderGlyph}" FontSize="13"
-                                                           Foreground="{DynamicResource ForegroundBrush}"
+                                                           Foreground="{Binding FolderGlyphForeground}"
                                                            MinWidth="18" Margin="0,0,4,0"
                                                            VerticalAlignment="Center"
-                                                           ToolTip="Folder"
+                                                           ToolTip="{Binding FolderTreeIconToolTip}"
                                                            AutomationProperties.Name="{Binding FolderTreeIconAutomationName}"/>
                                                 <TextBlock Text="{Binding Name}" FontSize="13"
                                                            TextTrimming="CharacterEllipsis"

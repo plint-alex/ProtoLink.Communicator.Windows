@@ -1,6 +1,7 @@
 using System.IO;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
+using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services.Sync;
 
 namespace ProtoLink.Communicator.Windows.Services;
@@ -330,15 +331,97 @@ public static class CloudInteractiveListing
         _ => ""
     };
 
-    /// <summary>RSI1 lasting Folders-tree leading glyph — plain folder only (AT-RSI1-1).</summary>
+    /// <summary>
+    /// RSC1 content-type for Folders-tree leading glyph (shape). Maps QS1 pane Decide:
+    /// NotesOnly→Note, Both→NoteMixed, HideNotes→Plain.
+    /// </summary>
+    public enum FolderContentKind
+    {
+        Plain = 0,
+        Note = 1,
+        NoteMixed = 2
+    }
+
+    /// <summary>RSC1 / RSI1 plain folder silhouette (non-note / missing path soft default).</summary>
     public const string FolderTreePlainGlyph = "📁";
 
-    /// <summary>RSI1 accessible name for the plain folder slot (AT-RSI1-3).</summary>
-    public const string FolderTreePlainAutomationName = "Folder";
+    /// <summary>RSC1 note-only content glyph.</summary>
+    public const string FolderTreeNoteGlyph = "📄";
+
+    /// <summary>RSC1 note + sibling files content glyph.</summary>
+    public const string FolderTreeNoteMixedGlyph = "📑";
+
+    /// <summary>FTC1/RSC1 paint tokens (ARGB). Cloud uses cool near-white outline token on light tree bg.</summary>
+    public const uint FolderTreeStatusLocalArgb = 0xFFF0C000;
+    public const uint FolderTreeStatusCloudDarkArgb = 0xFFFFFFFF;
+    public const uint FolderTreeStatusCloudLightArgb = 0xFF9E9E9E;
+    public const uint FolderTreeStatusMappedArgb = 0xFF43A047;
+    public const uint FolderTreeStatusMappedNotSyncedArgb = 0xFFE53935;
+    public const uint FolderTreeStatusUnknownArgb = 0xFF8E8E8E;
 
     /// <summary>
-    /// RSI1: every chrome kind paints the same plain folder for lasting tree chrome.
-    /// Kind resolve + labels stay for FPI2 Info; tree paint must not fuse status marks.
+    /// RSC1: map FPI1 chrome → status ARGB. Dark chrome uses pure white Cloud; light uses
+    /// cool near-white/outline token so Cloud stays visible on white tree rows (AT-RSC1-1).
+    /// </summary>
+    public static uint FolderTreeStatusArgb(FolderTreeChromeKind chrome, bool darkChrome) => chrome switch
+    {
+        FolderTreeChromeKind.Local => FolderTreeStatusLocalArgb,
+        FolderTreeChromeKind.Cloud => darkChrome
+            ? FolderTreeStatusCloudDarkArgb
+            : FolderTreeStatusCloudLightArgb,
+        FolderTreeChromeKind.Mapped => FolderTreeStatusMappedArgb,
+        FolderTreeChromeKind.MappedNotSynced => FolderTreeStatusMappedNotSyncedArgb,
+        _ => FolderTreeStatusUnknownArgb
+    };
+
+    /// <summary>RSC1: QS1 pane mode → lasting content kind (AT-RSC1-3).</summary>
+    public static FolderContentKind FolderContentKindFromQuickStoreMode(
+        QuickStoreNotesPaneMode mode) => mode switch
+    {
+        QuickStoreNotesPaneMode.NotesOnly => FolderContentKind.Note,
+        QuickStoreNotesPaneMode.Both => FolderContentKind.NoteMixed,
+        _ => FolderContentKind.Plain
+    };
+
+    /// <summary>RSC1 content glyph for the one leading slot (no FPI1 status marks).</summary>
+    public static string FolderTreeContentGlyph(FolderContentKind content) => content switch
+    {
+        FolderContentKind.Note => FolderTreeNoteGlyph,
+        FolderContentKind.NoteMixed => FolderTreeNoteMixedGlyph,
+        _ => FolderTreePlainGlyph
+    };
+
+    /// <summary>
+    /// RSC1: text-style content glyph so platform Foreground/tint applies (color-emoji fonts
+    /// would ignore brush). Never appends FPI1 marks ⌂☁⇄⇅.
+    /// </summary>
+    public static string FolderTreeContentGlyphTintable(FolderContentKind content)
+    {
+        var raw = FolderTreeContentGlyph(content);
+        return raw.Replace("📁", "📁\uFE0E", StringComparison.Ordinal)
+            .Replace("📄", "📄\uFE0E", StringComparison.Ordinal)
+            .Replace("📑", "📑\uFE0E", StringComparison.Ordinal);
+    }
+
+    public static string FolderContentLabel(FolderContentKind content) => content switch
+    {
+        FolderContentKind.Note => "Note",
+        FolderContentKind.NoteMixed => "Note + files",
+        _ => "Folder"
+    };
+
+    /// <summary>RSC1 accessible name: content kind + FPI1 status when known (AT-RSC1-6).</summary>
+    public static string FolderTreeContentAutomationName(
+        FolderContentKind content,
+        FolderTreeChromeKind chrome)
+    {
+        var contentLabel = FolderContentLabel(content);
+        var status = FolderTreeChromeLabel(chrome);
+        return string.IsNullOrEmpty(status) ? contentLabel : $"{contentLabel} · {status}";
+    }
+
+    /// <summary>
+    /// RSI1 residual: content glyphs must never include lasting status marks for any chrome kind.
     /// </summary>
     public static string FolderTreePlainGlyphFor(FolderTreeChromeKind chrome)
     {

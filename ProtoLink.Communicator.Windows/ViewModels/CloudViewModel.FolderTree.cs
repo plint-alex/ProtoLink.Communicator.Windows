@@ -1368,12 +1368,41 @@ public partial class CloudViewModel
                 CanExpand = row.CanExpand,
                 IsLoading = row.IsLoading,
                 Presence = presence,
-                UnderSyncMap = underMap
+                UnderSyncMap = underMap,
+                FolderContentKind = ResolveFolderTreeContentKind(row.Id)
             });
         }
 
         OnPropertyChanged(nameof(ShowFolderTree));
         NotifyCompactChromeChanged();
+    }
+
+    /// <summary>
+    /// RSC1: QS1 Decide → content kind for lasting tree glyph. Missing/Cloud-only path → Plain
+    /// (NFR-SYNC-1 soft continue).
+    /// </summary>
+    private CloudInteractiveListing.FolderContentKind ResolveFolderTreeContentKind(Guid folderId)
+    {
+        if (folderId == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(folderId))
+            return CloudInteractiveListing.FolderContentKind.Plain;
+
+        if (!TryGetFolderTreeLocalDirectory(folderId, out var localDir)
+            || string.IsNullOrWhiteSpace(localDir))
+            return CloudInteractiveListing.FolderContentKind.Plain;
+
+        try
+        {
+            var mode = QuickStoreNotesPaneVisibility.Decide(localDir);
+            return CloudInteractiveListing.FolderContentKindFromQuickStoreMode(mode);
+        }
+        catch (IOException)
+        {
+            return CloudInteractiveListing.FolderContentKind.Plain;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return CloudInteractiveListing.FolderContentKind.Plain;
+        }
     }
 
     /// <summary>
