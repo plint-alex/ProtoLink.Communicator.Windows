@@ -49,9 +49,14 @@ public static class CloudRootSelection
             .Id;
     }
 
+    /// <summary>Ready/Soft Ready heal treats this many folder kids as sparse (AT-FPI1-5 twin).</summary>
+    public const int SparseCloudRootChildMax = 3;
+
     /// <summary>
     /// Same pool as <see cref="PickCanonical"/>, but empty/sparse preferred/LastOpen loses to a
     /// strictly richer CloudRoot (folder-child counts). Android Soft Ready / AT-FPI1-5 cousin.
+    /// Incomplete probes (sibling omitted from the count map) must not treat missing as 0 and
+    /// keep a sparse LastOpen — Android tip 1.2.16 residual after heal tip.
     /// </summary>
     public static Guid? PickCanonicalPreferringRichness(
         IReadOnlyList<Candidate> roots,
@@ -66,26 +71,57 @@ public static class CloudRootSelection
         var nonMapped = roots.Where(r => !mappedCloudFolderIds.Contains(r.Id)).ToList();
         var pool = nonMapped.Count > 0 ? nonMapped : roots.ToList();
 
+        bool HasMeasured(Guid id) => folderChildCountByRemoteId.ContainsKey(id);
         int CountOf(Guid id) =>
             folderChildCountByRemoteId.TryGetValue(id, out var n) ? Math.Max(0, n) : 0;
+        var hasCounts = folderChildCountByRemoteId.Count > 0;
+        var countsComplete = hasCounts && pool.All(c => HasMeasured(c.Id));
+
+        Guid PreferNonSelfThenEarliest(Guid? retainPreferred)
+        {
+            var owned = pool.Where(c => IsNonSelfParentedCloudRoot(c.Id, c.MainParentId)).ToList();
+            var use = owned.Count > 0 ? owned : pool;
+            if (retainPreferred is { } rp &&
+                rp != Guid.Empty &&
+                use.Any(c => c.Id == rp) &&
+                (owned.Count == 0 || IsNonSelfParentedCloudRoot(rp, use.First(c => c.Id == rp).MainParentId)))
+            {
+                return rp;
+            }
+
+            return use.OrderBy(c => c.CreationTime).ThenBy(c => c.Id).First().Id;
+        }
 
         if (preferredId is { } pref && pref != Guid.Empty && pool.Any(c => c.Id == pref))
         {
-            var prefCount = CountOf(pref);
+            if (!countsComplete)
+            {
+                var prefCount = CountOf(pref);
+                var dropSparsePreferred = !hasCounts || prefCount <= SparseCloudRootChildMax;
+                return PreferNonSelfThenEarliest(dropSparsePreferred ? null : pref);
+            }
+
+            var prefCountComplete = CountOf(pref);
             var richer = pool
                 .Select(c => (c.Id, Count: CountOf(c.Id)))
-                .Where(x => x.Id != pref && x.Count > prefCount)
+                .Where(x => x.Id != pref && x.Count > prefCountComplete)
                 .OrderByDescending(x => x.Count)
                 .ThenBy(x => x.Id)
                 .FirstOrDefault();
             // Empty or sparse LastOpen loses to a strictly richer sibling (AT-FPI1-5 parity).
             if (richer.Id != Guid.Empty)
                 return richer.Id;
-            return pref;
+            if (prefCountComplete > 0)
+                return pref;
+            return PreferNonSelfThenEarliest(pref);
         }
+
+        if (!countsComplete)
+            return PreferNonSelfThenEarliest(null);
 
         return pool
             .OrderByDescending(c => CountOf(c.Id))
+            .ThenByDescending(c => IsNonSelfParentedCloudRoot(c.Id, c.MainParentId))
             .ThenBy(c => c.CreationTime)
             .ThenBy(c => c.Id)
             .First()

@@ -400,6 +400,23 @@ public class CloudRootSelectionTests
             folderChildCountByRemoteId: new Dictionary<Guid, int> { [emptyTwin] = 24, [healthy] = 24 }));
     }
 
+    [Fact]
+    public void PickCanonicalPreferringRichness_IncompleteProbeDropsSparseLastOpen()
+    {
+        // AT-FPI1-5 residual: probe omit healthy must not treat missing as 0 and keep sparse LastOpen.
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var emptyTwin = Guid.Parse("3e5a2d6e-27ca-4c8b-89e6-e3cb253c05d6");
+        var user = Guid.Parse("a52b6095-7952-4535-90a1-ce8bdaf7f9c7");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(emptyTwin, new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc), emptyTwin),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc), user)
+        };
+        var incomplete = new Dictionary<Guid, int> { [emptyTwin] = 1 }; // healthy omitted
+        Assert.Equal(healthy, CloudRootSelection.PickCanonicalPreferringRichness(
+            roots, preferredId: emptyTwin, folderChildCountByRemoteId: incomplete));
+    }
+
     /// <summary>
     /// Choose-from-Cloud empty-list class (MCP1 Win FAIL): bare PickCanonical crowns earliest
     /// empty Drive; richness (+ LastOpen when known) opens the folder-rich My Cloud humans see in hub.
