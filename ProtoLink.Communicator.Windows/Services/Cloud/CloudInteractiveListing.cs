@@ -288,6 +288,7 @@ public static class CloudInteractiveListing
     /// FPI1: map CML1 presence + under-SyncMapping into Folders-tree chrome.
     /// Unmapped LocalOnly → Local; unmapped CloudOnly → Cloud; under map Both → Mapped;
     /// under map LocalOnly/CloudOnly → MappedNotSynced. Under map with Unknown → Mapped.
+    /// SNL1: under map never returns Local (LocalOnly → MappedNotSynced).
     /// </summary>
     public static FolderTreeChromeKind ResolveFolderTreeChrome(
         CloudPresenceKind presence,
@@ -311,6 +312,101 @@ public static class CloudInteractiveListing
             CloudPresenceKind.Both => FolderTreeChromeKind.Mapped,
             _ => FolderTreeChromeKind.Unknown
         };
+    }
+
+    /// <summary>
+    /// SNL1: Mapped parent with any not-synced child (Local / MappedNotSynced / Cloud)
+    /// paints MappedNotSynced. Other parent kinds unchanged (QSL1 Local stays Local).
+    /// </summary>
+    public static FolderTreeChromeKind RollupFolderTreeChrome(
+        FolderTreeChromeKind parent,
+        IEnumerable<FolderTreeChromeKind> children)
+    {
+        if (parent != FolderTreeChromeKind.Mapped)
+            return parent;
+        if (children == null)
+            return parent;
+        foreach (var child in children)
+        {
+            if (child is FolderTreeChromeKind.Local
+                or FolderTreeChromeKind.MappedNotSynced
+                or FolderTreeChromeKind.Cloud)
+                return FolderTreeChromeKind.MappedNotSynced;
+        }
+
+        return parent;
+    }
+
+    /// <summary>
+    /// SNL1: DFS-visible rows inherit UnderSyncMap from the nearest ancestor (depth−1).
+    /// Soft Ready / stamp leaks that miss nested map kids still never paint Local under Mapped.
+    /// </summary>
+    public static bool[] PropagateUnderSyncMapByDepth(
+        IReadOnlyList<int> depths,
+        IReadOnlyList<bool> stampedUnderMap)
+    {
+        ArgumentNullException.ThrowIfNull(depths);
+        ArgumentNullException.ThrowIfNull(stampedUnderMap);
+        if (depths.Count != stampedUnderMap.Count)
+            throw new ArgumentException("depths and stampedUnderMap length mismatch.");
+
+        var result = new bool[depths.Count];
+        if (depths.Count == 0)
+            return result;
+
+        var maxDepth = 0;
+        for (var i = 0; i < depths.Count; i++)
+            if (depths[i] > maxDepth)
+                maxDepth = depths[i];
+        var underAtDepth = new bool[maxDepth + 1];
+
+        for (var i = 0; i < depths.Count; i++)
+        {
+            var d = depths[i];
+            if (d < 0)
+                d = 0;
+            if (d > maxDepth)
+                d = maxDepth;
+            var inherited = d > 0 && underAtDepth[d - 1];
+            result[i] = stampedUnderMap[i] || inherited;
+            underAtDepth[d] = result[i];
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// SNL1: bottom-up rollup on a DFS-visible flat tree (immediate kids = depth+1).
+    /// </summary>
+    public static FolderTreeChromeKind[] ApplyFolderTreeChromeRollup(
+        IReadOnlyList<int> depths,
+        IReadOnlyList<FolderTreeChromeKind> baseChrome)
+    {
+        ArgumentNullException.ThrowIfNull(depths);
+        ArgumentNullException.ThrowIfNull(baseChrome);
+        if (depths.Count != baseChrome.Count)
+            throw new ArgumentException("depths and baseChrome length mismatch.");
+
+        var result = new FolderTreeChromeKind[baseChrome.Count];
+        for (var i = 0; i < baseChrome.Count; i++)
+            result[i] = baseChrome[i];
+
+        for (var i = result.Length - 1; i >= 0; i--)
+        {
+            var d = depths[i];
+            var kids = new List<FolderTreeChromeKind>();
+            for (var j = i + 1; j < result.Length; j++)
+            {
+                if (depths[j] <= d)
+                    break;
+                if (depths[j] == d + 1)
+                    kids.Add(result[j]);
+            }
+
+            result[i] = RollupFolderTreeChrome(result[i], kids);
+        }
+
+        return result;
     }
 
     public static string FolderTreeChromeGlyph(FolderTreeChromeKind chrome) => chrome switch

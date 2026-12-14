@@ -488,7 +488,8 @@ public partial class CloudViewModel
                     .Where(i => !i.IsVirtualEntry)
                     .Select(i => (i.Id, i.Name, i.IsFolder)));
             // CTV1: Soft Ready/CML1 listing already carries presence + provisional ids — stamp tree cache.
-            StampFolderTreePresenceFromListingItems(items);
+            // SNL1: pass listing parent so map kids get UnderSyncMap before Ensure* union.
+            StampFolderTreePresenceFromListingItems(items, listedFolderId);
             // QSN1: Soft Ready maps must not displace Notes roots until Api (merge ASAP).
             fromItems = MergeUnmappedLocalRootTreeNodes(root, fromItems);
         }
@@ -507,10 +508,14 @@ public partial class CloudViewModel
     /// <summary>
     /// CTV1: copy CML1 presence / provisional local paths from contents rows into tree caches
     /// so Soft Ready seed shows Local-only folders with reason before Ensure* reloads.
+    /// SNL1: when listing parent is under a SyncMapping, stamp kids UnderSyncMap (never Local).
     /// </summary>
-    private void StampFolderTreePresenceFromListingItems(IReadOnlyList<CloudItemViewModel> items)
+    private void StampFolderTreePresenceFromListingItems(
+        IReadOnlyList<CloudItemViewModel> items,
+        Guid? listingParentId = null)
     {
         if (items == null || items.Count == 0) return;
+        var parentUnderMap = listingParentId is { } pid && IsFolderTreeParentUnderMap(pid);
         foreach (var item in items)
         {
             if (item.IsVirtualEntry || !item.IsFolder) continue;
@@ -522,6 +527,11 @@ public partial class CloudViewModel
                 _folderTreePresence[item.Id] = coalesced;
             if (isLocal)
                 _folderTreeUnderMap.Remove(item.Id);
+            else if (parentUnderMap
+                     || item.IsLocalProvisional
+                     || CloudInteractiveListing.IsProvisionalLocalId(item.Id)
+                     || IsFolderSynced(item.Id))
+                _folderTreeUnderMap.Add(item.Id);
             if (item.IsLocalProvisional
                 && !string.IsNullOrWhiteSpace(item.LocalRelativePath))
             {
@@ -1352,12 +1362,36 @@ public partial class CloudViewModel
         }
 
         FolderTreeRows.Clear();
+        var stamped = new List<(CloudFolderTree.VisibleRow Row,
+            CloudInteractiveListing.CloudPresenceKind Presence, bool UnderMap)>(visible.Count);
         foreach (var row in visible)
         {
             StampFolderTreePresenceForVisibleRow(row.Id);
             _folderTreePresence.TryGetValue(row.Id, out var presence);
             var underMap = _folderTreeUnderMap.Contains(row.Id) || IsFolderSynced(row.Id)
                 || CloudInteractiveListing.IsProvisionalLocalId(row.Id);
+            stamped.Add((row, presence, underMap));
+        }
+
+        // SNL1: nested kids under a Mapped/synced ancestor inherit UnderSyncMap (never yellow Local).
+        var depths = stamped.Select(s => s.Row.Depth).ToList();
+        var underPropagated = CloudInteractiveListing.PropagateUnderSyncMapByDepth(
+            depths,
+            stamped.Select(s => s.UnderMap).ToList());
+
+        var baseChrome = new CloudInteractiveListing.FolderTreeChromeKind[stamped.Count];
+        for (var i = 0; i < stamped.Count; i++)
+        {
+            baseChrome[i] = CloudInteractiveListing.ResolveFolderTreeChrome(
+                stamped[i].Presence, underPropagated[i]);
+        }
+
+        var rolled = CloudInteractiveListing.ApplyFolderTreeChromeRollup(depths, baseChrome);
+
+        for (var i = 0; i < stamped.Count; i++)
+        {
+            var (row, presence, _) = stamped[i];
+            var resolved = baseChrome[i];
             FolderTreeRows.Add(new CloudFolderTreeRowViewModel
             {
                 Id = row.Id,
@@ -1368,7 +1402,8 @@ public partial class CloudViewModel
                 CanExpand = row.CanExpand,
                 IsLoading = row.IsLoading,
                 Presence = presence,
-                UnderSyncMap = underMap,
+                UnderSyncMap = underPropagated[i],
+                ChromeRollup = rolled[i] != resolved ? rolled[i] : null,
                 FolderContentKind = ResolveFolderTreeContentKind(row.Id)
             });
         }

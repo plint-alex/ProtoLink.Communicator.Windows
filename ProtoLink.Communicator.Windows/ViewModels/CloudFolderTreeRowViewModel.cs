@@ -15,6 +15,7 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
     private CloudInteractiveListing.CloudPresenceKind _presence =
         CloudInteractiveListing.CloudPresenceKind.Unknown;
     private bool _underSyncMap;
+    private CloudInteractiveListing.FolderTreeChromeKind? _chromeRollup;
     private CloudInteractiveListing.FolderContentKind _folderContentKind =
         CloudInteractiveListing.FolderContentKind.Plain;
 
@@ -125,9 +126,25 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
         }
     }
 
-    /// <summary>FPI1 chrome kind — kept for FPI2 Info Presence honesty + RSC1 status tint.</summary>
+    /// <summary>
+    /// SNL1: optional parent-rollup override (Mapped→MappedNotSynced when kids not synced).
+    /// Null = resolve from Presence + UnderSyncMap only.
+    /// </summary>
+    public CloudInteractiveListing.FolderTreeChromeKind? ChromeRollup
+    {
+        get => _chromeRollup;
+        set
+        {
+            if (_chromeRollup == value) return;
+            _chromeRollup = value;
+            NotifyFolderTreeChromeChanged();
+        }
+    }
+
+    /// <summary>FPI1/SNL1 chrome kind — RSC1 status tint; FPI2 Info uses Presence+UnderSyncMap.</summary>
     public CloudInteractiveListing.FolderTreeChromeKind FolderTreeChrome =>
-        CloudInteractiveListing.ResolveFolderTreeChrome(Presence, UnderSyncMap);
+        _chromeRollup
+        ?? CloudInteractiveListing.ResolveFolderTreeChrome(Presence, UnderSyncMap);
 
     /// <summary>FPI1 vocabulary for Info / soft cues / a11y.</summary>
     public string PresenceLabel => CloudInteractiveListing.FolderTreeChromeLabel(FolderTreeChrome);

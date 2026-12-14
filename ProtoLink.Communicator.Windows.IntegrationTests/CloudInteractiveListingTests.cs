@@ -621,6 +621,59 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
+    public void FolderTreeChrome_Snl1_PropagateUnderMapAndParentRollup()
+    {
+        // Soft Ready leak: LocalOnly kid under Mapped parent without stamped underMap.
+        var depths = new[] { 0, 1, 1 };
+        var stamped = new[] { true, false, false };
+        var under = CloudInteractiveListing.PropagateUnderSyncMapByDepth(depths, stamped);
+        Assert.True(under[0]);
+        Assert.True(under[1]);
+        Assert.True(under[2]);
+
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly, under[1]));
+
+        var baseChrome = new[]
+        {
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped
+        };
+        var rolled = CloudInteractiveListing.ApplyFolderTreeChromeRollup(depths, baseChrome);
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, rolled[0]);
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, rolled[1]);
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped, rolled[2]);
+
+        // AT-SNL1-4: unmapped Local parent with Local kids stays Local (no forced rollup).
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Local,
+            CloudInteractiveListing.RollupFolderTreeChrome(
+                CloudInteractiveListing.FolderTreeChromeKind.Local,
+                new[]
+                {
+                    CloudInteractiveListing.FolderTreeChromeKind.Local,
+                    CloudInteractiveListing.FolderTreeChromeKind.Local
+                }));
+
+        // Synced parent with only Mapped kids stays Mapped.
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+            CloudInteractiveListing.RollupFolderTreeChrome(
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+                new[]
+                {
+                    CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+                    CloudInteractiveListing.FolderTreeChromeKind.Mapped
+                }));
+    }
+
+    [Fact]
     public void FolderTreeContentGlyph_Rsc1_NoStatusMarksDistinctShapes()
     {
         var note = CloudInteractiveListing.FolderTreeContentGlyph(
