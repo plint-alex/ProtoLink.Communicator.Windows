@@ -1,5 +1,4 @@
 using ProtoLink.Communicator.Windows.Services;
-using Media = System.Windows.Media;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -110,57 +109,29 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
         }
     }
 
+    /// <summary>FPI1 chrome kind — kept for FPI2 Info Presence honesty (RSI1 tree paint is plain).</summary>
     public CloudInteractiveListing.FolderTreeChromeKind FolderTreeChrome =>
         CloudInteractiveListing.ResolveFolderTreeChrome(Presence, UnderSyncMap);
 
-    /// <summary>FPI1 Folders-tree tooltip (Local / Cloud / Mapped / Mapped · not synced).</summary>
+    /// <summary>FPI1 vocabulary for Info / soft cues (not lasting tree paint).</summary>
     public string PresenceLabel => CloudInteractiveListing.FolderTreeChromeLabel(FolderTreeChrome);
-
-    public string PresenceGlyph => CloudInteractiveListing.FolderTreeChromeGlyph(FolderTreeChrome);
 
     public bool ShowPresence =>
         FolderTreeChrome != CloudInteractiveListing.FolderTreeChromeKind.Unknown;
 
-    /// <summary>FCI1 one leading face: folder + FPI1 chrome fused (AT-FCI1-1/2).</summary>
-    public string CompositeGlyph =>
-        CloudInteractiveListing.FolderTreeCompositeGlyph(FolderTreeChrome);
+    /// <summary>RSI1 lasting tree chrome: plain folder only (AT-RSI1-1/3).</summary>
+    public string FolderGlyph => CloudInteractiveListing.FolderTreePlainGlyph;
 
-    /// <summary>FTC1: tintable composite text for the leading slot (text-style emoji).</summary>
-    public string CompositeGlyphTintable =>
-        CloudInteractiveListing.FolderTreeCompositeGlyphTintable(FolderTreeChrome);
-
-    /// <summary>FTC1: whole-composite status brush (AT-FTC1-1/4).</summary>
-    public Media.Brush CompositeGlyphForeground
-    {
-        get
-        {
-            var argb = CloudInteractiveListing.FolderTreeStatusArgb(FolderTreeChrome, ThemeManager.IsDark);
-            return new Media.SolidColorBrush(Media.Color.FromArgb(
-                (byte)((argb >> 24) & 0xFF),
-                (byte)((argb >> 16) & 0xFF),
-                (byte)((argb >> 8) & 0xFF),
-                (byte)(argb & 0xFF)));
-        }
-    }
-
-    /// <summary>FCI1 accessible name / tooltip for the composite slot (AT-FCI1-3).</summary>
+    /// <summary>RSI1 accessible name for the plain folder slot.</summary>
     public string FolderTreeIconAutomationName =>
-        CloudInteractiveListing.FolderTreeCompositeAutomationName(FolderTreeChrome);
+        CloudInteractiveListing.FolderTreePlainAutomationName;
 
     private void NotifyFolderTreeChromeChanged()
     {
         OnPropertyChanged(nameof(FolderTreeChrome));
         OnPropertyChanged(nameof(PresenceLabel));
-        OnPropertyChanged(nameof(PresenceGlyph));
         OnPropertyChanged(nameof(ShowPresence));
-        OnPropertyChanged(nameof(CompositeGlyph));
-        OnPropertyChanged(nameof(CompositeGlyphTintable));
-        OnPropertyChanged(nameof(CompositeGlyphForeground));
-        OnPropertyChanged(nameof(FolderTreeIconAutomationName));
     }
-
-    /// <summary>Generic folder glyph (legacy dual-column; FCI1 uses <see cref="CompositeGlyph"/>).</summary>
-    public string FolderGlyph => "📁";
 
     public bool ShowExpandAffordance => CanExpand || IsLoading;
 

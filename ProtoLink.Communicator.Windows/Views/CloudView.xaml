@@ -93,13 +93,13 @@
                                                             AutomationProperties.Name="Expand or collapse folder"
                                                             ToolTip="Expand / collapse"/>
                                                 </Grid>
-                                                <!-- FCI1+FTC1: one leading composite slot tinted by FPI1 kind (whole glyph). -->
+                                                <!-- RSI1: one leading plain folder slot (no FPI1/FCI1/FTC1 lasting status paint). -->
                                                 <TextBlock DockPanel.Dock="Left"
-                                                           Text="{Binding CompositeGlyphTintable}" FontSize="13"
-                                                           Foreground="{Binding CompositeGlyphForeground}"
+                                                           Text="{Binding FolderGlyph}" FontSize="13"
+                                                           Foreground="{DynamicResource ForegroundBrush}"
                                                            MinWidth="18" Margin="0,0,4,0"
                                                            VerticalAlignment="Center"
-                                                           ToolTip="{Binding PresenceLabel}"
+                                                           ToolTip="Folder"
                                                            AutomationProperties.Name="{Binding FolderTreeIconAutomationName}"/>
                                                 <TextBlock Text="{Binding Name}" FontSize="13"
                                                            TextTrimming="CharacterEllipsis"

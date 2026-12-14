@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services;
@@ -619,80 +620,30 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
-    public void FolderTreeComposite_Fci1_OneSlotFourDistinctFaces()
+    public void FolderTreePlainGlyph_Rsi1_SameFaceForAllChromeKinds()
     {
-        var local = CloudInteractiveListing.FolderTreeCompositeGlyph(
-            CloudInteractiveListing.FolderTreeChromeKind.Local);
-        var cloud = CloudInteractiveListing.FolderTreeCompositeGlyph(
-            CloudInteractiveListing.FolderTreeChromeKind.Cloud);
-        var mapped = CloudInteractiveListing.FolderTreeCompositeGlyph(
-            CloudInteractiveListing.FolderTreeChromeKind.Mapped);
-        var mappedNotSynced = CloudInteractiveListing.FolderTreeCompositeGlyph(
-            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced);
-        var unknown = CloudInteractiveListing.FolderTreeCompositeGlyph(
-            CloudInteractiveListing.FolderTreeChromeKind.Unknown);
-
-        Assert.Equal("📁⌂", local);
-        Assert.Equal("📁☁", cloud);
-        Assert.Equal("📁⇄", mapped);
-        Assert.Equal("📁⇅", mappedNotSynced);
-        Assert.Equal("📁", unknown);
-
-        Assert.Equal(4, new HashSet<string> { local, cloud, mapped, mappedNotSynced }.Count);
-
-        Assert.Equal("Local", CloudInteractiveListing.FolderTreeCompositeAutomationName(
-            CloudInteractiveListing.FolderTreeChromeKind.Local));
-        Assert.Equal("Mapped · not synced", CloudInteractiveListing.FolderTreeCompositeAutomationName(
-            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced));
-        Assert.Equal("Folder", CloudInteractiveListing.FolderTreeCompositeAutomationName(
-            CloudInteractiveListing.FolderTreeChromeKind.Unknown));
-    }
-
-    [Fact]
-    public void FolderTreeStatusArgb_Ftc1_ColorMapDistinct()
-    {
-        Assert.Equal(
-            CloudInteractiveListing.FolderTreeStatusLocalArgb,
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.Local, darkChrome: false));
-        Assert.Equal(
-            CloudInteractiveListing.FolderTreeStatusCloudLightArgb,
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.Cloud, darkChrome: false));
-        Assert.Equal(
-            CloudInteractiveListing.FolderTreeStatusCloudDarkArgb,
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.Cloud, darkChrome: true));
-        Assert.Equal(
-            CloudInteractiveListing.FolderTreeStatusMappedArgb,
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.Mapped, darkChrome: false));
-        Assert.Equal(
-            CloudInteractiveListing.FolderTreeStatusMappedNotSyncedArgb,
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, darkChrome: false));
-
-        var light = new HashSet<uint>
+        var kinds = new[]
         {
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.Local, false),
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.Cloud, false),
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.Mapped, false),
-            CloudInteractiveListing.FolderTreeStatusArgb(
-                CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, false)
+            CloudInteractiveListing.FolderTreeChromeKind.Local,
+            CloudInteractiveListing.FolderTreeChromeKind.Cloud,
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+            CloudInteractiveListing.FolderTreeChromeKind.Unknown
         };
-        Assert.Equal(4, light.Count);
 
-        var tintableCloud = CloudInteractiveListing.FolderTreeCompositeGlyphTintable(
-            CloudInteractiveListing.FolderTreeChromeKind.Cloud);
-        Assert.Contains("\uFE0E", tintableCloud, StringComparison.Ordinal);
-        Assert.Equal(
-            CloudInteractiveListing.FolderTreeCompositeGlyph(
-                CloudInteractiveListing.FolderTreeChromeKind.Local),
-            CloudInteractiveListing.FolderTreeCompositeGlyphTintable(
-                CloudInteractiveListing.FolderTreeChromeKind.Local).Replace("\uFE0E", "", StringComparison.Ordinal));
+        foreach (var kind in kinds)
+        {
+            Assert.Equal(
+                CloudInteractiveListing.FolderTreePlainGlyph,
+                CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
+            Assert.DoesNotContain("⌂", CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
+            Assert.DoesNotContain("☁", CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
+            Assert.DoesNotContain("⇄", CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
+            Assert.DoesNotContain("⇅", CloudInteractiveListing.FolderTreePlainGlyphFor(kind));
+        }
+
+        Assert.Equal("Folder", CloudInteractiveListing.FolderTreePlainAutomationName);
+        Assert.Single(kinds.Select(CloudInteractiveListing.FolderTreePlainGlyphFor).Distinct());
     }
 
     [Fact]

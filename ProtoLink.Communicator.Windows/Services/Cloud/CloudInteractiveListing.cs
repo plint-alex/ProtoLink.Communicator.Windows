@@ -330,55 +330,20 @@ public static class CloudInteractiveListing
         _ => ""
     };
 
-    /// <summary>
-    /// FCI1: one Folders-tree leading face — folder silhouette fused with FPI1 chrome glyph.
-    /// Unknown → plain folder; known kinds stay visually distinct (AT-FCI1-1/2).
-    /// </summary>
-    public static string FolderTreeCompositeGlyph(FolderTreeChromeKind chrome)
-    {
-        var status = FolderTreeChromeGlyph(chrome);
-        return string.IsNullOrEmpty(status) ? "📁" : "📁" + status;
-    }
+    /// <summary>RSI1 lasting Folders-tree leading glyph — plain folder only (AT-RSI1-1).</summary>
+    public const string FolderTreePlainGlyph = "📁";
 
-    /// <summary>FCI1 accessible name for the composite slot (AT-FCI1-3).</summary>
-    public static string FolderTreeCompositeAutomationName(FolderTreeChromeKind chrome)
-    {
-        var label = FolderTreeChromeLabel(chrome);
-        return string.IsNullOrEmpty(label) ? "Folder" : label;
-    }
-
-    /// <summary>FTC1 paint tokens (ARGB). Cloud uses cool near-white outline token on light tree bg.</summary>
-    public const uint FolderTreeStatusLocalArgb = 0xFFF0C000;
-    public const uint FolderTreeStatusCloudDarkArgb = 0xFFFFFFFF;
-    public const uint FolderTreeStatusCloudLightArgb = 0xFF9E9E9E;
-    public const uint FolderTreeStatusMappedArgb = 0xFF43A047;
-    public const uint FolderTreeStatusMappedNotSyncedArgb = 0xFFE53935;
-    public const uint FolderTreeStatusUnknownArgb = 0xFF8E8E8E;
+    /// <summary>RSI1 accessible name for the plain folder slot (AT-RSI1-3).</summary>
+    public const string FolderTreePlainAutomationName = "Folder";
 
     /// <summary>
-    /// FTC1: map FPI1 chrome → status ARGB. Dark chrome uses pure white Cloud; light uses
-    /// cool near-white/outline token so Cloud stays visible on white tree rows (AT-FTC1-4).
+    /// RSI1: every chrome kind paints the same plain folder for lasting tree chrome.
+    /// Kind resolve + labels stay for FPI2 Info; tree paint must not fuse status marks.
     /// </summary>
-    public static uint FolderTreeStatusArgb(FolderTreeChromeKind chrome, bool darkChrome) => chrome switch
+    public static string FolderTreePlainGlyphFor(FolderTreeChromeKind chrome)
     {
-        FolderTreeChromeKind.Local => FolderTreeStatusLocalArgb,
-        FolderTreeChromeKind.Cloud => darkChrome
-            ? FolderTreeStatusCloudDarkArgb
-            : FolderTreeStatusCloudLightArgb,
-        FolderTreeChromeKind.Mapped => FolderTreeStatusMappedArgb,
-        FolderTreeChromeKind.MappedNotSynced => FolderTreeStatusMappedNotSyncedArgb,
-        _ => FolderTreeStatusUnknownArgb
-    };
-
-    /// <summary>
-    /// FTC1: text-style composite so platform Foreground/tint applies to the whole glyph
-    /// (color-emoji fonts would ignore brush). Keeps one FCI1 slot; faces stay distinct.
-    /// </summary>
-    public static string FolderTreeCompositeGlyphTintable(FolderTreeChromeKind chrome)
-    {
-        var raw = FolderTreeCompositeGlyph(chrome);
-        return raw.Replace("📁", "📁\uFE0E", StringComparison.Ordinal)
-            .Replace("☁", "☁\uFE0E", StringComparison.Ordinal);
+        _ = chrome;
+        return FolderTreePlainGlyph;
     }
 
     /// <summary>
