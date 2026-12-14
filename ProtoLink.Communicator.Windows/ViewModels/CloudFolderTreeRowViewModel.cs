@@ -120,15 +120,25 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
     public bool ShowPresence =>
         FolderTreeChrome != CloudInteractiveListing.FolderTreeChromeKind.Unknown;
 
+    /// <summary>FCI1 one leading face: folder + FPI1 chrome fused (AT-FCI1-1/2).</summary>
+    public string CompositeGlyph =>
+        CloudInteractiveListing.FolderTreeCompositeGlyph(FolderTreeChrome);
+
+    /// <summary>FCI1 accessible name / tooltip for the composite slot (AT-FCI1-3).</summary>
+    public string FolderTreeIconAutomationName =>
+        CloudInteractiveListing.FolderTreeCompositeAutomationName(FolderTreeChrome);
+
     private void NotifyFolderTreeChromeChanged()
     {
         OnPropertyChanged(nameof(FolderTreeChrome));
         OnPropertyChanged(nameof(PresenceLabel));
         OnPropertyChanged(nameof(PresenceGlyph));
         OnPropertyChanged(nameof(ShowPresence));
+        OnPropertyChanged(nameof(CompositeGlyph));
+        OnPropertyChanged(nameof(FolderTreeIconAutomationName));
     }
 
-    /// <summary>Generic folder glyph for Folders tree (AT-CE11).</summary>
+    /// <summary>Generic folder glyph (legacy dual-column; FCI1 uses <see cref="CompositeGlyph"/>).</summary>
     public string FolderGlyph => "📁";
 
     public bool ShowExpandAffordance => CanExpand || IsLoading;

@@ -331,6 +331,23 @@ public static class CloudInteractiveListing
     };
 
     /// <summary>
+    /// FCI1: one Folders-tree leading face — folder silhouette fused with FPI1 chrome glyph.
+    /// Unknown → plain folder; known kinds stay visually distinct (AT-FCI1-1/2).
+    /// </summary>
+    public static string FolderTreeCompositeGlyph(FolderTreeChromeKind chrome)
+    {
+        var status = FolderTreeChromeGlyph(chrome);
+        return string.IsNullOrEmpty(status) ? "📁" : "📁" + status;
+    }
+
+    /// <summary>FCI1 accessible name for the composite slot (AT-FCI1-3).</summary>
+    public static string FolderTreeCompositeAutomationName(FolderTreeChromeKind chrome)
+    {
+        var label = FolderTreeChromeLabel(chrome);
+        return string.IsNullOrEmpty(label) ? "Folder" : label;
+    }
+
+    /// <summary>
     /// Deterministic provisional UI Guid for a local-only child (relative path under the map).
     /// Marker bytes distinguish from Api Guids — must not be posted as CreateEntity.
     /// </summary>

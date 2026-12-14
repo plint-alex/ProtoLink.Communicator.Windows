@@ -91,19 +91,13 @@
                                                             AutomationProperties.Name="Expand or collapse folder"
                                                             ToolTip="Expand / collapse"/>
                                                 </Grid>
+                                                <!-- FCI1: one leading composite slot (folder + FPI1 status); no trailing presence column. -->
                                                 <TextBlock DockPanel.Dock="Left"
-                                                           Text="{Binding FolderGlyph}" FontSize="13"
-                                                           Width="18" Margin="0,0,4,0"
+                                                           Text="{Binding CompositeGlyph}" FontSize="13"
+                                                           MinWidth="18" Margin="0,0,4,0"
                                                            VerticalAlignment="Center"
-                                                           AutomationProperties.Name="Folder icon"/>
-                                                <TextBlock DockPanel.Dock="Right"
-                                                           Text="{Binding PresenceGlyph}" FontSize="11"
-                                                           Margin="4,0,0,0"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource ForegroundMutedBrush}"
                                                            ToolTip="{Binding PresenceLabel}"
-                                                           AutomationProperties.Name="Folder presence"
-                                                           Visibility="{Binding ShowPresence, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                           AutomationProperties.Name="{Binding FolderTreeIconAutomationName}"/>
                                                 <TextBlock Text="{Binding Name}" FontSize="13"
                                                            TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center"
