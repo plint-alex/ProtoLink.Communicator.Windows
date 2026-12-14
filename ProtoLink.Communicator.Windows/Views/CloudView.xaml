@@ -93,9 +93,10 @@
                                                             AutomationProperties.Name="Expand or collapse folder"
                                                             ToolTip="Expand / collapse"/>
                                                 </Grid>
-                                                <!-- FCI1: one leading composite slot (folder + FPI1 status); no trailing presence column. -->
+                                                <!-- FCI1+FTC1: one leading composite slot tinted by FPI1 kind (whole glyph). -->
                                                 <TextBlock DockPanel.Dock="Left"
-                                                           Text="{Binding CompositeGlyph}" FontSize="13"
+                                                           Text="{Binding CompositeGlyphTintable}" FontSize="13"
+                                                           Foreground="{Binding CompositeGlyphForeground}"
                                                            MinWidth="18" Margin="0,0,4,0"
                                                            VerticalAlignment="Center"
                                                            ToolTip="{Binding PresenceLabel}"

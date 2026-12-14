@@ -347,6 +347,40 @@ public static class CloudInteractiveListing
         return string.IsNullOrEmpty(label) ? "Folder" : label;
     }
 
+    /// <summary>FTC1 paint tokens (ARGB). Cloud uses cool near-white outline token on light tree bg.</summary>
+    public const uint FolderTreeStatusLocalArgb = 0xFFF0C000;
+    public const uint FolderTreeStatusCloudDarkArgb = 0xFFFFFFFF;
+    public const uint FolderTreeStatusCloudLightArgb = 0xFF9E9E9E;
+    public const uint FolderTreeStatusMappedArgb = 0xFF43A047;
+    public const uint FolderTreeStatusMappedNotSyncedArgb = 0xFFE53935;
+    public const uint FolderTreeStatusUnknownArgb = 0xFF8E8E8E;
+
+    /// <summary>
+    /// FTC1: map FPI1 chrome → status ARGB. Dark chrome uses pure white Cloud; light uses
+    /// cool near-white/outline token so Cloud stays visible on white tree rows (AT-FTC1-4).
+    /// </summary>
+    public static uint FolderTreeStatusArgb(FolderTreeChromeKind chrome, bool darkChrome) => chrome switch
+    {
+        FolderTreeChromeKind.Local => FolderTreeStatusLocalArgb,
+        FolderTreeChromeKind.Cloud => darkChrome
+            ? FolderTreeStatusCloudDarkArgb
+            : FolderTreeStatusCloudLightArgb,
+        FolderTreeChromeKind.Mapped => FolderTreeStatusMappedArgb,
+        FolderTreeChromeKind.MappedNotSynced => FolderTreeStatusMappedNotSyncedArgb,
+        _ => FolderTreeStatusUnknownArgb
+    };
+
+    /// <summary>
+    /// FTC1: text-style composite so platform Foreground/tint applies to the whole glyph
+    /// (color-emoji fonts would ignore brush). Keeps one FCI1 slot; faces stay distinct.
+    /// </summary>
+    public static string FolderTreeCompositeGlyphTintable(FolderTreeChromeKind chrome)
+    {
+        var raw = FolderTreeCompositeGlyph(chrome);
+        return raw.Replace("📁", "📁\uFE0E", StringComparison.Ordinal)
+            .Replace("☁", "☁\uFE0E", StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// FPI2: coalesce Folders-tree presence stamps. True local-browse (QSL1) always LocalOnly;
     /// Soft Ready / listing must never overwrite LocalOnly → CloudOnly.

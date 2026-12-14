@@ -15,6 +15,12 @@ public static class ThemeManager
     private const string ThemeUriDark =
         "pack://application:,,,/ProtoLink.Communicator.Windows;component/Themes/Theme.Dark.xaml";
 
+    /// <summary>Last applied theme name (<see cref="Light"/> or <see cref="Dark"/>).</summary>
+    public static string Current { get; private set; } = Light;
+
+    /// <summary>True when dark chrome is active (FTC1 Cloud uses pure white).</summary>
+    public static bool IsDark => Current == Dark;
+
     /// <summary>Resolves saved value to <see cref="Light"/> or <see cref="Dark"/>.</summary>
     public static string Normalize(string? themeName) =>
         string.Equals(themeName, Dark, StringComparison.OrdinalIgnoreCase) ? Dark : Light;
@@ -25,6 +31,7 @@ public static class ThemeManager
         if (app == null) return;
 
         var name = Normalize(themeName);
+        Current = name;
         var uri = new Uri(name == Dark ? ThemeUriDark : ThemeUriLight, UriKind.Absolute);
 
         var merged = app.Resources.MergedDictionaries;

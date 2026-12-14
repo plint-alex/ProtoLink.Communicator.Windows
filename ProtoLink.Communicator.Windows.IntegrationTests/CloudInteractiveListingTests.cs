@@ -649,6 +649,53 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
+    public void FolderTreeStatusArgb_Ftc1_ColorMapDistinct()
+    {
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusLocalArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Local, darkChrome: false));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusCloudLightArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Cloud, darkChrome: false));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusCloudDarkArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Cloud, darkChrome: true));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusMappedArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped, darkChrome: false));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusMappedNotSyncedArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, darkChrome: false));
+
+        var light = new HashSet<uint>
+        {
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Local, false),
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Cloud, false),
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped, false),
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, false)
+        };
+        Assert.Equal(4, light.Count);
+
+        var tintableCloud = CloudInteractiveListing.FolderTreeCompositeGlyphTintable(
+            CloudInteractiveListing.FolderTreeChromeKind.Cloud);
+        Assert.Contains("\uFE0E", tintableCloud, StringComparison.Ordinal);
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeCompositeGlyph(
+                CloudInteractiveListing.FolderTreeChromeKind.Local),
+            CloudInteractiveListing.FolderTreeCompositeGlyphTintable(
+                CloudInteractiveListing.FolderTreeChromeKind.Local).Replace("\uFE0E", "", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void CoalesceFolderTreePresence_Fpi2_LocalNeverCloud()
     {
         Assert.Equal(

@@ -1,4 +1,5 @@
 using ProtoLink.Communicator.Windows.Services;
+using Media = System.Windows.Media;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -124,6 +125,24 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
     public string CompositeGlyph =>
         CloudInteractiveListing.FolderTreeCompositeGlyph(FolderTreeChrome);
 
+    /// <summary>FTC1: tintable composite text for the leading slot (text-style emoji).</summary>
+    public string CompositeGlyphTintable =>
+        CloudInteractiveListing.FolderTreeCompositeGlyphTintable(FolderTreeChrome);
+
+    /// <summary>FTC1: whole-composite status brush (AT-FTC1-1/4).</summary>
+    public Media.Brush CompositeGlyphForeground
+    {
+        get
+        {
+            var argb = CloudInteractiveListing.FolderTreeStatusArgb(FolderTreeChrome, ThemeManager.IsDark);
+            return new Media.SolidColorBrush(Media.Color.FromArgb(
+                (byte)((argb >> 24) & 0xFF),
+                (byte)((argb >> 16) & 0xFF),
+                (byte)((argb >> 8) & 0xFF),
+                (byte)(argb & 0xFF)));
+        }
+    }
+
     /// <summary>FCI1 accessible name / tooltip for the composite slot (AT-FCI1-3).</summary>
     public string FolderTreeIconAutomationName =>
         CloudInteractiveListing.FolderTreeCompositeAutomationName(FolderTreeChrome);
@@ -135,6 +154,8 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
         OnPropertyChanged(nameof(PresenceGlyph));
         OnPropertyChanged(nameof(ShowPresence));
         OnPropertyChanged(nameof(CompositeGlyph));
+        OnPropertyChanged(nameof(CompositeGlyphTintable));
+        OnPropertyChanged(nameof(CompositeGlyphForeground));
         OnPropertyChanged(nameof(FolderTreeIconAutomationName));
     }
 
