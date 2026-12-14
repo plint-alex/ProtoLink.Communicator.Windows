@@ -417,6 +417,42 @@ public class CloudRootSelectionTests
             roots, preferredId: emptyTwin, folderChildCountByRemoteId: incomplete));
     }
 
+    [Fact]
+    public void CloudRootDiscovery_ShouldClimbWhenOnlySelfParentedGhosts()
+    {
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var ghost = Guid.Parse("5c33e350-fedd-4385-97c0-7bae3d2c2c68");
+        var user = Guid.Parse("a52b6095-7952-4535-90a1-ce8bdaf7f9c7");
+        var ghosts = new[]
+        {
+            new CloudRootSelection.Candidate(ghost, DateTime.UtcNow, ghost)
+        };
+        Assert.True(CloudRootDiscovery.ShouldClimbOwnedFolderAnchors(ghosts));
+        var withHealthy = new[]
+        {
+            new CloudRootSelection.Candidate(ghost, DateTime.UtcNow, ghost),
+            new CloudRootSelection.Candidate(healthy, DateTime.UtcNow, user)
+        };
+        Assert.False(CloudRootDiscovery.ShouldClimbOwnedFolderAnchors(withHealthy));
+    }
+
+    [Fact]
+    public void PickCanonicalPreferringRichness_AfterAbsorbHealthyBeatsSparseGhost()
+    {
+        // Live AT-FPI1-5 after 1.2.19: ghost count=1, healthy maps parent count=2.
+        var healthy = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var ghost = Guid.Parse("5c33e350-fedd-4385-97c0-7bae3d2c2c68");
+        var user = Guid.Parse("a52b6095-7952-4535-90a1-ce8bdaf7f9c7");
+        var roots = new[]
+        {
+            new CloudRootSelection.Candidate(ghost, new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc), ghost),
+            new CloudRootSelection.Candidate(healthy, new DateTime(2026, 9, 5, 0, 0, 0, DateTimeKind.Utc), user)
+        };
+        var counts = new Dictionary<Guid, int> { [ghost] = 1, [healthy] = 2 };
+        Assert.Equal(healthy, CloudRootSelection.PickCanonicalPreferringRichness(
+            roots, preferredId: ghost, folderChildCountByRemoteId: counts));
+    }
+
     /// <summary>
     /// Choose-from-Cloud empty-list class (MCP1 Win FAIL): bare PickCanonical crowns earliest
     /// empty Drive; richness (+ LastOpen when known) opens the folder-rich My Cloud humans see in hub.

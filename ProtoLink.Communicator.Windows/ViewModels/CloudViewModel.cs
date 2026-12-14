@@ -919,6 +919,10 @@ public partial class CloudViewModel : ViewModelBase
             // Soft-fail: legacy Code filter alone (pre-kind-parent Api).
         }
 
+        // AT-FPI1-5 residual: kind-parent may be ghost-only; absorb CloudRoot ancestors of maps
+        // (and owned-folder MainParent climb when still no non-self root).
+        await AbsorbMissingHealthyCloudRootsAsync(userId, byId).ConfigureAwait(true);
+
         var roots = byId.Values.ToList();
         _knownCloudRootIds.Clear();
         foreach (var r in roots)
@@ -967,6 +971,110 @@ public partial class CloudViewModel : ViewModelBase
             .ConfigureAwait(true);
         _knownCloudRootIds.Add(_myCloudRootId);
         _folderTreeCodes[_myCloudRootId] = CloudEntityCodes.CloudRoot;
+    }
+
+    /// <summary>
+    /// AT-FPI1-5: when kind+under-user only yield self-parented ghosts, absorb CloudRoot
+    /// ancestors of sync mappings (IdsToFindParents / MainParent chain), else climb a short
+    /// AND(folder-kind, me) owned-folder sample.
+    /// </summary>
+    private async Task AbsorbMissingHealthyCloudRootsAsync(
+        Guid userId,
+        Dictionary<Guid, CloudRootSelection.Candidate> byId)
+    {
+        void Absorb(GetEntitiesResult e)
+        {
+            if (e.Id == Guid.Empty) return;
+            if (!CloudEntityClassify.IsCloudRootCode(e.Code)) return;
+            if (!byId.ContainsKey(e.Id))
+                byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, e.MainParentId);
+            else if (byId[e.Id].MainParentId is null && e.MainParentId is { } mp)
+                byId[e.Id] = new CloudRootSelection.Candidate(e.Id, e.CreationTime, mp);
+        }
+
+        var mappingIds = CloudRootDiscovery.MappingAnchorIds(SyncMappings.Select(m => m.CloudFolderId));
+        foreach (var id in mappingIds.Take(CloudRootDiscovery.OwnedFolderAnchorMax))
+            await AbsorbCloudRootAncestorsOfAsync(id, Absorb).ConfigureAwait(true);
+
+        if (!CloudRootDiscovery.ShouldClimbOwnedFolderAnchors(byId.Values.ToList()))
+            return;
+
+        List<GetEntitiesResult> owned;
+        try
+        {
+            // AND(folder-kind, me) — same MatchAny=false default as GetEntitiesAsync.
+            owned = await _api.GetEntitiesAsync(
+                    new[] { CloudEntityCodes.FolderKindEntityId, userId },
+                    includeValues: false,
+                    maxPages: 1,
+                    pageSize: CloudRootDiscovery.OwnedFolderAnchorMax)
+                .ConfigureAwait(true);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (owned == null || owned.Count == 0) return;
+
+        var parentById = owned
+            .Where(e => e.Id != Guid.Empty)
+            .ToDictionary(e => e.Id, e => e.MainParentId);
+        var seeds = CloudRootDiscovery.ClimbSeedIds(owned.Select(e => e.Id), parentById);
+        foreach (var id in seeds)
+        {
+            await AbsorbCloudRootAncestorsOfAsync(id, Absorb).ConfigureAwait(true);
+            if (!CloudRootDiscovery.ShouldClimbOwnedFolderAnchors(byId.Values.ToList()))
+                return;
+        }
+    }
+
+    private async Task AbsorbCloudRootAncestorsOfAsync(
+        Guid entityId,
+        Action<GetEntitiesResult> absorb)
+    {
+        if (entityId == Guid.Empty) return;
+        try
+        {
+            var parents = await _api.GetParentEntitiesAsync(entityId, includeValues: false)
+                .ConfigureAwait(true);
+            foreach (var p in parents ?? new List<GetEntitiesResult>())
+            {
+                if (CloudEntityClassify.IsCloudRootCode(p.Code))
+                    absorb(p);
+            }
+        }
+        catch
+        {
+            // Soft-fail parent probe.
+        }
+
+        var cursor = entityId;
+        for (var hop = 0; hop < 3; hop++)
+        {
+            List<GetEntitiesResult> ents;
+            try
+            {
+                ents = await _api.GetEntitiesByIdsAsync(new[] { cursor }, includeValues: false)
+                    .ConfigureAwait(true);
+            }
+            catch
+            {
+                return;
+            }
+
+            var e = ents?.FirstOrDefault();
+            if (e == null) return;
+            if (CloudEntityClassify.IsCloudRootCode(e.Code))
+            {
+                absorb(e);
+                return;
+            }
+
+            if (e.MainParentId is not { } mp || mp == Guid.Empty)
+                return;
+            cursor = mp;
+        }
     }
 
     public async Task LoadCurrentAsync(bool quiet = true, Guid? restoreSelectionId = null)
