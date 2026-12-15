@@ -995,4 +995,78 @@ public class CloudInteractiveListingTests
             _ => Array.Empty<Guid>(),
             _ => true));
     }
+
+    [Fact]
+    public void ApplyCachedChromeRollupIfMapped_Fsc1_CollapsedEqualsExpanded()
+    {
+        // AT-FSC1-1/3: Mapped parent with LocalOnly-under-map kid in cache but not in visible
+        // DFS (collapsed) must still paint MappedNotSynced — same as expanded visible rollup.
+        var parent = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var localDebt = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        var syncedKid = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+        var children = new Dictionary<Guid, Guid[]>
+        {
+            [parent] = new[] { localDebt, syncedKid }
+        };
+        var presence = new Dictionary<Guid, CloudInteractiveListing.CloudPresenceKind>
+        {
+            [parent] = CloudInteractiveListing.CloudPresenceKind.Both,
+            [localDebt] = CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            [syncedKid] = CloudInteractiveListing.CloudPresenceKind.Both
+        };
+
+        CloudInteractiveListing.FolderTreeChromeKind BaseChrome(Guid id)
+        {
+            presence.TryGetValue(id, out var p);
+            var under = id == parent || id == localDebt || id == syncedKid;
+            return CloudInteractiveListing.ResolveFolderTreeChrome(p, under);
+        }
+
+        // Collapsed: only parent visible → visible rollup stays Mapped; cache folds to red.
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+            CloudInteractiveListing.ApplyCachedChromeRollupIfMapped(
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+                parent,
+                id => children.TryGetValue(id, out var kids) ? kids : null,
+                BaseChrome));
+
+        // Expanded visible DFS already rolls parent red — cache helper is idempotent.
+        var depths = new[] { 0, 1, 1 };
+        var baseChrome = new[]
+        {
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped
+        };
+        var visibleRolled = CloudInteractiveListing.ApplyFolderTreeChromeRollup(depths, baseChrome);
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, visibleRolled[0]);
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
+            CloudInteractiveListing.ApplyCachedChromeRollupIfMapped(
+                visibleRolled[0],
+                parent,
+                id => children.TryGetValue(id, out var kids) ? kids : null,
+                BaseChrome));
+
+        // No debt kids → Mapped stays Mapped (AT-FSC1 Soft Ready honesty, not invent red).
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+            CloudInteractiveListing.ApplyCachedChromeRollupIfMapped(
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+                parent,
+                id => new[] { syncedKid },
+                BaseChrome));
+
+        // SyncMapping Soft Ready CloudOnly → Mapped green without Ensure* (AT-FSC1-2).
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.Both, underSyncMap: true));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Local,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: false));
+    }
 }

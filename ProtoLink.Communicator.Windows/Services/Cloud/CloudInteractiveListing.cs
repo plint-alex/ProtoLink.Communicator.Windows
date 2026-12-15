@@ -445,6 +445,73 @@ public static class CloudInteractiveListing
     }
 
     /// <summary>
+    /// FSC1: walk cached (possibly collapsed) kids — true when any descendant base chrome
+    /// would roll a Mapped parent to MappedNotSynced (Local / MappedNotSynced / Cloud).
+    /// Visible DFS <see cref="ApplyFolderTreeChromeRollup"/> alone misses collapsed debt
+    /// (AT-FSC1-1/3): expand must not be the first time the parent turns red.
+    /// </summary>
+    public static bool HasCachedDescendantNotSyncedChrome(
+        Guid rootId,
+        Func<Guid, IEnumerable<Guid>?> childrenOf,
+        Func<Guid, FolderTreeChromeKind> nodeBaseChrome,
+        int maxNodes = 4096)
+    {
+        ArgumentNullException.ThrowIfNull(childrenOf);
+        ArgumentNullException.ThrowIfNull(nodeBaseChrome);
+        if (rootId == Guid.Empty || maxNodes <= 0)
+            return false;
+
+        var stack = new Stack<Guid>();
+        var direct = childrenOf(rootId);
+        if (direct != null)
+        {
+            foreach (var kid in direct)
+            {
+                if (kid != Guid.Empty)
+                    stack.Push(kid);
+            }
+        }
+
+        var seen = 0;
+        while (stack.Count > 0 && seen < maxNodes)
+        {
+            seen++;
+            var id = stack.Pop();
+            var chrome = nodeBaseChrome(id);
+            if (chrome is FolderTreeChromeKind.Local
+                or FolderTreeChromeKind.MappedNotSynced
+                or FolderTreeChromeKind.Cloud)
+                return true;
+            var nested = childrenOf(id);
+            if (nested == null) continue;
+            foreach (var kid in nested)
+            {
+                if (kid != Guid.Empty)
+                    stack.Push(kid);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// FSC1: after visible SNL1 rollup, Mapped parents still fold collapsed cache debt.
+    /// Non-Mapped kinds unchanged.
+    /// </summary>
+    public static FolderTreeChromeKind ApplyCachedChromeRollupIfMapped(
+        FolderTreeChromeKind visibleRolled,
+        Guid rowId,
+        Func<Guid, IEnumerable<Guid>?> childrenOf,
+        Func<Guid, FolderTreeChromeKind> nodeBaseChrome)
+    {
+        if (visibleRolled != FolderTreeChromeKind.Mapped)
+            return visibleRolled;
+        if (HasCachedDescendantNotSyncedChrome(rowId, childrenOf, nodeBaseChrome))
+            return FolderTreeChromeKind.MappedNotSynced;
+        return visibleRolled;
+    }
+
+    /// <summary>
     /// SNL1: Mapped parent with any not-synced child (Local / MappedNotSynced / Cloud)
     /// paints MappedNotSynced. Other parent kinds unchanged (QSL1 Local stays Local).
     /// </summary>

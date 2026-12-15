@@ -1592,6 +1592,32 @@ public partial class CloudViewModel
 
         var rolled = CloudInteractiveListing.ApplyFolderTreeChromeRollup(depths, baseChrome);
 
+        IEnumerable<Guid>? FolderTreeKidsOf(Guid childId) =>
+            _folderTreeChildren.TryGetValue(childId, out var kids)
+                ? kids
+                    .Where(n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
+                    .Select(n => n.Id)
+                : null;
+
+        CloudInteractiveListing.FolderTreeChromeKind FolderTreeBaseChromeOf(Guid childId)
+        {
+            _folderTreePresence.TryGetValue(childId, out var presence);
+            var under = _folderTreeUnderMap.Contains(childId)
+                || IsFolderSynced(childId)
+                || CloudInteractiveListing.IsProvisionalLocalId(childId);
+            return CloudInteractiveListing.ResolveFolderTreeChrome(presence, under);
+        }
+
+        // FSC1: collapsed not-synced kids are absent from visible DFS — still roll Mapped→red.
+        for (var i = 0; i < rolled.Length; i++)
+        {
+            rolled[i] = CloudInteractiveListing.ApplyCachedChromeRollupIfMapped(
+                rolled[i],
+                stamped[i].Row.Id,
+                FolderTreeKidsOf,
+                FolderTreeBaseChromeOf);
+        }
+
         // UAM1: self LocalOnly-under-map OR stamped debt (files+folders, ancestor-expanded)
         // OR cached collapsed descendants; then OR rollup across visible depths.
         var debtIds = ResolveFolderTreeSyncAttentionDebtIds();
@@ -1604,11 +1630,7 @@ public partial class CloudViewModel
                 || debtIds.Contains(rowId)
                 || CloudInteractiveListing.HasCachedDescendantSyncAttention(
                     rowId,
-                    childId => _folderTreeChildren.TryGetValue(childId, out var kids)
-                        ? kids
-                            .Where(n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
-                            .Select(n => n.Id)
-                        : null,
+                    FolderTreeKidsOf,
                     childId =>
                     {
                         _folderTreePresence.TryGetValue(childId, out var presence);
@@ -1692,8 +1714,12 @@ public partial class CloudViewModel
         if (IsFolderSynced(id))
         {
             _folderTreeUnderMap.Add(id);
-            if (!_folderTreePresence.ContainsKey(id)
-                || _folderTreePresence[id] == CloudInteractiveListing.CloudPresenceKind.Unknown)
+            // FSC1/ASC1: Soft Ready / CloudRoot wipe may leave CloudOnly on a SyncMapping root —
+            // upgrade to Both so chrome is Mapped green without waiting for Ensure* expand.
+            // Keep LocalOnly (UAM1 bang / MappedNotSynced honesty under map).
+            if (!_folderTreePresence.TryGetValue(id, out var cur)
+                || cur == CloudInteractiveListing.CloudPresenceKind.Unknown
+                || cur == CloudInteractiveListing.CloudPresenceKind.CloudOnly)
             {
                 _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.Both;
             }
