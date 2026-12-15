@@ -65,7 +65,8 @@ public sealed partial class SyncEngine
             var remoteForMapping = remoteLocated.Where(x => x.MappingId == mapping.Id).ToList();
             // Same Agents exclude as AutoPush so full Sync settles under mapped MyNotesFolder
             // churn (1.0.119 sticky Syncing… after Autopush release + collapsed meta).
-            await ApplyLocalPhaseAsync(
+            // SFC1: bounded multi-pass settle-to-Both (missing-parent / listing-fail unlock).
+            await ApplyLocalUntilSettledAsync(
                 mapping,
                 dirty,
                 skipSizeUpdates: true,
@@ -119,7 +120,8 @@ public sealed partial class SyncEngine
                     var dirty = new HashSet<string>(StringComparer.Ordinal);
                     // Exclude Agents role/mailbox queues so Autopush settles under mapped
                     // MyNotesFolder while AgentTeam rewrites task HTML (1.0.118 churn class).
-                    applied += await ApplyLocalPhaseAsync(
+                    // SFC1: bounded multi-pass so nested Adds settle without Force.
+                    applied += await ApplyLocalUntilSettledAsync(
                         mapping,
                         dirty,
                         skipSizeUpdates: false,
@@ -455,7 +457,33 @@ public sealed partial class SyncEngine
         }
     }
 
-    private async Task<int> ApplyLocalPhaseAsync(
+    /// <summary>
+    /// SFC1: run <see cref="ApplyLocalPhaseAsync"/> until nested local Adds settle or progress stops
+    /// (bounded). Remaining unset paths stay LocalOnly for UAM1/CMS1 honesty — not fake Synced.
+    /// </summary>
+    private async Task<int> ApplyLocalUntilSettledAsync(
+        SyncMappingInfo mapping,
+        HashSet<string> dirty,
+        bool skipSizeUpdates,
+        List<RemoteLocated> remoteInMapping,
+        CancellationToken ct,
+        bool excludeAgentsQueues = false)
+    {
+        var totalApplied = 0;
+        for (var pass = 0; pass < SyncFolderCompleteSettle.MaxLocalSettlePasses; pass++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var last = await ApplyLocalPhaseAsync(
+                mapping, dirty, skipSizeUpdates, remoteInMapping, ct, excludeAgentsQueues);
+            totalApplied += last.Applied;
+            if (!SyncFolderCompleteSettle.ShouldRunAnotherPass(pass + 1, last))
+                break;
+        }
+
+        return totalApplied;
+    }
+
+    private async Task<SyncFolderCompleteSettle.PassResult> ApplyLocalPhaseAsync(
         SyncMappingInfo mapping,
         HashSet<string> dirty,
         bool skipSizeUpdates,
@@ -464,6 +492,7 @@ public sealed partial class SyncEngine
         bool excludeAgentsQueues = false)
     {
         var applied = 0;
+        var retriableSkips = 0;
         // Reconcile: ApplyCompare already hash-verified content — size/structure snapshot only.
         // Push: need ContentHash so same-size local edits still classify as Updated.
         Func<string, bool>? skipPath = excludeAgentsQueues
@@ -560,7 +589,7 @@ public sealed partial class SyncEngine
                     {
                         System.Diagnostics.Debug.WriteLine(
                             $"[Sync] skip name-match {path}: missing parent '{parentPathNorm}'");
-                        // Fall through without existingRemote — create path will also skip.
+                        // Fall through without existingRemote — create path will also skip (+retriable).
                     }
                     else
                     {
@@ -595,6 +624,7 @@ public sealed partial class SyncEngine
                         // Push with empty walk: cannot prove absence — soft-fail (do not mint sibling).
                         System.Diagnostics.Debug.WriteLine(
                             $"[Sync] skip create {path}: sibling listing failed under {parentIdProbe.Value:D}");
+                        retriableSkips++;
                         continue;
                     }
                     }
@@ -731,8 +761,10 @@ public sealed partial class SyncEngine
                 if (parentId == null)
                 {
                     // Missing parent meta — do not hoist under map root (same-name leaf RemoteId collapse).
+                    // SFC1: retriable — later settle pass may unlock after parent Create/Adopt.
                     System.Diagnostics.Debug.WriteLine(
                         $"[Sync] skip create {path}: missing parent '{parentPath}'");
+                    retriableSkips++;
                     continue;
                 }
                 var addName = SyncPathUtil.NameOf(a.Entry.RelativePath);
@@ -774,6 +806,9 @@ public sealed partial class SyncEngine
                         collapseReuse
                             ? $"[Sync] skip create {path}: PreferExisting RemoteId {reuse!.Id:D} already backs another path"
                             : $"[Sync] skip create {path}: sibling listing failed under {parentId.Value:D}");
+                    // Listing fail is retriable (SFC1 multi-pass). WouldCollapse without ghost = honest unfinished.
+                    if (!collapseReuse)
+                        retriableSkips++;
                     continue;
                 }
                 if (beforeCreate == SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt && reuse != null)
@@ -975,7 +1010,19 @@ public sealed partial class SyncEngine
             applied++;
         }
 
-        return applied;
+        // SFC1: unset local paths after this pass (LocalOnly candidates for UAM1 honesty).
+        var metaAfter = _store.GetAll(mapping.Id);
+        if (excludeAgentsQueues)
+        {
+            metaAfter = metaAfter
+                .Where(m => !AgentsRoleQueuePaths.ShouldSkipLocalPush(m.RelativePath))
+                .ToList();
+        }
+
+        var remainingUnset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
+            snap.Select(e => e.RelativePath),
+            metaAfter.Select(m => m.RelativePath));
+        return new SyncFolderCompleteSettle.PassResult(applied, remainingUnset, retriableSkips);
     }
 
     private async Task ApplyRemotePhaseAsync(
@@ -1635,10 +1682,60 @@ public sealed partial class SyncEngine
         var siblingCache = new Dictionary<Guid, List<RemoteEntryInfo>>();
         var emptyWalk = new List<RemoteLocated>();
 
+        // SFC1: pass 0 always Force-overwrites; later passes only unlock missing-parent residue.
+        for (var pass = 0; pass < SyncFolderCompleteSettle.MaxLocalSettlePasses; pass++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (pass > 0)
+            {
+                var remainingBefore = SyncFolderCompleteSettle.CountUnsetLocalPaths(
+                    fs.Select(e => e.RelativePath),
+                    _store.GetAll(mapping.Id).Select(m => m.RelativePath));
+                if (remainingBefore == 0)
+                    break;
+            }
+
+            var appliedThisPass = 0;
+            var retriableSkips = 0;
+            await ForcePushFsPassAsync(
+                mapping, fs, siblingCache, emptyWalk, ct,
+                unsetOnly: pass > 0,
+                onApplied: () => appliedThisPass++,
+                onRetriableSkip: () => retriableSkips++);
+
+            var remainingAfter = SyncFolderCompleteSettle.CountUnsetLocalPaths(
+                fs.Select(e => e.RelativePath),
+                _store.GetAll(mapping.Id).Select(m => m.RelativePath));
+            var passResult = new SyncFolderCompleteSettle.PassResult(
+                appliedThisPass, remainingAfter, retriableSkips);
+            if (!SyncFolderCompleteSettle.ShouldRunAnotherPass(pass + 1, passResult))
+                break;
+        }
+
+        _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+    }
+
+    private async Task ForcePushFsPassAsync(
+        SyncMappingInfo mapping,
+        List<FsEntry> fs,
+        Dictionary<Guid, List<RemoteEntryInfo>> siblingCache,
+        List<RemoteLocated> emptyWalk,
+        CancellationToken ct,
+        bool unsetOnly,
+        Action onApplied,
+        Action onRetriableSkip)
+    {
         foreach (var entry in fs)
         {
             ct.ThrowIfCancellationRequested();
             var path = SyncPathUtil.Normalize(entry.RelativePath);
+            var name = SyncPathUtil.NameOf(path);
+            var existing = _store.GetAll(mapping.Id)
+                .FirstOrDefault(i => SyncPathUtil.Normalize(i.RelativePath) == path);
+            // SFC1 multi-pass unlock: later passes only try paths still missing meta.
+            if (unsetOnly && existing != null)
+                continue;
+
             var parentPath = SyncPathUtil.ParentOf(path);
             var parentId = SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
                 mapping.CloudFolderId, parentPath, ResolveParentId(mapping, parentPath));
@@ -1646,11 +1743,9 @@ public sealed partial class SyncEngine
             {
                 System.Diagnostics.Debug.WriteLine(
                     $"[Sync] ForcePush skip {path}: missing parent '{parentPath}'");
+                onRetriableSkip();
                 continue;
             }
-            var name = SyncPathUtil.NameOf(path);
-            var existing = _store.GetAll(mapping.Id)
-                .FirstOrDefault(i => SyncPathUtil.Normalize(i.RelativePath) == path);
 
             if (entry.IsFolder)
             {
@@ -1673,6 +1768,8 @@ public sealed partial class SyncEngine
                 {
                     System.Diagnostics.Debug.WriteLine(
                         $"[Sync] ForcePush skip folder {path}: refuse create-without-safe-match");
+                    if (!collapseFolder)
+                        onRetriableSkip();
                     continue;
                 }
                 Guid id;
@@ -1705,6 +1802,7 @@ public sealed partial class SyncEngine
                     ContentHash = "",
                     RemoteUpdateTime = DateTime.UtcNow
                 });
+                onApplied();
                 continue;
             }
 
@@ -1718,6 +1816,7 @@ public sealed partial class SyncEngine
                     continue;
                 }
                 var len = new FileInfo(full).Length;
+                var wasUnset = existing == null;
                 Guid remoteId;
                 if (existing != null)
                 {
@@ -1742,7 +1841,11 @@ public sealed partial class SyncEngine
                         fileDecision = SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt;
                     }
                     if (fileDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Skip)
+                    {
+                        if (!collapseFile)
+                            onRetriableSkip();
                         continue;
+                    }
                     if (fileDecision == SameNamedCloudSibling.MatchBeforeCreateDecision.Adopt
                         && reuseFile != null)
                     {
@@ -1779,14 +1882,15 @@ public sealed partial class SyncEngine
                     ContentHash = hash,
                     RemoteUpdateTime = DateTime.UtcNow
                 });
+                // SFC1 settle progress = newly linked paths only (Force overwrite of existing ≠ unlock).
+                if (wasUnset)
+                    onApplied();
             }
             catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
             {
                 SyncMissingLocalPath.Log("ForcePush", path, full, ex);
             }
         }
-
-        _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
     }
 
     /// <summary>Overwrite local FS with all remote files for a mapping; meta follows remote.</summary>
