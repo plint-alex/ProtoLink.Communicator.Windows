@@ -511,7 +511,8 @@ public partial class CloudViewModel
     /// CTV1: copy CML1 presence / provisional local paths from contents rows into tree caches
     /// so Soft Ready seed shows Local-only folders with reason before Ensure* reloads.
     /// SNL1: when listing parent is under a SyncMapping, stamp kids UnderSyncMap (never Local).
-    /// UAM1: stamp parent file-debt from LocalOnly files in the listing.
+    /// UAM1: stamp parent attention debt from LocalOnly files <em>or folders</em> in the listing;
+    /// merge folder kids into the tree cache; always rebuild so collapsed ancestors bang (AT-UAM1-3/4).
     /// </summary>
     private void StampFolderTreePresenceFromListingItems(
         IReadOnlyList<CloudItemViewModel> items,
@@ -542,11 +543,65 @@ public partial class CloudViewModel
             }
         }
 
-        if (listingParentId is { } parentId)
+        if (listingParentId is { } parentId && parentId != Guid.Empty)
+        {
+            if (parentUnderMap)
+                MergeUnderMapListingFoldersIntoTreeChildren(parentId, items);
             StampFolderTreeFileDebtFromListing(parentId, items);
+        }
+
+        // Nested Soft Ready seed often skips ApplyFolderTreeSeedNodes Rebuild when root kids
+        // are unchanged — still refresh ShowSyncAttention after debt/presence stamps.
+        if (_folderTreeRootId != null && FolderTreeRows.Count > 0)
+            RebuildFolderTreeRows();
     }
 
-    /// <summary>UAM1: parent has LocalOnly-under-map files in the current contents listing.</summary>
+    /// <summary>
+    /// UAM1: keep under-map listing folders in <see cref="_folderTreeChildren"/> so expand/self bang
+    /// and collapsed-descendant rollup see LocalOnly kids without waiting for Ensure* (AT-UAM1-3).
+    /// Does not mark Loaded — Api Ensure* still owns canonical cloud kids.
+    /// </summary>
+    private void MergeUnderMapListingFoldersIntoTreeChildren(
+        Guid parentId,
+        IReadOnlyList<CloudItemViewModel> items)
+    {
+        var listingFolders = items
+            .Where(i => !i.IsVirtualEntry && i.IsFolder)
+            .Select(i => new CloudFolderTree.Node(i.Id, i.Name))
+            .ToList();
+        if (listingFolders.Count == 0) return;
+
+        _folderTreeChildren.TryGetValue(parentId, out var prior);
+        var byId = new Dictionary<Guid, CloudFolderTree.Node>();
+        if (prior != null)
+        {
+            foreach (var n in prior)
+            {
+                if (CloudFolderTree.IsStartupLoadingPlaceholder(n.Id)) continue;
+                byId[n.Id] = n;
+            }
+        }
+
+        foreach (var n in listingFolders)
+        {
+            byId[n.Id] = n;
+            _folderTreeNames[n.Id] = n.Name;
+            _folderTreeCodes.TryAdd(n.Id, CloudEntityCodes.CloudFolder);
+        }
+
+        var merged = byId.Values
+            .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        _folderTreeChildren[parentId] = merged;
+        _folderTreeFolderCount = Math.Max(
+            _folderTreeFolderCount,
+            merged.Count(n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id)));
+    }
+
+    /// <summary>
+    /// UAM1: parent has LocalOnly-under-map files <em>or folders</em> in the current contents listing.
+    /// Folder-only debt must stamp the mapped parent — visible DFS rollup alone misses collapsed ancestors.
+    /// </summary>
     private void StampFolderTreeFileDebtFromListing(
         Guid parentId,
         IReadOnlyList<CloudItemViewModel> items)
@@ -557,14 +612,50 @@ public partial class CloudViewModel
             return;
         }
 
-        var hasFileDebt = items.Any(i =>
+        var hasAttentionDebt = items.Any(i =>
             !i.IsVirtualEntry
-            && !i.IsFolder
             && i.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly);
-        if (hasFileDebt)
+        if (hasAttentionDebt)
             _folderTreeFileDebt.Add(parentId);
         else
             _folderTreeFileDebt.Remove(parentId);
+    }
+
+    /// <summary>
+    /// UAM1: expand stamped debt ids to tree + breadcrumb under-map ancestors (AT-UAM1-4).
+    /// Nested provisional debt may lack a tree-parent link until expand — breadcrumb covers that.
+    /// </summary>
+    private HashSet<Guid> ResolveFolderTreeSyncAttentionDebtIds()
+    {
+        var debt = new HashSet<Guid>(_folderTreeFileDebt);
+        foreach (var id in _folderTreeFileDebt)
+        {
+            var walk = id;
+            for (var guard = 0; guard < CloudFolderTree.DefaultMaxDepth; guard++)
+            {
+                if (!TryFindFolderTreeParent(walk, out var parent) || parent == Guid.Empty)
+                    break;
+                debt.Add(parent);
+                walk = parent;
+            }
+        }
+
+        var crumbs = BreadcrumbPath.ToList();
+        for (var i = 0; i < crumbs.Count; i++)
+        {
+            var cid = crumbs[i].Id;
+            if (cid == Guid.Empty || !debt.Contains(cid))
+                continue;
+            for (var j = 0; j < i; j++)
+            {
+                var ancestor = crumbs[j].Id;
+                if (ancestor == Guid.Empty) continue;
+                if (IsFolderTreeParentUnderMap(ancestor) || IsFolderSynced(ancestor))
+                    debt.Add(ancestor);
+            }
+        }
+
+        return debt;
     }
 
     /// <summary>UAM1: compare local files vs cloud leaf names under a mapped parent.</summary>
@@ -1470,13 +1561,32 @@ public partial class CloudViewModel
 
         var rolled = CloudInteractiveListing.ApplyFolderTreeChromeRollup(depths, baseChrome);
 
-        // UAM1: self LocalOnly-under-map OR stamped file-debt; roll bang up ancestors.
+        // UAM1: self LocalOnly-under-map OR stamped debt (files+folders, ancestor-expanded)
+        // OR cached collapsed descendants; then OR rollup across visible depths.
+        var debtIds = ResolveFolderTreeSyncAttentionDebtIds();
         var selfAttention = new bool[stamped.Count];
         for (var i = 0; i < stamped.Count; i++)
         {
+            var rowId = stamped[i].Row.Id;
             selfAttention[i] =
                 CloudInteractiveListing.NeedsSyncAttention(stamped[i].Presence, underPropagated[i])
-                || _folderTreeFileDebt.Contains(stamped[i].Row.Id);
+                || debtIds.Contains(rowId)
+                || CloudInteractiveListing.HasCachedDescendantSyncAttention(
+                    rowId,
+                    childId => _folderTreeChildren.TryGetValue(childId, out var kids)
+                        ? kids
+                            .Where(n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
+                            .Select(n => n.Id)
+                        : null,
+                    childId =>
+                    {
+                        _folderTreePresence.TryGetValue(childId, out var presence);
+                        var under = _folderTreeUnderMap.Contains(childId)
+                            || IsFolderSynced(childId)
+                            || CloudInteractiveListing.IsProvisionalLocalId(childId);
+                        return CloudInteractiveListing.NeedsSyncAttention(presence, under)
+                               || debtIds.Contains(childId);
+                    });
         }
 
         var attention = CloudInteractiveListing.ApplySyncAttentionRollup(depths, selfAttention);

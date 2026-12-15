@@ -400,6 +400,51 @@ public static class CloudInteractiveListing
     }
 
     /// <summary>
+    /// UAM1: walk cached (possibly collapsed) kids — true when any descendant has self attention.
+    /// Visible DFS rollup alone misses debt under collapsed Mapped ancestors (AT-UAM1-4).
+    /// </summary>
+    public static bool HasCachedDescendantSyncAttention(
+        Guid rootId,
+        Func<Guid, IEnumerable<Guid>?> childrenOf,
+        Func<Guid, bool> nodeHasSelfAttention,
+        int maxNodes = 4096)
+    {
+        ArgumentNullException.ThrowIfNull(childrenOf);
+        ArgumentNullException.ThrowIfNull(nodeHasSelfAttention);
+        if (rootId == Guid.Empty || maxNodes <= 0)
+            return false;
+
+        var stack = new Stack<Guid>();
+        var direct = childrenOf(rootId);
+        if (direct != null)
+        {
+            foreach (var kid in direct)
+            {
+                if (kid != Guid.Empty)
+                    stack.Push(kid);
+            }
+        }
+
+        var seen = 0;
+        while (stack.Count > 0 && seen < maxNodes)
+        {
+            seen++;
+            var id = stack.Pop();
+            if (nodeHasSelfAttention(id))
+                return true;
+            var nested = childrenOf(id);
+            if (nested == null) continue;
+            foreach (var kid in nested)
+            {
+                if (kid != Guid.Empty)
+                    stack.Push(kid);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// SNL1: Mapped parent with any not-synced child (Local / MappedNotSynced / Cloud)
     /// paints MappedNotSynced. Other parent kinds unchanged (QSL1 Local stays Local).
     /// </summary>

@@ -889,4 +889,29 @@ public class CloudInteractiveListingTests
         Assert.False(none[1]);
         Assert.False(none[2]);
     }
+
+    [Fact]
+    public void HasCachedDescendantSyncAttention_Uam1_CollapsedKids()
+    {
+        var parent = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var kidDebt = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        var kidClear = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
+        var children = new Dictionary<Guid, Guid[]>
+        {
+            [parent] = new[] { kidDebt, kidClear }
+        };
+
+        Assert.True(CloudInteractiveListing.HasCachedDescendantSyncAttention(
+            parent,
+            id => children.TryGetValue(id, out var kids) ? kids : null,
+            id => id == kidDebt));
+        Assert.False(CloudInteractiveListing.HasCachedDescendantSyncAttention(
+            parent,
+            id => children.TryGetValue(id, out var kids) ? kids : null,
+            _ => false));
+        Assert.False(CloudInteractiveListing.HasCachedDescendantSyncAttention(
+            Guid.Empty,
+            _ => Array.Empty<Guid>(),
+            _ => true));
+    }
 }
