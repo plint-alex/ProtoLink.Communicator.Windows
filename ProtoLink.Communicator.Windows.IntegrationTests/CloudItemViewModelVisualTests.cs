@@ -41,6 +41,38 @@ public class CloudItemViewModelVisualTests
     }
 
     [Fact]
+    public void Uam1_LocalOnlyUnderMap_ShowsBang()
+    {
+        var item = new CloudItemViewModel
+        {
+            Name = "local.txt",
+            IsFolder = false,
+            Presence = Services.CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            UnderSyncMap = true,
+            SyncPhase = Services.Sync.CloudItemSyncStatus.PhasePendingMeta
+        };
+        Assert.True(item.NeedsSyncAttention);
+        Assert.True(item.ShowSyncBadge);
+        Assert.Equal("!", item.SyncBadgeText);
+        Assert.Equal("Needs sync", item.SyncBadgeAutomationName);
+    }
+
+    [Fact]
+    public void Uam1_UnmappedLocalOnlyRoot_NoBang()
+    {
+        var item = new CloudItemViewModel
+        {
+            Name = "MyNotesFolder",
+            IsFolder = true,
+            Presence = Services.CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            UnderSyncMap = false
+        };
+        Assert.False(item.NeedsSyncAttention);
+        Assert.False(item.ShowSyncBadge);
+        Assert.Equal(string.Empty, item.SyncBadgeText);
+    }
+
+    [Fact]
     public void Subtitle_File_UsesExtensionCue()
     {
         var item = new CloudItemViewModel { Name = "a.txt", IsFolder = false };

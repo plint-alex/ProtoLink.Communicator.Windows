@@ -602,9 +602,14 @@ public partial class CloudViewModel : ViewModelBase
                 && QuickStoreLocalRoot.IsLocalBrowseId(item.Id))
                 presenceKind = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
             if (presenceKind == CloudInteractiveListing.CloudPresenceKind.Unknown
-                && (IsFolderSynced(item.Id) || CloudInteractiveListing.IsProvisionalLocalId(item.Id)))
+                && IsFolderSynced(item.Id))
                 presenceKind = CloudInteractiveListing.CloudPresenceKind.Both;
-            var underMap = _folderTreeUnderMap.Contains(item.Id)
+            // UAM1: provisional LocalOnly under map — never Info-default to Both.
+            if (presenceKind == CloudInteractiveListing.CloudPresenceKind.Unknown
+                && CloudInteractiveListing.IsProvisionalLocalId(item.Id))
+                presenceKind = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+            var underMap = item.UnderSyncMap
+                || _folderTreeUnderMap.Contains(item.Id)
                 || IsFolderSynced(item.Id)
                 || CloudInteractiveListing.IsProvisionalLocalId(item.Id);
             presence = CloudInteractiveListing.InfoPresenceLabel(presenceKind, underMap);
@@ -1807,6 +1812,7 @@ public partial class CloudViewModel : ViewModelBase
             foreach (var row in cloudRows)
             {
                 row.Presence = CloudInteractiveListing.CloudPresenceKind.Unknown;
+                row.UnderSyncMap = false;
                 row.IsLocalProvisional = false;
             }
             return cloudRows;
@@ -1840,6 +1846,7 @@ public partial class CloudViewModel : ViewModelBase
                     IsFolder = local.IsFolder,
                     UpdateTime = local.LastWriteUtc,
                     Presence = CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                    UnderSyncMap = true,
                     IsLocalProvisional = true,
                     LocalRelativePath = rel,
                     SyncPhase = CloudItemSyncStatus.PhasePendingMeta
@@ -1851,6 +1858,7 @@ public partial class CloudViewModel : ViewModelBase
                 continue;
 
             cloud.Presence = m.Presence;
+            cloud.UnderSyncMap = true;
             cloud.IsLocalProvisional = false;
             if (m.Presence == CloudInteractiveListing.CloudPresenceKind.Both
                 && string.IsNullOrEmpty(cloud.SyncPhase))
@@ -2030,6 +2038,7 @@ public partial class CloudViewModel : ViewModelBase
             existing.SubtitleOverride = want.SubtitleOverride;
             existing.TypeGlyphOverride = want.TypeGlyphOverride;
             existing.Presence = want.Presence;
+            existing.UnderSyncMap = want.UnderSyncMap;
             existing.IsLocalProvisional = want.IsLocalProvisional;
             existing.LocalRelativePath = want.LocalRelativePath;
             if (currentIndex != target)

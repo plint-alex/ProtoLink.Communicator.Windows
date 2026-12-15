@@ -1532,13 +1532,25 @@ public partial class CloudViewModel
             return;
         }
 
-        if (IsFolderSynced(id) || CloudInteractiveListing.IsProvisionalLocalId(id))
+        if (IsFolderSynced(id))
         {
             _folderTreeUnderMap.Add(id);
             if (!_folderTreePresence.ContainsKey(id)
                 || _folderTreePresence[id] == CloudInteractiveListing.CloudPresenceKind.Unknown)
             {
                 _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.Both;
+            }
+            return;
+        }
+
+        // UAM1: provisional LocalOnly under map — never default to Both (that killed tree bang).
+        if (CloudInteractiveListing.IsProvisionalLocalId(id))
+        {
+            _folderTreeUnderMap.Add(id);
+            if (!_folderTreePresence.ContainsKey(id)
+                || _folderTreePresence[id] == CloudInteractiveListing.CloudPresenceKind.Unknown)
+            {
+                _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
             }
             return;
         }

@@ -22,6 +22,7 @@ public class CloudItemViewModel : ViewModelBase
     private bool _canWriteShare;
     private CloudInteractiveListing.CloudPresenceKind _presence =
         CloudInteractiveListing.CloudPresenceKind.Unknown;
+    private bool _underSyncMap;
     private bool _isLocalProvisional;
     private string? _localRelativePath;
 
@@ -116,6 +117,26 @@ public class CloudItemViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// UAM1/FPI1: true when this contents row is under a SyncMapping / mapped union.
+    /// QSL1 unmapped Local roots stay false so bang does not fire (AT-UAM1-5).
+    /// </summary>
+    public bool UnderSyncMap
+    {
+        get => _underSyncMap;
+        set
+        {
+            if (_underSyncMap == value) return;
+            _underSyncMap = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ShowSyncBadge));
+            OnPropertyChanged(nameof(SyncBadgeText));
+            OnPropertyChanged(nameof(NeedsSyncAttention));
+            OnPropertyChanged(nameof(SyncBadgeAutomationName));
+            OnPropertyChanged(nameof(RowStatusToolTip));
+        }
+    }
+
     public string PresenceLabel => CloudInteractiveListing.PresenceLabel(Presence);
 
     public string PresenceGlyph => CloudInteractiveListing.PresenceGlyph(Presence);
@@ -146,16 +167,20 @@ public class CloudItemViewModel : ViewModelBase
 
     /// <summary>
     /// True when list should show presence and/or CMS1 unsynced affordance.
-    /// Presence glyphs stay visible for Cloud-only / Both under a map; LocalOnly uses UAM1 bang.
+    /// UAM1 bang for LocalOnly-under-map; CloudOnly/Both under a map keep presence/CMS1 cues.
+    /// QSL1 unmapped LocalOnly roots stay quiet (AT-UAM1-5).
     /// </summary>
     public bool ShowSyncBadge =>
         !IsVirtualEntry &&
-        (Presence != CloudInteractiveListing.CloudPresenceKind.Unknown
-         || CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase));
+        (NeedsSyncAttention
+         || Presence == CloudInteractiveListing.CloudPresenceKind.CloudOnly
+         || Presence == CloudInteractiveListing.CloudPresenceKind.Both
+         || (Presence == CloudInteractiveListing.CloudPresenceKind.Unknown
+             && CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase)));
 
-    /// <summary>UAM1: LocalOnly under map (CML1 Presence set) → Needs sync a11y.</summary>
+    /// <summary>UAM1: LocalOnly under SyncMapping / mapped subtree → Needs sync a11y.</summary>
     public bool NeedsSyncAttention =>
-        CloudInteractiveListing.NeedsSyncAttention(Presence, underSyncMap: true);
+        CloudInteractiveListing.NeedsSyncAttention(Presence, UnderSyncMap);
 
     public string SyncBadgeAutomationName =>
         NeedsSyncAttention
@@ -329,8 +354,8 @@ public class CloudItemViewModel : ViewModelBase
         get
         {
             if (!ShowSyncBadge) return string.Empty;
-            // UAM1: LocalOnly-under-map → attention bang (not lasting ⌂ four-state remint).
-            if (Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly)
+            // UAM1: LocalOnly-under-map only (gated by UnderSyncMap — AT-UAM1-5).
+            if (NeedsSyncAttention)
                 return CloudInteractiveListing.SyncAttentionGlyph;
             // CML1 CloudOnly presence; CMS1 phase glyph when Both+unsynced.
             if (Presence == CloudInteractiveListing.CloudPresenceKind.CloudOnly)

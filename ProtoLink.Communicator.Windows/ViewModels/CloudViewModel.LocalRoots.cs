@@ -277,7 +277,9 @@ public partial class CloudViewModel
                 TypeGlyphOverride = "📂",
                 SubtitleOverride = root,
                 UpdateTime = Directory.Exists(root) ? Directory.GetLastWriteTimeUtc(root) : DateTime.UtcNow,
-                Presence = CloudInteractiveListing.CloudPresenceKind.LocalOnly
+                // FPI2 LocalOnly chrome; UAM1 bang gated off (AT-UAM1-5 — not under SyncMapping).
+                Presence = CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                UnderSyncMap = false
             };
         }
     }
