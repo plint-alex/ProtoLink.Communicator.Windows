@@ -959,4 +959,55 @@ public class CloudFolderTreeTests
             CloudInteractiveListing.IsProvisionalLocalId);
         Assert.Same(prior, unchanged);
     }
+
+    [Fact]
+    public void MergePriorProvisionalLocalOnlyKids_Ftd1_SameLeafDifferentId_NoTwin()
+    {
+        var provisional = CloudInteractiveListing.ProvisionalLocalId("map/Agents");
+        var fromApi = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var prior = new[]
+        {
+            new CloudFolderTree.Node(provisional, "Agents"),
+            new CloudFolderTree.Node(fromApi, "User_Test_1")
+        };
+        // Soft Ready→Api refresh keeps Api leaf "Agents" while prior still has provisional twin.
+        var incoming = new[]
+        {
+            new CloudFolderTree.Node(fromApi, "User_Test_1"),
+            new CloudFolderTree.Node(Guid.Parse("11111111-2222-3333-4444-555555555555"), "Agents")
+        };
+
+        var merged = CloudFolderTree.MergePriorProvisionalLocalOnlyKids(
+            prior,
+            incoming,
+            CloudInteractiveListing.IsProvisionalLocalId);
+
+        Assert.Equal(2, merged.Count);
+        Assert.DoesNotContain(merged, n => n.Id == provisional);
+        Assert.Single(merged, n =>
+            string.Equals(n.Name, "Agents", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void MergePriorProvisionalLocalOnlyKids_Ftd1_DualProvisionalsSameLeaf_OneRow()
+    {
+        var a = CloudInteractiveListing.ProvisionalLocalId("map/Agents");
+        var b = CloudInteractiveListing.ProvisionalLocalId("other-prefix/Agents");
+        Assert.NotEqual(a, b);
+        var prior = new[]
+        {
+            new CloudFolderTree.Node(a, "Agents"),
+            new CloudFolderTree.Node(b, "Agents")
+        };
+        var incoming = Array.Empty<CloudFolderTree.Node>();
+
+        var merged = CloudFolderTree.MergePriorProvisionalLocalOnlyKids(
+            prior,
+            incoming,
+            CloudInteractiveListing.IsProvisionalLocalId);
+
+        Assert.Single(merged);
+        Assert.Equal("Agents", merged[0].Name);
+        Assert.Equal(a, merged[0].Id);
+    }
 }

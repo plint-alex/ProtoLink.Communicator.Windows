@@ -832,9 +832,51 @@ public static class CloudInteractiveListing
         string? LocalRelativePath);
 
     /// <summary>
+    /// FTD1: one cloud folder kid per leaf name (OrdinalIgnoreCase). Prefer non-provisional
+    /// Api Guid when provisional + Api share a leaf; first wins among same class.
+    /// </summary>
+    public static IReadOnlyList<(Guid Id, string Name)> DedupeCloudFolderKidsByLeafName(
+        IReadOnlyList<(Guid Id, string Name)> cloudFolderKids)
+    {
+        cloudFolderKids ??= Array.Empty<(Guid, string)>();
+        if (cloudFolderKids.Count <= 1)
+            return cloudFolderKids;
+
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var byLeaf = new Dictionary<string, (Guid Id, string Name)>(comparer);
+        foreach (var kid in cloudFolderKids)
+        {
+            var leaf = (kid.Name ?? "").Trim();
+            if (leaf.Length == 0) continue;
+            if (!byLeaf.TryGetValue(leaf, out var existing))
+            {
+                byLeaf[leaf] = (kid.Id, leaf);
+                continue;
+            }
+
+            // Prefer Api Guid over provisional twin for the same leaf.
+            if (IsProvisionalLocalId(existing.Id) && !IsProvisionalLocalId(kid.Id))
+                byLeaf[leaf] = (kid.Id, leaf);
+        }
+
+        // Preserve first-seen leaf order from input.
+        var result = new List<(Guid Id, string Name)>(byLeaf.Count);
+        var emitted = new HashSet<string>(comparer);
+        foreach (var kid in cloudFolderKids)
+        {
+            var leaf = (kid.Name ?? "").Trim();
+            if (leaf.Length == 0 || !emitted.Add(leaf)) continue;
+            result.Add(byLeaf[leaf]);
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// CTV1: union GetEntities folder kids with local-disk <em>folders</em> under a mapping.
     /// Local-only → provisional UI Guid by relative path (same CML1 marker). Unmapped callers
     /// must skip this helper (E8 / Unknown). File local kids are ignored (tree is folders-only).
+    /// FTD1: cloud kids are leaf-name deduped (prefer Api over provisional) before union.
     /// </summary>
     public static IReadOnlyList<FolderTreeUnionRow> MergeMappedLocalFolderTreeKids(
         IReadOnlyList<(Guid Id, string Name)> cloudFolderKids,
@@ -844,11 +886,12 @@ public static class CloudInteractiveListing
         cloudFolderKids ??= Array.Empty<(Guid, string)>();
         localChildren ??= Array.Empty<LocalDiskChild>();
         var folderLocals = localChildren.Where(c => c.IsFolder).ToList();
-        if (cloudFolderKids.Count == 0 && folderLocals.Count == 0)
+        var dedupedCloud = DedupeCloudFolderKidsByLeafName(cloudFolderKids);
+        if (dedupedCloud.Count == 0 && folderLocals.Count == 0)
             return Array.Empty<FolderTreeUnionRow>();
 
         var matches = MergeMappedLocalUnion(
-            cloudFolderKids,
+            dedupedCloud,
             nameOf: r => r.Name,
             isFolderOf: _ => true,
             folderLocals);

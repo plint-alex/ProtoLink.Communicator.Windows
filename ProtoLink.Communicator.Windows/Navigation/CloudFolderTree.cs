@@ -479,6 +479,8 @@ public static class CloudFolderTree
     /// MLC1 Soft Ready honesty: PreferIncoming drops prior provisional LocalOnly kids when
     /// Api/Soft Ready incoming is non-empty — reattach provisional ids still missing from
     /// incoming (disk union also re-adds them; this covers missing LocalPath soft-fail).
+    /// FTD1: also skip reattach when incoming already has the same leaf name (or another
+    /// provisional with that name) — Guid-only keep-prior double-painted LocalOnly+cloud twins.
     /// </summary>
     public static IReadOnlyList<Node> MergePriorProvisionalLocalOnlyKids(
         IReadOnlyList<Node>? priorKids,
@@ -489,16 +491,25 @@ public static class CloudFolderTree
         if (priorKids == null || priorKids.Count == 0 || isProvisionalLocalId == null)
             return incoming;
 
-        var seen = new HashSet<Guid>();
+        var seenIds = new HashSet<Guid>();
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var n in incoming)
-            seen.Add(n.Id);
+        {
+            seenIds.Add(n.Id);
+            var leaf = (n.Name ?? "").Trim();
+            if (leaf.Length > 0)
+                seenNames.Add(leaf);
+        }
 
         List<Node>? extra = null;
         foreach (var n in priorKids)
         {
             if (n.Id == Guid.Empty || IsStartupLoadingPlaceholder(n.Id)) continue;
             if (!isProvisionalLocalId(n.Id)) continue;
-            if (!seen.Add(n.Id)) continue;
+            if (!seenIds.Add(n.Id)) continue;
+            var leaf = (n.Name ?? "").Trim();
+            // FTD1: same leaf under parent already present (Api/Both/other provisional) → no twin.
+            if (leaf.Length > 0 && !seenNames.Add(leaf)) continue;
             extra ??= new List<Node>();
             extra.Add(n);
         }

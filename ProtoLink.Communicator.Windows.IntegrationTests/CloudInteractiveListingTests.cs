@@ -531,6 +531,66 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
+    public void DedupeCloudFolderKidsByLeafName_Ftd1_PrefersApiOverProvisional()
+    {
+        var provisional = CloudInteractiveListing.ProvisionalLocalId("map/Agents");
+        var apiId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var deduped = CloudInteractiveListing.DedupeCloudFolderKidsByLeafName(new[]
+        {
+            (provisional, "Agents"),
+            (apiId, "agents"),
+            (Guid.Parse("11111111-2222-3333-4444-555555555555"), "Other")
+        });
+
+        Assert.Equal(2, deduped.Count);
+        Assert.Equal(apiId, Assert.Single(deduped, k =>
+            string.Equals(k.Name, "Agents", StringComparison.OrdinalIgnoreCase)).Id);
+        Assert.DoesNotContain(deduped, k => k.Id == provisional);
+    }
+
+    [Fact]
+    public void MergeMappedLocalFolderTreeKids_Ftd1_ProvisionalPlusApiSameLeaf_OneRow()
+    {
+        var provisional = CloudInteractiveListing.ProvisionalLocalId("map/Agents");
+        var apiId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var cloud = new[]
+        {
+            (provisional, "Agents"),
+            (apiId, "Agents")
+        };
+        var local = new[]
+        {
+            new CloudInteractiveListing.LocalDiskChild("Agents", true, DateTime.UtcNow)
+        };
+
+        var merged = CloudInteractiveListing.MergeMappedLocalFolderTreeKids(
+            cloud, local, mapRelPrefix: "map");
+
+        Assert.Single(merged);
+        Assert.Equal(apiId, merged[0].Id);
+        Assert.Equal("Agents", merged[0].Name);
+        Assert.Equal(CloudInteractiveListing.CloudPresenceKind.Both, merged[0].Presence);
+    }
+
+    [Fact]
+    public void MergeMappedLocalFolderTreeKids_Ftd1_LocalOnlyStillOnce()
+    {
+        var cloud = Array.Empty<(Guid, string)>();
+        var local = new[]
+        {
+            new CloudInteractiveListing.LocalDiskChild("UnsyncedNest", true, DateTime.UtcNow)
+        };
+
+        var merged = CloudInteractiveListing.MergeMappedLocalFolderTreeKids(
+            cloud, local, mapRelPrefix: "User_Test_1");
+
+        var row = Assert.Single(merged);
+        Assert.Equal("UnsyncedNest", row.Name);
+        Assert.Equal(CloudInteractiveListing.CloudPresenceKind.LocalOnly, row.Presence);
+        Assert.True(CloudInteractiveListing.IsProvisionalLocalId(row.Id));
+    }
+
+    [Fact]
     public void TryListLocalChildren_MissingPath_SoftFailsEmpty()
     {
         var kids = CloudInteractiveListing.TryListLocalChildren(
