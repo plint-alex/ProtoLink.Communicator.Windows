@@ -466,6 +466,53 @@ public static class CloudFolderTree
     }
 
     /// <summary>
+    /// MLC1: global folder cap must not blank a mapped under-map expand while disk may still
+    /// have kids. Unmapped / non-under-map parents may still early-empty at the cap.
+    /// </summary>
+    public static bool ShouldBlankExpandForFolderCap(
+        int folderCount,
+        int maxFolders,
+        bool parentUnderMap) =>
+        folderCount >= maxFolders && !parentUnderMap;
+
+    /// <summary>
+    /// MLC1 Soft Ready honesty: PreferIncoming drops prior provisional LocalOnly kids when
+    /// Api/Soft Ready incoming is non-empty — reattach provisional ids still missing from
+    /// incoming (disk union also re-adds them; this covers missing LocalPath soft-fail).
+    /// </summary>
+    public static IReadOnlyList<Node> MergePriorProvisionalLocalOnlyKids(
+        IReadOnlyList<Node>? priorKids,
+        IReadOnlyList<Node>? incomingKids,
+        Func<Guid, bool> isProvisionalLocalId)
+    {
+        var incoming = incomingKids ?? Array.Empty<Node>();
+        if (priorKids == null || priorKids.Count == 0 || isProvisionalLocalId == null)
+            return incoming;
+
+        var seen = new HashSet<Guid>();
+        foreach (var n in incoming)
+            seen.Add(n.Id);
+
+        List<Node>? extra = null;
+        foreach (var n in priorKids)
+        {
+            if (n.Id == Guid.Empty || IsStartupLoadingPlaceholder(n.Id)) continue;
+            if (!isProvisionalLocalId(n.Id)) continue;
+            if (!seen.Add(n.Id)) continue;
+            extra ??= new List<Node>();
+            extra.Add(n);
+        }
+
+        if (extra == null || extra.Count == 0)
+            return incoming;
+
+        var merged = new List<Node>(incoming.Count + extra.Count);
+        merged.AddRange(incoming);
+        merged.AddRange(extra.OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase));
+        return merged;
+    }
+
+    /// <summary>
     /// Union a refresh baseline with expands committed while refresh awaited (lazy Toggle race).
     /// Same-root mid-session must not drop live expands that landed after the baseline snapshot.
     /// </summary>

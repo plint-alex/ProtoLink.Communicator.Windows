@@ -1805,24 +1805,66 @@ public partial class CloudViewModel : ViewModelBase
 
         var breadcrumb = BreadcrumbPath.ToList();
         var mappings = SyncMappings.ToList();
+        CloudSyncMapping? rootMapping;
+        string localDirectory;
         if (!CloudMappingMirrorPaths.TryGetSyncedMirror(
-                folderId, breadcrumb, mappings, out var rootMapping, out var localDirectory))
+                folderId, breadcrumb, mappings, out rootMapping, out localDirectory))
         {
-            // Clear presence when not under a map (E8 / unmapped).
-            foreach (var row in cloudRows)
+            // MLC1: tree-stamped mirror when breadcrumb lacks map ancestry (deep expand / provisional).
+            if (_folderTreeLocalDirectory.TryGetValue(folderId, out var cachedDir)
+                && !string.IsNullOrWhiteSpace(cachedDir)
+                && (IsFolderTreeParentUnderMap(folderId)
+                    || CloudInteractiveListing.IsProvisionalLocalId(folderId)
+                    || IsFolderSynced(folderId)))
             {
-                row.Presence = CloudInteractiveListing.CloudPresenceKind.Unknown;
-                row.UnderSyncMap = false;
-                row.IsLocalProvisional = false;
+                localDirectory = cachedDir;
+                rootMapping = mappings.FirstOrDefault(
+                    m => m.CloudFolderId == folderId && !string.IsNullOrWhiteSpace(m.LocalPath));
+                if (rootMapping == null)
+                {
+                    rootMapping = mappings.FirstOrDefault(m =>
+                        !string.IsNullOrWhiteSpace(m.LocalPath)
+                        && localDirectory.StartsWith(
+                            m.LocalPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                                + Path.DirectorySeparatorChar,
+                            StringComparison.OrdinalIgnoreCase));
+                }
+
+                rootMapping ??= mappings.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.LocalPath));
+                if (rootMapping == null)
+                {
+                    foreach (var row in cloudRows)
+                    {
+                        row.Presence = CloudInteractiveListing.CloudPresenceKind.Unknown;
+                        row.UnderSyncMap = false;
+                        row.IsLocalProvisional = false;
+                    }
+
+                    return cloudRows;
+                }
             }
-            return cloudRows;
+            else
+            {
+                // Clear presence when not under a map (E8 / unmapped).
+                foreach (var row in cloudRows)
+                {
+                    row.Presence = CloudInteractiveListing.CloudPresenceKind.Unknown;
+                    row.UnderSyncMap = false;
+                    row.IsLocalProvisional = false;
+                }
+
+                return cloudRows;
+            }
         }
 
         var localKids = CloudInteractiveListing.TryListLocalChildren(localDirectory);
         if (localKids.Count == 0 && cloudRows.Count == 0)
             return cloudRows;
 
-        var mapRelPrefix = BuildRelativePathUnderMap(folderId, breadcrumb, rootMapping);
+        // Prefer tree-stamped map-relative prefix for deep / provisional parents (breadcrumb may lag).
+        var mapRelPrefix = BuildFolderTreeMapRelPrefix(folderId);
+        if (string.IsNullOrEmpty(mapRelPrefix))
+            mapRelPrefix = BuildRelativePathUnderMap(folderId, breadcrumb, rootMapping);
         var matches = CloudInteractiveListing.MergeMappedLocalUnion(
             cloudRows,
             nameOf: r => r.Name,

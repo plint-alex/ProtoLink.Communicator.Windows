@@ -779,7 +779,11 @@ public partial class CloudViewModel
     {
         if (CloudFolderTree.IsStartupLoadingPlaceholder(parentId)) return;
         if (_folderTreeLoaded.Contains(parentId)) return;
-        if (_folderTreeFolderCount >= CloudFolderTree.DefaultMaxFolders)
+        // MLC1: do not blank under-map expands solely for DefaultMaxFolders while disk may have kids.
+        if (CloudFolderTree.ShouldBlankExpandForFolderCap(
+                _folderTreeFolderCount,
+                CloudFolderTree.DefaultMaxFolders,
+                IsFolderTreeParentUnderMap(parentId)))
         {
             _folderTreeChildren[parentId] = Array.Empty<CloudFolderTree.Node>();
             _folderTreeLoaded.Add(parentId);
@@ -898,8 +902,11 @@ public partial class CloudViewModel
             }
         }
 
+        // MLC1: under-map soft-truncate exempt — still merge full cloud∪local kids; cap blanks only
+        // non-under-map expands (ShouldBlankExpandForFolderCap).
         if (folderKids.Count > 0
-            && _folderTreeFolderCount + folderKids.Count > CloudFolderTree.DefaultMaxFolders)
+            && _folderTreeFolderCount + folderKids.Count > CloudFolderTree.DefaultMaxFolders
+            && !IsFolderTreeParentUnderMap(parentId))
         {
             folderKids = folderKids
                 .Take(Math.Max(0, CloudFolderTree.DefaultMaxFolders - _folderTreeFolderCount))
@@ -908,8 +915,17 @@ public partial class CloudViewModel
 
         // CTD1: empty GetEntities mid Soft Ready/Sync must not blank E9g → collapse Folders panel.
         folderKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, folderKids);
+        // MLC1 Soft Ready honesty: non-empty Api must not drop prior provisional LocalOnly under-map kids.
+        if (IsFolderTreeParentUnderMap(parentId))
+        {
+            folderKids = CloudFolderTree.MergePriorProvisionalLocalOnlyKids(
+                priorKids,
+                folderKids,
+                CloudInteractiveListing.IsProvisionalLocalId);
+        }
 
-        // CTV1: under a mapping, union local-disk folders + presence (reuse CML1 MergeMappedLocalUnion).
+        // CTV1/MLC1: under a mapping, union local-disk folders + presence (reuse CML1 MergeMappedLocalUnion).
+        // Runs even when cloud kids were soft-truncated at DefaultMaxFolders.
         folderKids = ApplyMappedLocalUnionToFolderTreeKids(parentId, folderKids, cloudLeafNames);
 
         _folderTreeFolderCount += folderKids.Count(

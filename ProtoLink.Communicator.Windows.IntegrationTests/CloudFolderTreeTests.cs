@@ -916,4 +916,47 @@ public class CloudFolderTreeTests
             Array.Empty<CloudFolderTree.Node>());
         Assert.Empty(next);
     }
+
+    [Fact]
+    public void ShouldBlankExpandForFolderCap_Mlc1_UnderMapNeverBlanks()
+    {
+        Assert.True(CloudFolderTree.ShouldBlankExpandForFolderCap(
+            folderCount: CloudFolderTree.DefaultMaxFolders,
+            maxFolders: CloudFolderTree.DefaultMaxFolders,
+            parentUnderMap: false));
+        Assert.False(CloudFolderTree.ShouldBlankExpandForFolderCap(
+            folderCount: CloudFolderTree.DefaultMaxFolders,
+            maxFolders: CloudFolderTree.DefaultMaxFolders,
+            parentUnderMap: true));
+        Assert.False(CloudFolderTree.ShouldBlankExpandForFolderCap(
+            folderCount: 0,
+            maxFolders: CloudFolderTree.DefaultMaxFolders,
+            parentUnderMap: false));
+    }
+
+    [Fact]
+    public void MergePriorProvisionalLocalOnlyKids_Mlc1_ReattachesMissingProvisional()
+    {
+        var provisional = CloudInteractiveListing.ProvisionalLocalId("roles/frontend-developer");
+        var fromApi = Guid.NewGuid();
+        var prior = new[]
+        {
+            new CloudFolderTree.Node(provisional, "frontend-developer"),
+            new CloudFolderTree.Node(fromApi, "User_Test_1")
+        };
+        var incoming = new[] { new CloudFolderTree.Node(fromApi, "User_Test_1") };
+        var merged = CloudFolderTree.MergePriorProvisionalLocalOnlyKids(
+            prior,
+            incoming,
+            CloudInteractiveListing.IsProvisionalLocalId);
+        Assert.Equal(2, merged.Count);
+        Assert.Contains(merged, n => n.Id == provisional && n.Name == "frontend-developer");
+        Assert.Contains(merged, n => n.Id == fromApi);
+
+        var unchanged = CloudFolderTree.MergePriorProvisionalLocalOnlyKids(
+            prior,
+            prior,
+            CloudInteractiveListing.IsProvisionalLocalId);
+        Assert.Same(prior, unchanged);
+    }
 }
