@@ -822,4 +822,71 @@ public class CloudInteractiveListingTests
             CloudInteractiveListing.InfoPresenceLabel(
                 CloudInteractiveListing.CloudPresenceKind.Both, underSyncMap: true));
     }
+
+    [Fact]
+    public void NeedsSyncAttention_Uam1_LocalOnlyUnderMapOnly()
+    {
+        Assert.True(CloudInteractiveListing.NeedsSyncAttention(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: true));
+        Assert.False(CloudInteractiveListing.NeedsSyncAttention(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: false));
+        Assert.False(CloudInteractiveListing.NeedsSyncAttention(
+            CloudInteractiveListing.CloudPresenceKind.CloudOnly, underSyncMap: true));
+        Assert.False(CloudInteractiveListing.NeedsSyncAttention(
+            CloudInteractiveListing.CloudPresenceKind.Both, underSyncMap: true));
+        Assert.False(CloudInteractiveListing.NeedsSyncAttention(
+            CloudInteractiveListing.CloudPresenceKind.Unknown, underSyncMap: true));
+
+        Assert.Equal("!", CloudInteractiveListing.SyncAttentionGlyph);
+        Assert.Equal("Needs sync", CloudInteractiveListing.SyncAttentionAutomationName);
+        Assert.Contains("missing from cloud", CloudInteractiveListing.SyncAttentionToolTip,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void HasLocalOnlyFileDebt_Uam1_IgnoresFoldersAndMatchedFiles()
+    {
+        var locals = new[]
+        {
+            new CloudInteractiveListing.LocalDiskChild("notes", IsFolder: true, DateTime.UtcNow),
+            new CloudInteractiveListing.LocalDiskChild("a.txt", IsFolder: false, DateTime.UtcNow),
+            new CloudInteractiveListing.LocalDiskChild("b.txt", IsFolder: false, DateTime.UtcNow)
+        };
+        Assert.False(CloudInteractiveListing.HasLocalOnlyFileDebt(
+            locals, new[] { "a.txt", "b.txt", "notes" }));
+        Assert.True(CloudInteractiveListing.HasLocalOnlyFileDebt(
+            locals, new[] { "a.txt", "notes" }));
+        Assert.False(CloudInteractiveListing.HasLocalOnlyFileDebt(
+            Array.Empty<CloudInteractiveListing.LocalDiskChild>(), new[] { "a.txt" }));
+        // Folder-only local kids are not file-debt.
+        Assert.False(CloudInteractiveListing.HasLocalOnlyFileDebt(
+            new[] { new CloudInteractiveListing.LocalDiskChild("kid", true, DateTime.UtcNow) },
+            cloudLeafNames: null));
+    }
+
+    [Fact]
+    public void ApplySyncAttentionRollup_Uam1_FileDebtAndAncestorOr()
+    {
+        // Parent Mapped (no self LocalOnly) + kid LocalOnly → parent bang via rollup.
+        var depths = new[] { 0, 1, 1 };
+        var self = new[] { false, true, false };
+        var rolled = CloudInteractiveListing.ApplySyncAttentionRollup(depths, self);
+        Assert.True(rolled[0]);
+        Assert.True(rolled[1]);
+        Assert.False(rolled[2]);
+
+        // File-debt on parent only (no LocalOnly folder kids) → parent bang, kids clear.
+        var fileDebtOnly = CloudInteractiveListing.ApplySyncAttentionRollup(
+            depths, new[] { true, false, false });
+        Assert.True(fileDebtOnly[0]);
+        Assert.False(fileDebtOnly[1]);
+        Assert.False(fileDebtOnly[2]);
+
+        // Unmapped Local root with Local kids — no attention when self all false.
+        var none = CloudInteractiveListing.ApplySyncAttentionRollup(
+            depths, new[] { false, false, false });
+        Assert.False(none[0]);
+        Assert.False(none[1]);
+        Assert.False(none[2]);
+    }
 }

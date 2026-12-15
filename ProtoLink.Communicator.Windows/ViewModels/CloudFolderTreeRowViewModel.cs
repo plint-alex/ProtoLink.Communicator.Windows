@@ -18,6 +18,7 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
     private CloudInteractiveListing.FolderTreeChromeKind? _chromeRollup;
     private CloudInteractiveListing.FolderContentKind _folderContentKind =
         CloudInteractiveListing.FolderContentKind.Plain;
+    private bool _showSyncAttention;
 
     public Guid Id
     {
@@ -176,6 +177,28 @@ public sealed class CloudFolderTreeRowViewModel : ViewModelBase
 
     /// <summary>Tooltip mirrors a11y (content · status).</summary>
     public string FolderTreeIconToolTip => FolderTreeIconAutomationName;
+
+    /// <summary>
+    /// UAM1: trailing bang when self LocalOnly-under-map, file-debt, or rolled descendant debt.
+    /// Not an FPI1/RSI1 four-state mark column.
+    /// </summary>
+    public bool ShowSyncAttention
+    {
+        get => _showSyncAttention;
+        set
+        {
+            if (_showSyncAttention == value) return;
+            _showSyncAttention = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string SyncAttentionGlyph => CloudInteractiveListing.SyncAttentionGlyph;
+
+    public string SyncAttentionToolTip => CloudInteractiveListing.SyncAttentionToolTip;
+
+    public string SyncAttentionAutomationName =>
+        CloudInteractiveListing.SyncAttentionAutomationName;
 
     private void NotifyFolderTreeChromeChanged()
     {

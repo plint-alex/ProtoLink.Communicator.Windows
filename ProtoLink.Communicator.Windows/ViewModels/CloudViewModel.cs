@@ -1861,6 +1861,8 @@ public partial class CloudViewModel : ViewModelBase
             result.Add(cloud);
         }
 
+        // UAM1/CTV1: feed contents presence + LocalOnly file-debt into Folders-tree caches.
+        StampFolderTreePresenceFromListingItems(result, folderId);
         return result;
     }
 

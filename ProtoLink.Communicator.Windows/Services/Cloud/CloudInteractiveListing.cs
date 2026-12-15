@@ -315,6 +315,91 @@ public static class CloudInteractiveListing
     }
 
     /// <summary>
+    /// UAM1: LocalOnly under a SyncMapping / mapped subtree = must sync (upload debt).
+    /// Distinct from FPI1 MappedNotSynced chrome (which also covers CloudOnly download pending).
+    /// </summary>
+    public static bool NeedsSyncAttention(CloudPresenceKind presence, bool underSyncMap) =>
+        underSyncMap && presence == CloudPresenceKind.LocalOnly;
+
+    /// <summary>UAM1 trailing attention glyph (tree + contents).</summary>
+    public const string SyncAttentionGlyph = "!";
+
+    /// <summary>UAM1 AutomationName / contentDescription.</summary>
+    public const string SyncAttentionAutomationName = "Needs sync";
+
+    /// <summary>UAM1 tooltip / a11y long form.</summary>
+    public const string SyncAttentionToolTip =
+        "Not synced — on disk, missing from cloud";
+
+    /// <summary>
+    /// UAM1: true when any local-disk <em>file</em> has no cloud leaf match (LocalOnly file debt).
+    /// Folders ignored — SNL1/FPI1 chrome covers folder kids. NFR-SYNC-1 soft empty → false.
+    /// </summary>
+    public static bool HasLocalOnlyFileDebt(
+        IReadOnlyList<LocalDiskChild> localChildren,
+        IEnumerable<string>? cloudLeafNames)
+    {
+        if (localChildren == null || localChildren.Count == 0)
+            return false;
+
+        var cloud = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (cloudLeafNames != null)
+        {
+            foreach (var name in cloudLeafNames)
+            {
+                var leaf = (name ?? "").Trim();
+                if (leaf.Length > 0)
+                    cloud.Add(leaf);
+            }
+        }
+
+        foreach (var local in localChildren)
+        {
+            if (local.IsFolder) continue;
+            if (string.IsNullOrWhiteSpace(local.LeafName)) continue;
+            if (!cloud.Contains(local.LeafName))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// UAM1: bottom-up OR of self attention (incl. file-debt) onto ancestors (immediate kids = depth+1).
+    /// </summary>
+    public static bool[] ApplySyncAttentionRollup(
+        IReadOnlyList<int> depths,
+        IReadOnlyList<bool> selfAttention)
+    {
+        ArgumentNullException.ThrowIfNull(depths);
+        ArgumentNullException.ThrowIfNull(selfAttention);
+        if (depths.Count != selfAttention.Count)
+            throw new ArgumentException("depths and selfAttention length mismatch.");
+
+        var result = new bool[selfAttention.Count];
+        for (var i = 0; i < selfAttention.Count; i++)
+            result[i] = selfAttention[i];
+
+        for (var i = result.Length - 1; i >= 0; i--)
+        {
+            if (result[i]) continue;
+            var d = depths[i];
+            for (var j = i + 1; j < result.Length; j++)
+            {
+                if (depths[j] <= d)
+                    break;
+                if (depths[j] == d + 1 && result[j])
+                {
+                    result[i] = true;
+                    break;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// SNL1: Mapped parent with any not-synced child (Local / MappedNotSynced / Cloud)
     /// paints MappedNotSynced. Other parent kinds unchanged (QSL1 Local stays Local).
     /// </summary>

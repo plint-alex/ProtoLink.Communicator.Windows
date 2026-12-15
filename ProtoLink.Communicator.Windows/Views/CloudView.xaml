@@ -101,6 +101,14 @@
                                                            VerticalAlignment="Center"
                                                            ToolTip="{Binding FolderTreeIconToolTip}"
                                                            AutomationProperties.Name="{Binding FolderTreeIconAutomationName}"/>
+                                                <!-- UAM1: trailing bang for LocalOnly-under-map / file-debt rollup (not RSI1 marks). -->
+                                                <TextBlock DockPanel.Dock="Right"
+                                                           Text="{Binding SyncAttentionGlyph}" FontSize="12" FontWeight="SemiBold"
+                                                           Margin="4,0,0,0" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource ForegroundMutedBrush}"
+                                                           ToolTip="{Binding SyncAttentionToolTip}"
+                                                           AutomationProperties.Name="{Binding SyncAttentionAutomationName}"
+                                                           Visibility="{Binding ShowSyncAttention, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 <TextBlock Text="{Binding Name}" FontSize="13"
                                                            TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center"
@@ -260,6 +268,7 @@
                                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                                Foreground="{DynamicResource ForegroundMutedBrush}"
                                                ToolTip="{Binding RowStatusToolTip}"
+                                               AutomationProperties.Name="{Binding SyncBadgeAutomationName}"
                                                Visibility="{Binding ShowSyncBadge, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                 </Grid>
                             </DataTemplate>

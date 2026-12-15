@@ -109,6 +109,8 @@ public class CloudItemViewModel : ViewModelBase
             OnPropertyChanged(nameof(PresenceGlyph));
             OnPropertyChanged(nameof(ShowSyncBadge));
             OnPropertyChanged(nameof(SyncBadgeText));
+            OnPropertyChanged(nameof(NeedsSyncAttention));
+            OnPropertyChanged(nameof(SyncBadgeAutomationName));
             OnPropertyChanged(nameof(RowStatusToolTip));
             OnPropertyChanged(nameof(SubtitleText));
         }
@@ -144,18 +146,29 @@ public class CloudItemViewModel : ViewModelBase
 
     /// <summary>
     /// True when list should show presence and/or CMS1 unsynced affordance.
-    /// Presence glyphs stay visible for Local-only / Cloud-only / Both under a map.
+    /// Presence glyphs stay visible for Cloud-only / Both under a map; LocalOnly uses UAM1 bang.
     /// </summary>
     public bool ShowSyncBadge =>
         !IsVirtualEntry &&
         (Presence != CloudInteractiveListing.CloudPresenceKind.Unknown
          || CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase));
 
-    /// <summary>Tooltip: presence then CMS1 phase when relevant.</summary>
+    /// <summary>UAM1: LocalOnly under map (CML1 Presence set) → Needs sync a11y.</summary>
+    public bool NeedsSyncAttention =>
+        CloudInteractiveListing.NeedsSyncAttention(Presence, underSyncMap: true);
+
+    public string SyncBadgeAutomationName =>
+        NeedsSyncAttention
+            ? CloudInteractiveListing.SyncAttentionAutomationName
+            : RowStatusToolTip;
+
+    /// <summary>Tooltip: UAM1 attention, else presence then CMS1 phase when relevant.</summary>
     public string RowStatusToolTip
     {
         get
         {
+            if (NeedsSyncAttention)
+                return CloudInteractiveListing.SyncAttentionToolTip;
             var presence = PresenceLabel;
             if (string.IsNullOrEmpty(presence))
                 return SyncStatusLabel;
@@ -316,9 +329,11 @@ public class CloudItemViewModel : ViewModelBase
         get
         {
             if (!ShowSyncBadge) return string.Empty;
-            // CML1 presence first for local/cloud-only delta; CMS1 phase glyph when Both+unsynced.
-            if (Presence is CloudInteractiveListing.CloudPresenceKind.LocalOnly
-                or CloudInteractiveListing.CloudPresenceKind.CloudOnly)
+            // UAM1: LocalOnly-under-map → attention bang (not lasting ⌂ four-state remint).
+            if (Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly)
+                return CloudInteractiveListing.SyncAttentionGlyph;
+            // CML1 CloudOnly presence; CMS1 phase glyph when Both+unsynced.
+            if (Presence == CloudInteractiveListing.CloudPresenceKind.CloudOnly)
                 return PresenceGlyph;
             if (Presence == CloudInteractiveListing.CloudPresenceKind.Both)
             {

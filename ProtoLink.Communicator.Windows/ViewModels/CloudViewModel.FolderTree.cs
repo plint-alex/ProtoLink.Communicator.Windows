@@ -21,6 +21,8 @@ public partial class CloudViewModel
     private readonly Dictionary<Guid, CloudInteractiveListing.CloudPresenceKind> _folderTreePresence = new();
     /// <summary>FPI1: tree ids that sit under a SyncMapping (mapped chrome vs plain Local/Cloud).</summary>
     private readonly HashSet<Guid> _folderTreeUnderMap = new();
+    /// <summary>UAM1: mapped folders with one or more LocalOnly-under-map files (file-debt).</summary>
+    private readonly HashSet<Guid> _folderTreeFileDebt = new();
     /// <summary>CTV1: known local mirror directory for a tree folder id (mapped / provisional).</summary>
     private readonly Dictionary<Guid, string> _folderTreeLocalDirectory = new();
     /// <summary>CTV1: relative path under map root for provisional local-only tree ids.</summary>
@@ -509,6 +511,7 @@ public partial class CloudViewModel
     /// CTV1: copy CML1 presence / provisional local paths from contents rows into tree caches
     /// so Soft Ready seed shows Local-only folders with reason before Ensure* reloads.
     /// SNL1: when listing parent is under a SyncMapping, stamp kids UnderSyncMap (never Local).
+    /// UAM1: stamp parent file-debt from LocalOnly files in the listing.
     /// </summary>
     private void StampFolderTreePresenceFromListingItems(
         IReadOnlyList<CloudItemViewModel> items,
@@ -538,6 +541,48 @@ public partial class CloudViewModel
                 _folderTreeLocalRelPath[item.Id] = item.LocalRelativePath!;
             }
         }
+
+        if (listingParentId is { } parentId)
+            StampFolderTreeFileDebtFromListing(parentId, items);
+    }
+
+    /// <summary>UAM1: parent has LocalOnly-under-map files in the current contents listing.</summary>
+    private void StampFolderTreeFileDebtFromListing(
+        Guid parentId,
+        IReadOnlyList<CloudItemViewModel> items)
+    {
+        if (parentId == Guid.Empty || !IsFolderTreeParentUnderMap(parentId))
+        {
+            _folderTreeFileDebt.Remove(parentId);
+            return;
+        }
+
+        var hasFileDebt = items.Any(i =>
+            !i.IsVirtualEntry
+            && !i.IsFolder
+            && i.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly);
+        if (hasFileDebt)
+            _folderTreeFileDebt.Add(parentId);
+        else
+            _folderTreeFileDebt.Remove(parentId);
+    }
+
+    /// <summary>UAM1: compare local files vs cloud leaf names under a mapped parent.</summary>
+    private void StampFolderTreeFileDebt(
+        Guid parentId,
+        IReadOnlyList<CloudInteractiveListing.LocalDiskChild> localKids,
+        IEnumerable<string>? cloudLeafNames)
+    {
+        if (parentId == Guid.Empty || !IsFolderTreeParentUnderMap(parentId))
+        {
+            _folderTreeFileDebt.Remove(parentId);
+            return;
+        }
+
+        if (CloudInteractiveListing.HasLocalOnlyFileDebt(localKids, cloudLeafNames))
+            _folderTreeFileDebt.Add(parentId);
+        else
+            _folderTreeFileDebt.Remove(parentId);
     }
 
     private IReadOnlyList<CloudFolderTree.Node> CollectLocalFolderTreeSeedItems(
@@ -655,6 +700,7 @@ public partial class CloudViewModel
             _folderTreeNames.ToDictionary(kv => kv.Key, kv => kv.Value),
             _folderTreePresence.ToDictionary(kv => kv.Key, kv => kv.Value),
             new HashSet<Guid>(_folderTreeUnderMap),
+            new HashSet<Guid>(_folderTreeFileDebt),
             _folderTreeLocalDirectory.ToDictionary(kv => kv.Key, kv => kv.Value),
             _folderTreeLocalRelPath.ToDictionary(kv => kv.Key, kv => kv.Value),
             new HashSet<Guid>(_folderTreeExpanded),
@@ -676,6 +722,9 @@ public partial class CloudViewModel
         _folderTreeUnderMap.Clear();
         foreach (var id in snap.UnderMap)
             _folderTreeUnderMap.Add(id);
+        _folderTreeFileDebt.Clear();
+        foreach (var id in snap.FileDebt)
+            _folderTreeFileDebt.Add(id);
         _folderTreeLocalDirectory.Clear();
         foreach (var kv in snap.LocalDirectory)
             _folderTreeLocalDirectory[kv.Key] = kv.Value;
@@ -699,6 +748,7 @@ public partial class CloudViewModel
         Dictionary<Guid, string> Names,
         Dictionary<Guid, CloudInteractiveListing.CloudPresenceKind> Presence,
         HashSet<Guid> UnderMap,
+        HashSet<Guid> FileDebt,
         Dictionary<Guid, string> LocalDirectory,
         Dictionary<Guid, string> LocalRelPath,
         HashSet<Guid> Expanded,
@@ -807,9 +857,16 @@ public partial class CloudViewModel
             maxPages: CloudApiService.InteractiveListingMaxPages,
             pageSize: CloudApiService.InteractiveListingPageSize);
 
+        var entities = (list ?? new List<GetEntitiesResult>())
+            .Where(x => !_deletedRemoteIds.Contains(x.Id))
+            .ToList();
+        // UAM1: all cloud leaf names (files + folders) for LocalOnly file-debt under maps.
+        var cloudLeafNames = entities
+            .Select(x => CloudInteractiveListing.ResolveRowName(x, ResolveListingMetaName))
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToList();
         var canonicalKids = new List<CloudFolderTree.Node>();
-        foreach (var e in (list ?? new List<GetEntitiesResult>())
-                 .Where(x => !_deletedRemoteIds.Contains(x.Id))
+        foreach (var e in entities
                  .Where(x => CloudFolderTree.IsFolderTreeEntity(x.TypeEntityId, x.Code))
                  .OrderBy(x => CloudInteractiveListing.ResolveRowName(x, ResolveListingMetaName),
                      StringComparer.OrdinalIgnoreCase))
@@ -853,7 +910,7 @@ public partial class CloudViewModel
         folderKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, folderKids);
 
         // CTV1: under a mapping, union local-disk folders + presence (reuse CML1 MergeMappedLocalUnion).
-        folderKids = ApplyMappedLocalUnionToFolderTreeKids(parentId, folderKids);
+        folderKids = ApplyMappedLocalUnionToFolderTreeKids(parentId, folderKids, cloudLeafNames);
 
         _folderTreeFolderCount += folderKids.Count(
             n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
@@ -1046,15 +1103,18 @@ public partial class CloudViewModel
     /// <summary>
     /// CTV1/FPI1: under a mapping, merge local-disk folders into Folders-tree kids and stamp presence.
     /// Unmapped Api kids → CloudOnly tree chrome (FPI1). Missing LocalPath soft-fails empty local (NFR-SYNC-1).
+    /// UAM1: stamp parent file-debt from LocalOnly files vs <paramref name="cloudLeafNames"/>.
     /// </summary>
     private IReadOnlyList<CloudFolderTree.Node> ApplyMappedLocalUnionToFolderTreeKids(
         Guid parentId,
-        IReadOnlyList<CloudFolderTree.Node> cloudKids)
+        IReadOnlyList<CloudFolderTree.Node> cloudKids,
+        IReadOnlyList<string>? cloudLeafNames = null)
     {
         cloudKids ??= Array.Empty<CloudFolderTree.Node>();
         if (!TryGetFolderTreeLocalDirectory(parentId, out var localDir)
             || !IsFolderTreeParentUnderMap(parentId))
         {
+            _folderTreeFileDebt.Remove(parentId);
             foreach (var n in cloudKids)
             {
                 if (CloudFolderTree.IsStartupLoadingPlaceholder(n.Id)) continue;
@@ -1086,6 +1146,10 @@ public partial class CloudViewModel
         }
 
         var localKids = CloudInteractiveListing.TryListLocalChildren(localDir);
+        StampFolderTreeFileDebt(
+            parentId,
+            localKids,
+            cloudLeafNames ?? cloudKids.Select(n => n.Name));
         var mapRelPrefix = BuildFolderTreeMapRelPrefix(parentId);
         var union = CloudInteractiveListing.MergeMappedLocalFolderTreeKids(
             cloudKids
@@ -1167,6 +1231,8 @@ public partial class CloudViewModel
             return Array.Empty<CloudFolderTree.Node>();
 
         var localKids = CloudInteractiveListing.TryListLocalChildren(localDir);
+        // UAM1: provisional LocalOnly tree has no cloud kids — any local file is file-debt.
+        StampFolderTreeFileDebt(parentId, localKids, cloudLeafNames: Array.Empty<string>());
         var mapRelPrefix = BuildFolderTreeMapRelPrefix(parentId);
         var union = CloudInteractiveListing.MergeMappedLocalFolderTreeKids(
             Array.Empty<(Guid, string)>(),
@@ -1388,6 +1454,17 @@ public partial class CloudViewModel
 
         var rolled = CloudInteractiveListing.ApplyFolderTreeChromeRollup(depths, baseChrome);
 
+        // UAM1: self LocalOnly-under-map OR stamped file-debt; roll bang up ancestors.
+        var selfAttention = new bool[stamped.Count];
+        for (var i = 0; i < stamped.Count; i++)
+        {
+            selfAttention[i] =
+                CloudInteractiveListing.NeedsSyncAttention(stamped[i].Presence, underPropagated[i])
+                || _folderTreeFileDebt.Contains(stamped[i].Row.Id);
+        }
+
+        var attention = CloudInteractiveListing.ApplySyncAttentionRollup(depths, selfAttention);
+
         for (var i = 0; i < stamped.Count; i++)
         {
             var (row, presence, _) = stamped[i];
@@ -1404,7 +1481,8 @@ public partial class CloudViewModel
                 Presence = presence,
                 UnderSyncMap = underPropagated[i],
                 ChromeRollup = rolled[i] != resolved ? rolled[i] : null,
-                FolderContentKind = ResolveFolderTreeContentKind(row.Id)
+                FolderContentKind = ResolveFolderTreeContentKind(row.Id),
+                ShowSyncAttention = attention[i]
             });
         }
 
@@ -1480,6 +1558,7 @@ public partial class CloudViewModel
         _folderTreeNames.Clear();
         _folderTreePresence.Clear();
         _folderTreeUnderMap.Clear();
+        _folderTreeFileDebt.Clear();
         _folderTreeLocalDirectory.Clear();
         _folderTreeLocalRelPath.Clear();
         _folderTreeExpanded.Clear();
