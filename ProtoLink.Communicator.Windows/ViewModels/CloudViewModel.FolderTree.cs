@@ -524,18 +524,32 @@ public partial class CloudViewModel
         {
             if (item.IsVirtualEntry || !item.IsFolder) continue;
             var isLocal = QuickStoreLocalRoot.IsLocalBrowseId(item.Id);
-            _folderTreePresence.TryGetValue(item.Id, out var existing);
-            var coalesced = CloudInteractiveListing.CoalesceFolderTreePresence(
-                existing, item.Presence, isLocal);
-            if (coalesced != CloudInteractiveListing.CloudPresenceKind.Unknown)
-                _folderTreePresence[item.Id] = coalesced;
-            if (isLocal)
-                _folderTreeUnderMap.Remove(item.Id);
-            else if (parentUnderMap
-                     || item.IsLocalProvisional
-                     || CloudInteractiveListing.IsProvisionalLocalId(item.Id)
-                     || IsFolderSynced(item.Id))
+            // UAM1 AT-UAM1-3: listing LocalOnly under map wins over Soft Ready CloudOnly/Both on the
+            // tree cache — coalesce alone allowed Both to stick and kill NeedsSyncAttention self bang.
+            if (!isLocal
+                && item.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly
+                && (parentUnderMap
+                    || item.IsLocalProvisional
+                    || CloudInteractiveListing.IsProvisionalLocalId(item.Id)))
+            {
+                _folderTreePresence[item.Id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
                 _folderTreeUnderMap.Add(item.Id);
+            }
+            else
+            {
+                _folderTreePresence.TryGetValue(item.Id, out var existing);
+                var coalesced = CloudInteractiveListing.CoalesceFolderTreePresence(
+                    existing, item.Presence, isLocal);
+                if (coalesced != CloudInteractiveListing.CloudPresenceKind.Unknown)
+                    _folderTreePresence[item.Id] = coalesced;
+                if (isLocal)
+                    _folderTreeUnderMap.Remove(item.Id);
+                else if (parentUnderMap
+                         || item.IsLocalProvisional
+                         || CloudInteractiveListing.IsProvisionalLocalId(item.Id)
+                         || IsFolderSynced(item.Id))
+                    _folderTreeUnderMap.Add(item.Id);
+            }
             if (item.IsLocalProvisional
                 && !string.IsNullOrWhiteSpace(item.LocalRelativePath))
             {
@@ -601,6 +615,8 @@ public partial class CloudViewModel
     /// <summary>
     /// UAM1: parent has LocalOnly-under-map files <em>or folders</em> in the current contents listing.
     /// Folder-only debt must stamp the mapped parent — visible DFS rollup alone misses collapsed ancestors.
+    /// Also stamp each LocalOnly <em>folder</em> id itself so visible tree self bang (AT-UAM1-3) does not
+    /// depend solely on Presence surviving Soft Ready / Ensure* coalesces (ancestor debt alone left kids clear).
     /// </summary>
     private void StampFolderTreeFileDebtFromListing(
         Guid parentId,
@@ -612,9 +628,24 @@ public partial class CloudViewModel
             return;
         }
 
-        var hasAttentionDebt = items.Any(i =>
-            !i.IsVirtualEntry
-            && i.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly);
+        var hasLocalOnlyFolder = false;
+        foreach (var item in items)
+        {
+            if (item.IsVirtualEntry || !item.IsFolder || item.Id == Guid.Empty) continue;
+            if (item.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly)
+            {
+                _folderTreeFileDebt.Add(item.Id);
+                hasLocalOnlyFolder = true;
+            }
+            else
+                _folderTreeFileDebt.Remove(item.Id);
+        }
+
+        var hasAttentionDebt = hasLocalOnlyFolder
+            || items.Any(i =>
+                !i.IsVirtualEntry
+                && !i.IsFolder
+                && i.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly);
         if (hasAttentionDebt)
             _folderTreeFileDebt.Add(parentId);
         else
@@ -1669,15 +1700,12 @@ public partial class CloudViewModel
             return;
         }
 
-        // UAM1: provisional LocalOnly under map — never default to Both (that killed tree bang).
+        // UAM1: provisional id ⇒ LocalOnly under map always (AT-UAM1-3). Soft Ready/Ensure* may have
+        // left CloudOnly/Both on the same id; MappedNotSynced chrome alone must not skip the bang.
         if (CloudInteractiveListing.IsProvisionalLocalId(id))
         {
             _folderTreeUnderMap.Add(id);
-            if (!_folderTreePresence.ContainsKey(id)
-                || _folderTreePresence[id] == CloudInteractiveListing.CloudPresenceKind.Unknown)
-            {
-                _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
-            }
+            _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
             return;
         }
 

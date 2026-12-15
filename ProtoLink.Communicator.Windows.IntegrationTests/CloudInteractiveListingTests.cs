@@ -882,12 +882,33 @@ public class CloudInteractiveListingTests
         Assert.False(fileDebtOnly[1]);
         Assert.False(fileDebtOnly[2]);
 
+        // AT-UAM1-3: LocalOnly folder kid self-debt/NeedsSyncAttention must bang the kid row
+        // (ancestor-only debt left visible kids clear on 1.2.35).
+        var treeSelf = CloudInteractiveListing.ApplySyncAttentionRollup(
+            depths, new[] { true, true, false });
+        Assert.True(treeSelf[0]);
+        Assert.True(treeSelf[1]);
+        Assert.False(treeSelf[2]);
+
         // Unmapped Local root with Local kids — no attention when self all false.
         var none = CloudInteractiveListing.ApplySyncAttentionRollup(
             depths, new[] { false, false, false });
         Assert.False(none[0]);
         Assert.False(none[1]);
         Assert.False(none[2]);
+    }
+
+    [Fact]
+    public void NeedsSyncAttention_Uam1_ProvisionalLocalOnlyUnderMap_NotCloudOnly()
+    {
+        // AT-UAM1-3: MappedNotSynced chrome covers CloudOnly too — bang is LocalOnly-only.
+        Assert.True(CloudInteractiveListing.NeedsSyncAttention(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: true));
+        Assert.False(CloudInteractiveListing.NeedsSyncAttention(
+            CloudInteractiveListing.CloudPresenceKind.CloudOnly, underSyncMap: true));
+        var provisional = CloudInteractiveListing.ProvisionalLocalId(
+            "AT_UAM1_localonly_folder_test");
+        Assert.True(CloudInteractiveListing.IsProvisionalLocalId(provisional));
     }
 
     [Fact]
