@@ -532,24 +532,60 @@ public partial class CloudViewModel
     /// <summary>
     /// CTS1: paint Folders tree before GetEntities — Soft Ready / disk / mappings / Loading
     /// placeholder. Called from BeginFolderListingLoad (change-then-wait).
+    /// FSC1 Soft Ready Soft Only: pin My Cloud Soft Ready from SyncMappings when nested LastOpen
+    /// would leave Folders tree empty — lasting Mapped/Local tint before Ensure* (AT-FTM1 Soft Only).
     /// </summary>
     private void TryPaintFolderTreeAsap()
     {
         if (ListedFolderId is not { } listed || CloudVirtualNodes.IsVirtual(listed))
             return;
 
-        // CTF1: keep last-good real folder rows; replace Loading-only chrome when Soft Ready arrives.
-        if (!CloudFolderTree.ShouldSeedFolderTreeAsap(FolderTreeRows.Select(r => r.Id)))
-            return;
-
         EnsureFolderTreeChromeOnListingSoftFail();
         if (_folderTreeRootId is not { } root || root == Guid.Empty)
             return;
 
+        // Soft Only remint2: Notes-first ASAP must still Soft Ready Soft Only merge SyncMapping roots.
+        if (!CloudFolderTree.ShouldSeedFolderTreeAsap(FolderTreeRows.Select(r => r.Id)))
+        {
+            SoftReadyMergeMappedRootsIntoExistingTree(root);
+            return;
+        }
+
+        // FSC1: nested LastOpen may resolve tree root to a mapped leaf — pin My Cloud Soft Ready.
+        if (_myCloudRootId != Guid.Empty
+            && CloudInteractiveListing.ShouldPinMyCloudForSoftReadyTreeSeed(
+                root, _myCloudRootId, SyncMappings.Count))
+        {
+            _folderTreeRootId = _myCloudRootId;
+            _folderTreeCodes[_myCloudRootId] = CloudEntityCodes.CloudRoot;
+            if (!_folderTreeNames.ContainsKey(_myCloudRootId))
+            {
+                _folderTreeNames[_myCloudRootId] = ShareSheetStrings.MyCloud(
+                    _settingsService.LoadSettings().UiLanguage);
+            }
+            _folderTreeExpanded.Add(_myCloudRootId);
+            root = _myCloudRootId;
+        }
+
         var seed = CollectLocalFolderTreeSeedItems(root, listed);
+        if (seed.Count == 0 && SyncMappings.Count > 0)
+        {
+            var forced = TryBuildSoftReadyItems(root);
+            if (forced is { Count: > 0 })
+            {
+                StampFolderTreePresenceFromListingItems(forced, root);
+                seed = MergeUnmappedLocalRootTreeNodes(
+                    root,
+                    CloudFolderTree.BuildFolderNodesFromListingRows(
+                        forced.Where(i => !i.IsVirtualEntry)
+                            .Select(i => (i.Id, i.Name, i.IsFolder))));
+            }
+        }
+
         if (seed.Count > 0)
         {
             ApplyFolderTreeSeedNodes(root, seed);
+            SoftReadyStampMappedRootsUnderMapKids(seed);
             return;
         }
 
@@ -570,10 +606,6 @@ public partial class CloudViewModel
         Guid listedFolderId,
         IReadOnlyList<CloudItemViewModel> items)
     {
-        // CTF1: Soft Ready after listing Ready must not inject mapping orphans into a stable tree.
-        if (!CloudFolderTree.ShouldSeedFolderTreeAsap(FolderTreeRows.Select(r => r.Id)))
-            return;
-
         EnsureFolderTreeChromeOnListingSoftFail();
         if (_folderTreeRootId is not { } root || root == Guid.Empty)
             return;
@@ -600,7 +632,114 @@ public partial class CloudViewModel
         if (fromItems.Count == 0)
             return;
 
-        ApplyFolderTreeSeedNodes(root, fromItems);
+        // CTF1: full Soft Ready re-seed only when empty/Loading; else merge missing SyncMapping Soft Only.
+        if (CloudFolderTree.ShouldSeedFolderTreeAsap(FolderTreeRows.Select(r => r.Id)))
+        {
+            ApplyFolderTreeSeedNodes(root, fromItems);
+            SoftReadyStampMappedRootsUnderMapKids(fromItems);
+            return;
+        }
+
+        MergeMissingCloudFolderTreeKids(root, fromItems);
+        SoftReadyStampMappedRootsUnderMapKids(fromItems);
+    }
+
+    /// <summary>
+    /// Soft Only remint2: when Notes-first ASAP already painted, still Soft Ready Soft Only merge
+    /// SyncMapping roots + Local browse so lasting Y+G / Folder · a11y paint before Ensure*.
+    /// </summary>
+    private void SoftReadyMergeMappedRootsIntoExistingTree(Guid root)
+    {
+        if (SyncMappings.Count == 0) return;
+        var forced = TryBuildSoftReadyItems(root);
+        if (forced is not { Count: > 0 }) return;
+        StampFolderTreePresenceFromListingItems(forced, root);
+        var seed = MergeUnmappedLocalRootTreeNodes(
+            root,
+            CloudFolderTree.BuildFolderNodesFromListingRows(
+                forced.Where(i => !i.IsVirtualEntry)
+                    .Select(i => (i.Id, i.Name, i.IsFolder))));
+        if (seed.Count == 0) return;
+        MergeMissingCloudFolderTreeKids(root, seed);
+        SoftReadyStampMappedRootsUnderMapKids(seed);
+    }
+
+    /// <summary>
+    /// FPI1: when Folders tree already has Notes-only ASAP rows, merge Soft Ready cloud kids that
+    /// are missing — without wiping Notes (Android mergeMissingCloudFolderTreeKids parity).
+    /// </summary>
+    private void MergeMissingCloudFolderTreeKids(
+        Guid root,
+        IReadOnlyList<CloudFolderTree.Node> incoming)
+    {
+        if (!_folderTreeChildren.TryGetValue(root, out var prior) || prior == null)
+            return;
+
+        var priorKeys = new HashSet<Guid>(prior.Select(n => n.Id));
+        var missingCloud = incoming
+            .Where(n =>
+                n.Id != Guid.Empty
+                && !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id)
+                && !QuickStoreLocalRoot.IsLocalBrowseId(n.Id)
+                && !priorKeys.Contains(n.Id))
+            .ToList();
+        // Also merge missing Local browse Soft Only roots (QSL1 yellow Soft Only).
+        var missingLocal = incoming
+            .Where(n =>
+                QuickStoreLocalRoot.IsLocalBrowseId(n.Id)
+                && !priorKeys.Contains(n.Id)
+                && !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
+            .ToList();
+        if (missingCloud.Count == 0 && missingLocal.Count == 0)
+            return;
+
+        var merged = CloudFolderTree.MergeStackedFolderRoots(
+            prior,
+            missingLocal.Concat(missingCloud).ToList(),
+            root,
+            _knownCloudRootIds);
+        foreach (var n in merged)
+        {
+            _folderTreeNames[n.Id] = n.Name;
+            _folderTreeCodes.TryAdd(n.Id, CloudEntityCodes.CloudFolder);
+            StampFolderTreePresenceForVisibleRow(n.Id);
+        }
+
+        _folderTreeChildren[root] = merged;
+        _folderTreeFolderCount = Math.Max(
+            _folderTreeFolderCount,
+            merged.Count(n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id)));
+        RebuildFolderTreeRows();
+    }
+
+    /// <summary>
+    /// FSC1 Soft Ready Soft Only: after Soft Ready seed of SyncMapping roots, stamp Mapped green
+    /// before Ensure*. Union local disk kids only when Soft Ready meta cloud folders are known —
+    /// empty Soft Ready cloud ∪ local invents false LocalOnly debt → MappedNotSynced red.
+    /// </summary>
+    private void SoftReadyStampMappedRootsUnderMapKids(IReadOnlyList<CloudFolderTree.Node> seed)
+    {
+        var any = false;
+        foreach (var n in seed)
+        {
+            if (n.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
+                continue;
+            if (!IsFolderSynced(n.Id)) continue;
+            StampFolderTreePresenceForVisibleRow(n.Id);
+            any = true;
+            var softFolderKids = TryBuildSoftReadyItems(n.Id)
+                ?.Where(i => i.IsFolder && !i.IsVirtualEntry)
+                .ToList()
+                ?? new List<CloudItemViewModel>();
+            if (!CloudInteractiveListing.ShouldSoftReadyUnionLocalUnderMapKids(softFolderKids.Count))
+                continue;
+
+            // Soft Ready Soft Only: do not mark Loaded — Ensure* still owns Api kids.
+            _folderTreeLoaded.Remove(n.Id);
+        }
+
+        if (any)
+            RebuildFolderTreeRows();
     }
 
     /// <summary>

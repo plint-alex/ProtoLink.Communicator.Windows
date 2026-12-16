@@ -1020,6 +1020,27 @@ public static class CloudInteractiveListing
     }
 
     /// <summary>
+    /// FSC1 Soft Ready Soft Only: empty Soft Ready cloud inventory must not invent
+    /// LocalOnly-under-map debt (empty ∪ local → MappedNotSynced red) over SyncMapping Mapped green.
+    /// </summary>
+    public static bool ShouldSoftReadyUnionLocalUnderMapKids(int softReadyCloudFolderKidCount) =>
+        softReadyCloudFolderKidCount > 0;
+
+    /// <summary>
+    /// FSC1 Soft Ready Soft Only: force My Cloud as tree root when resolve picked a nested
+    /// mapped leaf (otherwise Soft Ready Soft Only leaves Folders tree empty of SyncMapping roots).
+    /// </summary>
+    public static bool ShouldPinMyCloudForSoftReadyTreeSeed(
+        Guid resolvedTreeRootId,
+        Guid myCloudRootId,
+        int mappingCount)
+    {
+        if (mappingCount <= 0) return false;
+        if (myCloudRootId == Guid.Empty || resolvedTreeRootId == Guid.Empty) return false;
+        return resolvedTreeRootId != myCloudRootId;
+    }
+
+    /// <summary>
     /// Soft Ready when sync-meta is empty/quarantined under a CloudRoot: paint mapped folders
     /// so CloudRoot Soft Ready is not sticky-empty while Api kids exist (WIN_CLOUD_SOFTREADY_EMPTY_LISTING).
     /// </summary>

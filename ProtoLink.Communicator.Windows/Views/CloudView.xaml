@@ -70,6 +70,10 @@
                             <Setter Property="Margin" Value="0"/>
                             <Setter Property="Background" Value="Transparent"/>
                             <Setter Property="BorderThickness" Value="0"/>
+                            <!-- RSC1/FTM1 Soft Only: ListBoxItem Name must expose Folder · Local/Mapped
+                                 (nested TextBlock AutomationName alone is flaky for Session-1 UIA). -->
+                            <Setter Property="AutomationProperties.Name"
+                                    Value="{Binding FolderTreeIconAutomationName}"/>
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ListBoxItem">

@@ -662,6 +662,15 @@ public class CloudInteractiveListingTests
             CloudInteractiveListing.FolderTreeContentAutomationName(
                 CloudInteractiveListing.FolderContentKind.Plain,
                 CloudInteractiveListing.FolderTreeChromeKind.Local));
+        // Soft Only remint2: pin My Cloud Soft Ready when nested LastOpen; empty Soft Ready
+        // cloud must not invent LocalOnly debt over Mapped green.
+        var my = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var nested = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        Assert.True(CloudInteractiveListing.ShouldPinMyCloudForSoftReadyTreeSeed(nested, my, 1));
+        Assert.False(CloudInteractiveListing.ShouldPinMyCloudForSoftReadyTreeSeed(my, my, 1));
+        Assert.False(CloudInteractiveListing.ShouldPinMyCloudForSoftReadyTreeSeed(nested, my, 0));
+        Assert.False(CloudInteractiveListing.ShouldSoftReadyUnionLocalUnderMapKids(0));
+        Assert.True(CloudInteractiveListing.ShouldSoftReadyUnionLocalUnderMapKids(1));
     }
 
     [Fact]
