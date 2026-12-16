@@ -182,6 +182,76 @@ public class CloudFolderTreeTests
     }
 
     [Fact]
+    public void ProjectVisible_Fne1_KnownEmptyUnloadedIsLeaf()
+    {
+        // AT-FNE1-4/5: Soft Ready / Ensure stamp empty folder-kids → no lasting ▸ even before Loaded.
+        var root = Guid.NewGuid();
+        var a = Guid.NewGuid();
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [root] = new[] { new CloudFolderTree.Node(a, "A") },
+            [a] = Array.Empty<CloudFolderTree.Node>()
+        };
+        var loaded = new HashSet<Guid> { root }; // A stamped empty, not yet in Loaded
+        var expanded = new HashSet<Guid> { root };
+        var rows = CloudFolderTree.ProjectVisible(
+            new CloudFolderTree.Node(root, "Root"),
+            map,
+            expanded,
+            loaded,
+            selectedId: null);
+
+        Assert.False(rows[1].CanExpand);
+        Assert.False(rows[1].IsExpanded);
+    }
+
+    [Fact]
+    public void ProjectVisible_Fne1_FilesOnlyFixtureIsLeaf()
+    {
+        // AT-FNE1-2/5: files never enter tree kids → empty dict entry = leaf.
+        var root = Guid.NewGuid();
+        var filesOnly = Guid.NewGuid();
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [root] = new[] { new CloudFolderTree.Node(filesOnly, "Photos") },
+            [filesOnly] = Array.Empty<CloudFolderTree.Node>()
+        };
+        var loaded = new HashSet<Guid> { root, filesOnly };
+        var rows = CloudFolderTree.ProjectVisible(
+            new CloudFolderTree.Node(root, "Root"),
+            map,
+            expandedIds: new HashSet<Guid> { root },
+            loaded,
+            selectedId: null);
+
+        Assert.False(rows[1].CanExpand);
+    }
+
+    [Fact]
+    public void ProjectVisible_Fne1_KnownFolderKidsStillExpandable()
+    {
+        // AT-FNE1-3: ≥1 child folder keeps affordance.
+        var root = Guid.NewGuid();
+        var parent = Guid.NewGuid();
+        var kid = Guid.NewGuid();
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [root] = new[] { new CloudFolderTree.Node(parent, "Parent") },
+            [parent] = new[] { new CloudFolderTree.Node(kid, "Kid") }
+        };
+        var loaded = new HashSet<Guid> { root, parent };
+        var rows = CloudFolderTree.ProjectVisible(
+            new CloudFolderTree.Node(root, "Root"),
+            map,
+            expandedIds: new HashSet<Guid> { root },
+            loaded,
+            selectedId: null);
+
+        Assert.True(rows[1].CanExpand);
+        Assert.False(rows[1].IsExpanded);
+    }
+
+    [Fact]
     public void CollapseBranch_RemovesDescendantsFromExpanded()
     {
         var root = Guid.NewGuid();

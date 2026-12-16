@@ -174,7 +174,8 @@ public partial class CloudViewModel
             return;
         }
 
-        if (!row.CanExpand && !_folderTreeLoaded.Contains(row.Id))
+        // FNE1: known leaves (incl. files-only / empty-of-folders) must not expand.
+        if (!row.CanExpand)
             return;
 
         // Commit expand intent before await so overlapping RefreshFolderTreeAsync cannot
