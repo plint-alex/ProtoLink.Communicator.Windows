@@ -97,12 +97,16 @@
                                                             AutomationProperties.Name="Expand or collapse folder"
                                                             ToolTip="Expand / collapse"/>
                                                 </Grid>
-                                                <!-- RSC1: one leading content glyph tinted by FPI1 status (no lasting status marks). -->
+                                                <!-- RSC1: one leading content glyph tinted by FPI1 status (no lasting status marks).
+                                                     FIC1: expandable → PreviewDown toggles (same as ▸); leaf → Open via row click. -->
                                                 <TextBlock DockPanel.Dock="Left"
                                                            Text="{Binding FolderGlyph}" FontSize="13"
                                                            Foreground="{Binding FolderGlyphForeground}"
                                                            MinWidth="18" Margin="0,0,4,0"
                                                            VerticalAlignment="Center"
+                                                           Cursor="Hand"
+                                                           Tag="FolderTreeCompositeIcon"
+                                                           PreviewMouseLeftButtonDown="OnFolderTreeCompositeIconPreviewDown"
                                                            ToolTip="{Binding FolderTreeIconToolTip}"
                                                            AutomationProperties.Name="{Binding FolderTreeIconAutomationName}"/>
                                                 <!-- UAM1: trailing bang for LocalOnly-under-map / file-debt rollup (not RSI1 marks). -->

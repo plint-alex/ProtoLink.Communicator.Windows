@@ -569,16 +569,33 @@ public partial class CloudView : System.Windows.Controls.UserControl
             cmd.Execute(param);
     }
 
+    /// <summary>FIC1: composite FolderGlyph toggles when expandable; leaf falls through to Open.</summary>
+    private void OnFolderTreeCompositeIconPreviewDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: CloudFolderTreeRowViewModel row })
+            return;
+        var affordance = row.ShowExpandAffordance || row.IsExpanded;
+        if (FolderTreeIconClick.Resolve(FolderTreeIconClick.Target.CompositeIcon, affordance)
+            != FolderTreeIconClick.Intent.ToggleExpand)
+            return;
+        e.Handled = true;
+        if (_vm?.ToggleFolderTreeExpandCommand is { } cmd && cmd.CanExecute(row))
+            cmd.Execute(row);
+    }
+
     private void OnFolderTreeDoubleClick(object sender, MouseButtonEventArgs e)
     {
         // PreviewMouse* tunnels ListBox→button; expand affordance must not open (1.0.102 wipe).
         if (IsFolderTreeExpandAffordance(e.OriginalSource as DependencyObject)) return;
+        // FIC1: expandable composite icon PreviewDown already toggled — do not Open.
+        if (IsFolderTreeCompositeIconToggleHit(e.OriginalSource as DependencyObject)) return;
         OpenFolderTreeFromSender(e.OriginalSource as DependencyObject);
     }
 
     private void OnFolderTreeItemClick(object sender, MouseButtonEventArgs e)
     {
         if (IsFolderTreeExpandAffordance(e.OriginalSource as DependencyObject)) return;
+        if (IsFolderTreeCompositeIconToggleHit(e.OriginalSource as DependencyObject)) return;
         OpenFolderTreeFromSender(e.OriginalSource as DependencyObject);
     }
 
@@ -649,7 +666,8 @@ public partial class CloudView : System.Windows.Controls.UserControl
     /// <summary>
     /// ListBox uses PreviewMouseLeftButtonUp (tunnel). Expand Button PreviewDown Handled does not
     /// stop that tunnel — without this filter every expand also OpenFolderTree'd and listing refresh
-    /// wiped children (tester 1.0.102 Session-1).
+    /// wiped children (tester 1.0.102 Session-1). Chevron only — FIC1 composite icon uses
+    /// <see cref="IsFolderTreeCompositeIconToggleHit"/> so right-click still selects for CIP1 menu.
     /// </summary>
     private static bool IsFolderTreeExpandAffordance(DependencyObject? start)
     {
@@ -660,6 +678,31 @@ public partial class CloudView : System.Windows.Controls.UserControl
                 var name = AutomationProperties.GetName(btn);
                 if (string.Equals(name, "Expand or collapse folder", StringComparison.Ordinal))
                     return true;
+            }
+
+            if (d is System.Windows.Controls.ListBoxItem)
+                break;
+        }
+
+        return false;
+    }
+
+    /// <summary>FIC1: expandable FolderGlyph already toggled on PreviewDown — exclude from Open.</summary>
+    private static bool IsFolderTreeCompositeIconToggleHit(DependencyObject? start)
+    {
+        for (var d = start; d != null; d = VisualTreeHelper.GetParent(d))
+        {
+            if (d is FrameworkElement
+                {
+                    Tag: "FolderTreeCompositeIcon",
+                    DataContext: CloudFolderTreeRowViewModel row
+                })
+            {
+                var affordance = row.ShowExpandAffordance || row.IsExpanded;
+                return FolderTreeIconClick.Resolve(
+                           FolderTreeIconClick.Target.CompositeIcon,
+                           affordance)
+                       == FolderTreeIconClick.Intent.ToggleExpand;
             }
 
             if (d is System.Windows.Controls.ListBoxItem)
