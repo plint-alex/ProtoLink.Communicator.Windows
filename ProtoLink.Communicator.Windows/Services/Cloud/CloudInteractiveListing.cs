@@ -496,7 +496,8 @@ public static class CloudInteractiveListing
     }
 
     /// <summary>
-    /// FSC1: after visible SNL1 rollup, Mapped parents still fold collapsed cache debt.
+    /// FSC1 + MQI1: after visible rollup, Mapped parents still fold collapsed cache chrome.
+    /// Unknown descendants demote to Unknown (gray); debt demotes to MappedNotSynced.
     /// Non-Mapped kinds unchanged.
     /// </summary>
     public static FolderTreeChromeKind ApplyCachedChromeRollupIfMapped(
@@ -507,14 +508,62 @@ public static class CloudInteractiveListing
     {
         if (visibleRolled != FolderTreeChromeKind.Mapped)
             return visibleRolled;
+        if (HasCachedDescendantUnknownChrome(rowId, childrenOf, nodeBaseChrome))
+            return FolderTreeChromeKind.Unknown;
         if (HasCachedDescendantNotSyncedChrome(rowId, childrenOf, nodeBaseChrome))
             return FolderTreeChromeKind.MappedNotSynced;
         return visibleRolled;
     }
 
     /// <summary>
-    /// SNL1: Mapped parent with any not-synced child (Local / MappedNotSynced / Cloud)
-    /// paints MappedNotSynced. Other parent kinds unchanged (QSL1 Local stays Local).
+    /// MQI1: walk cached (possibly collapsed) kids — true when any descendant base chrome is Unknown.
+    /// </summary>
+    public static bool HasCachedDescendantUnknownChrome(
+        Guid rootId,
+        Func<Guid, IEnumerable<Guid>?> childrenOf,
+        Func<Guid, FolderTreeChromeKind> nodeBaseChrome,
+        int maxNodes = 4096)
+    {
+        ArgumentNullException.ThrowIfNull(childrenOf);
+        ArgumentNullException.ThrowIfNull(nodeBaseChrome);
+        if (rootId == Guid.Empty || maxNodes <= 0)
+            return false;
+
+        var stack = new Stack<Guid>();
+        var direct = childrenOf(rootId);
+        if (direct != null)
+        {
+            foreach (var kid in direct)
+            {
+                if (kid != Guid.Empty)
+                    stack.Push(kid);
+            }
+        }
+
+        var seen = 0;
+        while (stack.Count > 0 && seen < maxNodes)
+        {
+            seen++;
+            var id = stack.Pop();
+            var chrome = nodeBaseChrome(id);
+            if (chrome == FolderTreeChromeKind.Unknown)
+                return true;
+            var nested = childrenOf(id);
+            if (nested == null) continue;
+            foreach (var kid in nested)
+            {
+                if (kid != Guid.Empty)
+                    stack.Push(kid);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// SNL1 + MQI1: Mapped parent with Unknown kids paints Unknown (gray Incomplete);
+    /// else any not-synced child (Local / MappedNotSynced / Cloud) paints MappedNotSynced.
+    /// Other parent kinds unchanged (QSL1 Local stays Local).
     /// </summary>
     public static FolderTreeChromeKind RollupFolderTreeChrome(
         FolderTreeChromeKind parent,
@@ -524,14 +573,26 @@ public static class CloudInteractiveListing
             return parent;
         if (children == null)
             return parent;
+
+        var hasUnknown = false;
+        var hasDebt = false;
         foreach (var child in children)
         {
-            if (child is FolderTreeChromeKind.Local
+            if (child == FolderTreeChromeKind.Unknown)
+                hasUnknown = true;
+            else if (child is FolderTreeChromeKind.Local
                 or FolderTreeChromeKind.MappedNotSynced
                 or FolderTreeChromeKind.Cloud)
-                return FolderTreeChromeKind.MappedNotSynced;
+                hasDebt = true;
+
+            if (hasUnknown && hasDebt)
+                break;
         }
 
+        if (hasUnknown)
+            return FolderTreeChromeKind.Unknown;
+        if (hasDebt)
+            return FolderTreeChromeKind.MappedNotSynced;
         return parent;
     }
 
