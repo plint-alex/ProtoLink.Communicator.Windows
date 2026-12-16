@@ -94,24 +94,51 @@ public partial class MessengerView : System.Windows.Controls.UserControl
     {
         if (DataContext is not MessengerViewModel vm) return;
 
-        if (vm.IsCompactLayout)
+        // NLI1 remint: match Notes/Cloud — set Visibility + Min/MaxWidth atomically with
+        // GridLength. Binding-only Visibility after Width=0 left ChatPane measured off-window
+        // (UIA Send/MS2 present, PNG mid-body blank) until resize.
+        var panes = MessengerNarrowColumnLayout.Resolve(
+            vm.IsCompactLayout, vm.SelectedContact != null);
+
+        if (panes.ContactsFill)
         {
-            if (vm.SelectedContact != null)
-            {
-                ContactsColumn.Width = new GridLength(0);
-                ChatColumn.Width = new GridLength(1, GridUnitType.Star);
-            }
-            else
-            {
-                ContactsColumn.Width = new GridLength(1, GridUnitType.Star);
-                ChatColumn.Width = new GridLength(0);
-            }
+            ContactsColumn.MinWidth = 0;
+            ContactsColumn.MaxWidth = double.PositiveInfinity;
+            ContactsColumn.Width = new GridLength(1, GridUnitType.Star);
+        }
+        else if (panes.ShowContacts)
+        {
+            ContactsColumn.MinWidth = 0;
+            ContactsColumn.MaxWidth = double.PositiveInfinity;
+            ContactsColumn.Width = new GridLength(280);
         }
         else
         {
-            ContactsColumn.Width = new GridLength(280);
+            ContactsColumn.Width = new GridLength(0);
+            ContactsColumn.MinWidth = 0;
+            ContactsColumn.MaxWidth = 0;
+        }
+
+        if (panes.ChatFill)
+        {
+            ChatColumn.MinWidth = 0;
+            ChatColumn.MaxWidth = double.PositiveInfinity;
             ChatColumn.Width = new GridLength(1, GridUnitType.Star);
         }
+        else
+        {
+            ChatColumn.Width = new GridLength(0);
+            ChatColumn.MinWidth = 0;
+            ChatColumn.MaxWidth = 0;
+        }
+
+        // SetCurrentValue keeps ShowContactsPane/ShowChatPane bindings alive.
+        ContactsPane.SetCurrentValue(
+            VisibilityProperty,
+            panes.ShowContacts ? Visibility.Visible : Visibility.Collapsed);
+        ChatPane.SetCurrentValue(
+            VisibilityProperty,
+            panes.ShowChat ? Visibility.Visible : Visibility.Collapsed);
 
         // NLI1: Visibility + column XOR must remeasure before next SizeChanged (shell ← too).
         NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);

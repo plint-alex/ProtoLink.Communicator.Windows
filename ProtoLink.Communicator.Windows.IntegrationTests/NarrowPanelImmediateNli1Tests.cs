@@ -28,6 +28,18 @@ public class NarrowPanelImmediateNli1Tests
 
         Assert.False(vm.ShowContactsPane);
         Assert.True(vm.ShowChatPane);
+
+        var open = MessengerNarrowColumnLayout.Resolve(isCompactLayout: true, hasSelectedContact: true);
+        Assert.False(open.ShowContacts);
+        Assert.True(open.ShowChat);
+        Assert.False(open.ContactsFill);
+        Assert.True(open.ChatFill);
+
+        var list = MessengerNarrowColumnLayout.Resolve(isCompactLayout: true, hasSelectedContact: false);
+        Assert.True(list.ShowContacts);
+        Assert.False(list.ShowChat);
+        Assert.True(list.ContactsFill);
+        Assert.False(list.ChatFill);
     }
 
     [Fact]
@@ -101,11 +113,19 @@ public class NarrowPanelImmediateNli1Tests
         var messenger = ReadSource(
             "ProtoLink.Communicator.Windows", "Views", "MessengerView.xaml.cs");
         Assert.Contains("NarrowPanelLayoutInvalidate.AfterPanelSwitch", messenger, StringComparison.Ordinal);
+        Assert.Contains("MessengerNarrowColumnLayout.Resolve", messenger, StringComparison.Ordinal);
+        Assert.Contains("SetCurrentValue", messenger, StringComparison.Ordinal);
+        Assert.Contains("MaxWidth = 0", messenger, StringComparison.Ordinal);
         Assert.Contains("DispatcherPriority.Send", messenger, StringComparison.Ordinal);
         Assert.DoesNotContain(
             "BeginInvoke(ApplyColumnWidths, DispatcherPriority.Loaded)",
             messenger,
             StringComparison.Ordinal);
+
+        var columnHelper = ReadSource(
+            "ProtoLink.Communicator.Windows", "Utilities", "MessengerNarrowColumnLayout.cs");
+        Assert.Contains("Resolve", columnHelper, StringComparison.Ordinal);
+        Assert.Contains("NLI1", columnHelper, StringComparison.Ordinal);
 
         var cloud = ReadSource(
             "ProtoLink.Communicator.Windows", "Views", "CloudView.xaml.cs");

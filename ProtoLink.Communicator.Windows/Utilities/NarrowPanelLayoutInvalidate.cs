@@ -29,7 +29,12 @@ public static class NarrowPanelLayoutInvalidate
         if (window == null || ReferenceEquals(window, surfaceRoot))
             return;
 
+        // Second pass: shell TabToolbar ← / content host may still be dirty after the
+        // surface XOR (Messenger remint — chat column filled only after window nudge).
         window.InvalidateMeasure();
+        window.InvalidateArrange();
         window.UpdateLayout();
+        surfaceRoot.InvalidateMeasure();
+        surfaceRoot.UpdateLayout();
     }
 }
