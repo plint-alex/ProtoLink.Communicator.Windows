@@ -405,6 +405,7 @@ public partial class NotesView : System.Windows.Controls.UserControl
             TreePane.Visibility = Visibility.Collapsed;
             EditorColumn.Width = new GridLength(1, GridUnitType.Star);
             EditorPane.Visibility = Visibility.Visible;
+            NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);
             return;
         }
 
@@ -446,6 +447,9 @@ public partial class NotesView : System.Windows.Controls.UserControl
             TreePane.Visibility = Visibility.Visible;
             EditorPane.Visibility = Visibility.Visible;
         }
+
+        // NLI1: narrow tree↔editor + shell ← must paint before next SizeChanged.
+        NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);
     }
 
     /// <summary>QS1: open (or clear) the Notes editor for a Quick store local folder with index.html.</summary>

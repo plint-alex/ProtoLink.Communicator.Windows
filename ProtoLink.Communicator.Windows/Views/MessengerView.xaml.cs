@@ -68,8 +68,14 @@ public partial class MessengerView : System.Windows.Controls.UserControl
         _boundVm = null;
     }
 
-    private void OnViewModelLayoutChanged() =>
-        Dispatcher.BeginInvoke(ApplyColumnWidths, DispatcherPriority.Loaded);
+    private void OnViewModelLayoutChanged()
+    {
+        // NLI1: apply immediately — Loaded-deferred GridLength left chat pane unpainted until resize.
+        if (Dispatcher.CheckAccess())
+            ApplyColumnWidths();
+        else
+            Dispatcher.BeginInvoke(ApplyColumnWidths, DispatcherPriority.Send);
+    }
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -106,6 +112,9 @@ public partial class MessengerView : System.Windows.Controls.UserControl
             ContactsColumn.Width = new GridLength(280);
             ChatColumn.Width = new GridLength(1, GridUnitType.Star);
         }
+
+        // NLI1: Visibility + column XOR must remeasure before next SizeChanged (shell ← too).
+        NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);
     }
 
     private void HookMessagesCollection()

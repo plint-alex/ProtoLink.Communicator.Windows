@@ -210,6 +210,7 @@ public partial class CloudView : System.Windows.Controls.UserControl
                 // E9h AT-CE24/CE25: Folders tree full width; main collapsed.
                 ExpandTreeColumnFullWidth();
                 CollapseMainColumn();
+                NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);
                 return;
             }
 
@@ -232,6 +233,8 @@ public partial class CloudView : System.Windows.Controls.UserControl
                 EntityColumn.Width = new GridLength(0);
                 EntityColumn.MinWidth = 0;
             }
+
+            NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);
             return;
         }
 
@@ -246,6 +249,7 @@ public partial class CloudView : System.Windows.Controls.UserControl
                 _treeColumnWidth = TreeColumn.Width;
             CollapseTreeColumn();
             ApplySideBySideBrowsePanes(compactToggle: false);
+            NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);
             return;
         }
 
@@ -259,6 +263,9 @@ public partial class CloudView : System.Windows.Controls.UserControl
             ApplyStackedBrowsePanes();
         else
             ApplyContentsFillWithTree();
+
+        // NLI1: E9h tree↔contents + QBP1 ← must paint before next SizeChanged.
+        NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);
     }
 
     /// <summary>QDN1: tree reserved + folder browse — contents fill main; no lasting info strip.</summary>
