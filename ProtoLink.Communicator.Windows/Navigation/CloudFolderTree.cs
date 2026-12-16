@@ -222,7 +222,8 @@ public static class CloudFolderTree
 
     /// <summary>
     /// Project only expanded paths. FNE1: chevron only when folder-kids are known non-empty;
-    /// known-empty (dict stamp or loaded) is a leaf; completely unknown unloaded stays optimistic for lazy Expand.
+    /// known-empty (dict stamp or loaded) is a leaf. FNU1: completely unknown unloaded is
+    /// pessimistic (no lasting ▸ / CanExpand=false) until kids are known.
     /// </summary>
     public static IReadOnlyList<VisibleRow> ProjectVisible(
         Node? root,
@@ -255,8 +256,8 @@ public static class CloudFolderTree
                 kidsKnown = true;
             }
 
-            // FNE1: lasting ▸ only for known ≥1 child folders; optimistic only when kids unknown.
-            var canExpand = (kidsKnown || loaded) ? hasKids : true;
+            // FNE1 leaf honesty + FNU1: lasting ▸ only for known ≥1 child folders; unknown → false.
+            var canExpand = (kidsKnown || loaded) ? hasKids : false;
             var isExpanded = canExpand && expandedIds.Contains(id);
             var isLoading = loadingIds.Contains(id);
             outRows.Add(new VisibleRow(

@@ -816,6 +816,14 @@ public class CloudInteractiveListingTests
     [Fact]
     public void FolderTreeStatusArgb_Rsc1_ColorMapDistinct()
     {
+        // CCB1: Cloud locked blue #1E88E5 (light + dark aliases).
+        Assert.Equal(0xFF1E88E5u, CloudInteractiveListing.FolderTreeStatusCloudArgb);
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusCloudArgb,
+            CloudInteractiveListing.FolderTreeStatusCloudLightArgb);
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusCloudArgb,
+            CloudInteractiveListing.FolderTreeStatusCloudDarkArgb);
         Assert.Equal(
             CloudInteractiveListing.FolderTreeStatusLocalArgb,
             CloudInteractiveListing.FolderTreeStatusArgb(

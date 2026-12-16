@@ -190,8 +190,9 @@ public class CloudFolderTreeTests
     }
 
     [Fact]
-    public void ProjectVisible_UnloadedParentStaysExpandable()
+    public void ProjectVisible_Fnu1_UnknownUnloadedIsNotExpandable()
     {
+        // AT-FNU1-1/5: kids not stamped/loaded → CanExpand=false (no lasting optimistic ▸).
         var root = Guid.NewGuid();
         var a = Guid.NewGuid();
         var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
@@ -208,7 +209,7 @@ public class CloudFolderTreeTests
             selectedId: null);
 
         Assert.Equal(2, rows.Count);
-        Assert.True(rows[1].CanExpand);
+        Assert.False(rows[1].CanExpand);
         Assert.False(rows[1].IsExpanded);
     }
 
@@ -283,7 +284,7 @@ public class CloudFolderTreeTests
     [Fact]
     public void ProjectVisible_Fne1_KnownFolderKidsStillExpandable()
     {
-        // AT-FNE1-3: ≥1 child folder keeps affordance.
+        // AT-FNE1-3 / AT-FNU1-2: ≥1 child folder keeps affordance.
         var root = Guid.NewGuid();
         var parent = Guid.NewGuid();
         var kid = Guid.NewGuid();
@@ -302,6 +303,38 @@ public class CloudFolderTreeTests
 
         Assert.True(rows[1].CanExpand);
         Assert.False(rows[1].IsExpanded);
+    }
+
+    [Fact]
+    public void ProjectVisible_Fnu1_KnownEmptyAndKnownKidsParity()
+    {
+        // AT-FNU1-5 offline: unknown → false; known empty → false; known kids → true.
+        var root = Guid.NewGuid();
+        var unknown = Guid.NewGuid();
+        var empty = Guid.NewGuid();
+        var parent = Guid.NewGuid();
+        var kid = Guid.NewGuid();
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [root] = new[]
+            {
+                new CloudFolderTree.Node(unknown, "Unknown"),
+                new CloudFolderTree.Node(empty, "Empty"),
+                new CloudFolderTree.Node(parent, "Parent")
+            },
+            [empty] = Array.Empty<CloudFolderTree.Node>(),
+            [parent] = new[] { new CloudFolderTree.Node(kid, "Kid") }
+        };
+        var rows = CloudFolderTree.ProjectVisible(
+            new CloudFolderTree.Node(root, "Root"),
+            map,
+            expandedIds: new HashSet<Guid> { root },
+            loadedParentIds: new HashSet<Guid> { root },
+            selectedId: null);
+
+        Assert.False(rows.First(r => r.Id == unknown).CanExpand);
+        Assert.False(rows.First(r => r.Id == empty).CanExpand);
+        Assert.True(rows.First(r => r.Id == parent).CanExpand);
     }
 
     [Fact]
@@ -467,14 +500,16 @@ public class CloudFolderTreeTests
             selectedId: root);
 
         Assert.Single(rows);
-        Assert.True(rows[0].IsExpanded);
-        Assert.True(rows[0].CanExpand);
+        // FNU1: empty map + unloaded = unknown → no lasting ▸ / not expanded until known.
+        Assert.False(rows[0].IsExpanded);
+        Assert.False(rows[0].CanExpand);
     }
 
     [Fact]
-    public void ProjectVisible_FirstPaintSoftFailStub_ShowsExpandableRoot()
+    public void ProjectVisible_FirstPaintSoftFailStub_ShowsNonExpandableUnknownRoot()
     {
         // RefreshFolderTreeAsync: Reset + TryEnsure soft-fail with empty prior → root stub chrome.
+        // FNU1: unknown stub keeps a row but no lasting optimistic ▸.
         var root = Guid.NewGuid();
         var expanded = CloudFolderTree.ExpandSetForRefresh(previousRootId: null, root, previousExpanded: null);
         var rows = CloudFolderTree.ProjectVisible(
@@ -486,8 +521,8 @@ public class CloudFolderTreeTests
 
         Assert.Single(rows);
         Assert.Equal(root, rows[0].Id);
-        Assert.True(rows[0].CanExpand);
-        Assert.True(rows[0].IsExpanded);
+        Assert.False(rows[0].CanExpand);
+        Assert.False(rows[0].IsExpanded);
     }
 
     [Fact]
@@ -558,8 +593,9 @@ public class CloudFolderTreeTests
 
         Assert.Single(rows);
         Assert.Equal(stubRoot, rows[0].Id);
-        Assert.True(rows[0].CanExpand);
-        Assert.True(rows[0].IsExpanded);
+        // FNU1: unknown stub paints chrome without lasting optimistic ▸.
+        Assert.False(rows[0].CanExpand);
+        Assert.False(rows[0].IsExpanded);
         // ShowFolderTree ≡ rows.Count > 0 — listing catch must leave non-empty chrome.
         Assert.True(rows.Count > 0);
     }

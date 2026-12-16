@@ -645,24 +645,23 @@ public static class CloudInteractiveListing
     /// <summary>RSC1 note + sibling files content glyph.</summary>
     public const string FolderTreeNoteMixedGlyph = "📑";
 
-    /// <summary>FTC1/RSC1 paint tokens (ARGB). Cloud uses cool near-white outline token on light tree bg.</summary>
+    /// <summary>FTC1/RSC1/CCB1 paint tokens (ARGB). Cloud = locked blue #1E88E5 (both chrome).</summary>
     public const uint FolderTreeStatusLocalArgb = 0xFFF0C000;
-    public const uint FolderTreeStatusCloudDarkArgb = 0xFFFFFFFF;
-    public const uint FolderTreeStatusCloudLightArgb = 0xFF9E9E9E;
+    public const uint FolderTreeStatusCloudArgb = 0xFF1E88E5;
+    /// <summary>CCB1: Cloud blue; aliases kept for Soft Ready RSC1 call sites.</summary>
+    public const uint FolderTreeStatusCloudDarkArgb = FolderTreeStatusCloudArgb;
+    public const uint FolderTreeStatusCloudLightArgb = FolderTreeStatusCloudArgb;
     public const uint FolderTreeStatusMappedArgb = 0xFF43A047;
     public const uint FolderTreeStatusMappedNotSyncedArgb = 0xFFE53935;
     public const uint FolderTreeStatusUnknownArgb = 0xFF8E8E8E;
 
     /// <summary>
-    /// RSC1: map FPI1 chrome → status ARGB. Dark chrome uses pure white Cloud; light uses
-    /// cool near-white/outline token so Cloud stays visible on white tree rows (AT-RSC1-1).
+    /// RSC1/CCB1: map FPI1 chrome → status ARGB. Cloud is blue #1E88E5 on light and dark tree.
     /// </summary>
     public static uint FolderTreeStatusArgb(FolderTreeChromeKind chrome, bool darkChrome) => chrome switch
     {
         FolderTreeChromeKind.Local => FolderTreeStatusLocalArgb,
-        FolderTreeChromeKind.Cloud => darkChrome
-            ? FolderTreeStatusCloudDarkArgb
-            : FolderTreeStatusCloudLightArgb,
+        FolderTreeChromeKind.Cloud => FolderTreeStatusCloudArgb,
         FolderTreeChromeKind.Mapped => FolderTreeStatusMappedArgb,
         FolderTreeChromeKind.MappedNotSynced => FolderTreeStatusMappedNotSyncedArgb,
         _ => FolderTreeStatusUnknownArgb
