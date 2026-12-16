@@ -20,6 +20,50 @@
     </Window.TaskbarItemInfo>
     <Window.Resources>
         <!-- WSA1: tabs-only bottom (WTB1); Settings gear + shell actions on top chrome row -->
+        <!-- WTI1: bottom-tab header icons ScaleTransform ScaleY=-1; selected chrome attaches toward content above -->
+        <Style x:Key="ShellBottomTabItem" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{DynamicResource AccentBrush}"
+                                BorderThickness="0"
+                                Padding="{TemplateBinding Padding}"
+                                Cursor="Hand"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter x:Name="ContentSite"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              ContentSource="Header"
+                                              RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <!-- Attach selected edge toward content above (bottom strip). -->
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="0,2,0,0"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsSelected" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="TabControl" x:Key="TabControlWithSettingsButton">
             <Setter Property="Padding" Value="0"/>
             <Setter Property="Template">
@@ -98,11 +142,40 @@
         <Grid x:Name="ContentGrid" Grid.Row="0" Background="{DynamicResource ContentBackground}">
             <!-- Main tabs (hidden while Settings is open) -->
             <TabControl x:Name="MainTabControl" Style="{StaticResource TabControlWithSettingsButton}" Loaded="MainTabControl_Loaded">
-                <TabItem Header="Messenger">
+                <!-- WTI1: icon ScaleTransform ScaleY=-1 (upside down for bottom strip); label stays upright. -->
+                <TabItem Style="{StaticResource ShellBottomTabItem}" AutomationProperties.Name="Messenger">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+                            <TextBlock Text="&#xE8BD;" FontFamily="Segoe MDL2 Assets" FontSize="16"
+                                       HorizontalAlignment="Center" Foreground="{DynamicResource ForegroundBrush}"
+                                       AutomationProperties.Name="Messenger tab icon">
+                                <TextBlock.LayoutTransform>
+                                    <ScaleTransform ScaleY="-1"/>
+                                </TextBlock.LayoutTransform>
+                            </TextBlock>
+                            <TextBlock Text="Messenger" FontSize="12" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" Margin="0,2,0,0"
+                                       Foreground="{DynamicResource ForegroundBrush}"/>
+                        </StackPanel>
+                    </TabItem.Header>
                     <Grid x:Name="MessengerTabContent"/>
                 </TabItem>
                 <!-- QS1: single Quick store surface (was Notes + Cloud tabs). -->
-                <TabItem Header="Quick store" AutomationProperties.Name="Quick store">
+                <TabItem Style="{StaticResource ShellBottomTabItem}" AutomationProperties.Name="Quick store">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+                            <TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="16"
+                                       HorizontalAlignment="Center" Foreground="{DynamicResource ForegroundBrush}"
+                                       AutomationProperties.Name="Quick store tab icon">
+                                <TextBlock.LayoutTransform>
+                                    <ScaleTransform ScaleY="-1"/>
+                                </TextBlock.LayoutTransform>
+                            </TextBlock>
+                            <TextBlock Text="Quick store" FontSize="12" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" Margin="0,2,0,0"
+                                       Foreground="{DynamicResource ForegroundBrush}"/>
+                        </StackPanel>
+                    </TabItem.Header>
                     <Grid x:Name="QuickStoreTabContent"/>
                 </TabItem>
             </TabControl>

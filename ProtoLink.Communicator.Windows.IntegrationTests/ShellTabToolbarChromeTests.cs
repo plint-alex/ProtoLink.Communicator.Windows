@@ -123,4 +123,35 @@ public class ShellTabToolbarChromeTests
         Assert.Contains("Grid.Row=\"1\" ContentSource=\"SelectedContent\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Grid.Row=\"2\" Background=\"{DynamicResource ToolbarBackground}\"", xaml, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void MainWindow_ShellBottomTabs_Wti1_IconsFlipped_ChromeAttachesTop()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? xamlPath = null;
+        while (dir != null)
+        {
+            var candidate = Path.Combine(dir.FullName, "ProtoLink.Communicator.Windows", "MainWindow.xaml");
+            if (File.Exists(candidate))
+            {
+                xamlPath = candidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(xamlPath);
+        var xaml = File.ReadAllText(xamlPath!);
+
+        Assert.Contains("WTI1", xaml, StringComparison.Ordinal);
+        Assert.Contains("x:Key=\"ShellBottomTabItem\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("ScaleTransform ScaleY=\"-1\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Messenger tab icon\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Quick store tab icon\"", xaml, StringComparison.Ordinal);
+        // Selected chrome attaches toward content above the bottom strip.
+        Assert.Contains("BorderThickness\" Value=\"0,2,0,0\"", xaml, StringComparison.Ordinal);
+        // WSA1 soft: Settings stay on top chrome, not bottom tab strip.
+        var tabsIdx = xaml.IndexOf("Shell bottom tabs", StringComparison.Ordinal);
+        Assert.True(tabsIdx > 0);
+        Assert.DoesNotContain("SettingsButtonInTemplate", xaml[tabsIdx..], StringComparison.Ordinal);
+    }
 }

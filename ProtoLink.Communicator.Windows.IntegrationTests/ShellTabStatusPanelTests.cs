@@ -100,7 +100,8 @@ public class ShellTabStatusPanelTests
         Assert.Contains("AutomationProperties.Name=\"Shell bottom tabs\"", text, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"ShellTabStatusSlot\"", text, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"ShellTabStatusText\"", text, StringComparison.Ordinal);
-        Assert.Contains("TabPanel Grid.Row=\"1\" IsItemsHost=\"True\"", text, StringComparison.Ordinal);
+        // STR1: TabPanel + status share one bottom row (columns), not stacked Grid.Rows.
+        Assert.Contains("TabPanel Grid.Column=\"0\" IsItemsHost=\"True\"", text, StringComparison.Ordinal);
 
         var tabsIdx = text.IndexOf("Shell bottom tabs", StringComparison.Ordinal);
         Assert.True(tabsIdx > 0);
@@ -108,7 +109,7 @@ public class ShellTabStatusPanelTests
         Assert.Contains("ShellTabStatusSlot", bottomSlice, StringComparison.Ordinal);
         Assert.Contains("TabPanel", bottomSlice, StringComparison.Ordinal);
         // Status slot may Collapsed — TabPanel keeps MinHeight so tabs stay painted.
-        Assert.Contains("TabPanel Grid.Row=\"1\" IsItemsHost=\"True\"", bottomSlice, StringComparison.Ordinal);
+        Assert.Contains("TabPanel Grid.Column=\"0\" IsItemsHost=\"True\"", bottomSlice, StringComparison.Ordinal);
         Assert.Contains("MinHeight=\"40\"", bottomSlice, StringComparison.Ordinal);
     }
 
