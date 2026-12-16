@@ -1710,6 +1710,13 @@ public partial class CloudViewModel : ViewModelBase
                     UpdateTime = r.UpdateTime
                 };
                 ApplyItemSyncPhase(item);
+                // FSC1 Soft Ready Soft Only + FTM1 complete: SyncMapping Soft Ready Soft Only
+                // stamps Both so Folders-tree paints Mapped green (not stuck Incomplete gray).
+                if (item.IsFolder && IsFolderSynced(item.Id))
+                {
+                    item.Presence = CloudInteractiveListing.CloudPresenceKind.Both;
+                    item.UnderSyncMap = true;
+                }
                 return item;
             })
             .ToList();

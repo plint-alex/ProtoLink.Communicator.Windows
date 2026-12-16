@@ -1370,6 +1370,14 @@ public partial class CloudViewModel
                 _folderTreeLocalDirectory[n.Id] = map.LocalPath;
         }
 
+        // FTM1 Incomplete→complete: after under-map union for a SyncMapping parent, parent chrome
+        // is Mapped (Both) — Soft Ready Soft Only may have left Unknown gray until this Ensure.
+        if (IsFolderSynced(parentId))
+        {
+            _folderTreePresence[parentId] = CloudInteractiveListing.CloudPresenceKind.Both;
+            _folderTreeUnderMap.Add(parentId);
+        }
+
         return result;
     }
 
@@ -1758,18 +1766,16 @@ public partial class CloudViewModel
         if (IsFolderSynced(id))
         {
             _folderTreeUnderMap.Add(id);
-            // FTM1: Incomplete/Unknown under map stays Unknown (gray) until Ensure/union stamps
-            // real Both — do not invent Mapped green from Soft Ready alone.
-            // ASC1: CloudOnly wipe on a SyncMapping root may upgrade to Both (known cloud fact).
+            // FSC1 Soft Ready Soft Only + FTM1 complete: SyncMapping Soft Ready Soft Only is known
+            // Mapped (Both). Incomplete gray is for under-map Unknown kids (ResolveFolderTreeChrome),
+            // not for Soft Ready Soft Only roots stuck Unknown forever after Soft Ready seed.
             // Keep LocalOnly (UAM1 bang / MappedNotSynced honesty under map).
             if (!_folderTreePresence.TryGetValue(id, out var cur)
-                || cur == CloudInteractiveListing.CloudPresenceKind.Unknown)
+                || cur == CloudInteractiveListing.CloudPresenceKind.Unknown
+                || cur == CloudInteractiveListing.CloudPresenceKind.CloudOnly)
             {
-                return;
-            }
-
-            if (cur == CloudInteractiveListing.CloudPresenceKind.CloudOnly)
                 _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.Both;
+            }
             return;
         }
 

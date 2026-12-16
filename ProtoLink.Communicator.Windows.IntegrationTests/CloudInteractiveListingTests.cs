@@ -642,7 +642,7 @@ public class CloudInteractiveListingTests
             CloudInteractiveListing.FolderTreeStatusUnknownArgb,
             CloudInteractiveListing.FolderTreeStatusArgb(
                 CloudInteractiveListing.FolderTreeChromeKind.Unknown, darkChrome: false));
-        // Complete Both still Mapped (AT-FTM1-4); Incomplete→complete without Expand.
+        // AT-FTM1-4 Soft Ready Soft Only complete = Mapped (Both); Incomplete→complete without Expand.
         Assert.Equal(
             CloudInteractiveListing.FolderTreeChromeKind.Mapped,
             CloudInteractiveListing.ResolveFolderTreeChrome(
@@ -651,6 +651,17 @@ public class CloudInteractiveListingTests
             CloudInteractiveListing.FolderTreeStatusMappedArgb,
             CloudInteractiveListing.FolderTreeStatusArgb(
                 CloudInteractiveListing.FolderTreeChromeKind.Mapped, darkChrome: false));
+        // Soft Ready Soft Only SyncMapping chrome name must paint (Win UIA Folder · Mapped).
+        Assert.Equal(
+            "Folder · Mapped",
+            CloudInteractiveListing.FolderTreeContentAutomationName(
+                CloudInteractiveListing.FolderContentKind.Plain,
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped));
+        Assert.Equal(
+            "Folder · Local",
+            CloudInteractiveListing.FolderTreeContentAutomationName(
+                CloudInteractiveListing.FolderContentKind.Plain,
+                CloudInteractiveListing.FolderTreeChromeKind.Local));
     }
 
     [Fact]
