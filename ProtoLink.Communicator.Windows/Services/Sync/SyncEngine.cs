@@ -1129,7 +1129,8 @@ public sealed partial class SyncEngine
                         }
                         else
                         {
-                            // CMS1: Transferring meta before getFile so Soft Ready lists the name mid-download.
+                            // CMS1 + SMP1 Phase 3: Transferring meta before getFile so Soft Ready /
+                            // folder chrome is navigable; bytes via MaterializeTransferringFilesAsync.
                             _store.Upsert(new SyncItemMeta
                             {
                                 MappingId = mapping.Id,
@@ -1141,21 +1142,6 @@ public sealed partial class SyncEngine
                                 ContentHash = "",
                                 RemoteUpdateTime = add.Remote.UpdateTime,
                                 SyncPhase = CloudItemSyncStatus.PhaseTransferring
-                            });
-
-                            var addBytes = await DownloadBytesOrNullAsync(add.Remote.Id, ct) ?? Array.Empty<byte>();
-                            await MappedFolderIoGate.WriteAllBytesAsync(full, addBytes, ct);
-                            _store.Upsert(new SyncItemMeta
-                            {
-                                MappingId = mapping.Id,
-                                RemoteId = add.Remote.Id,
-                                ParentRemoteId = add.Remote.ParentId,
-                                RelativePath = add.RelativePath,
-                                IsFolder = false,
-                                SizeBytes = addBytes.Length,
-                                ContentHash = addBytes.Length > 0 ? ContentHashUtil.Sha256Hex(addBytes) : "",
-                                RemoteUpdateTime = add.Remote.UpdateTime,
-                                SyncPhase = CloudItemSyncStatus.PhaseSynced
                             });
                         }
                     }

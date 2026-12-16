@@ -34,6 +34,9 @@ public partial class CloudViewModel
     private int _folderTreeRefreshGeneration;
     private bool _folderTreeRefreshRunning;
     private bool _folderTreeRefreshQueued;
+    /// <summary>SMP1 Phase 2: serialize stamp+RebuildFolderTreeRows (cadenced status).</summary>
+    private bool _folderTreeStatusBusy;
+    private bool _folderTreeStatusQueued;
 
     public ObservableCollection<CloudFolderTreeRowViewModel> FolderTreeRows { get; } = new();
 
@@ -408,9 +411,10 @@ public partial class CloudViewModel
     }
 
     /// <summary>
-    /// FTM1: BFS Ensure* for lasting sync metadata without expanding visual rows.
+    /// FTM1 + SMP1 Phase 1: BFS Ensure* for lasting sync metadata without expanding visual rows.
     /// Parents rebuild after each load so complete chrome paints ASAP while descendants continue.
     /// Caps work to DefaultMaxFolders; NFR-SYNC-1 soft-fail leaves Incomplete gray per item.
+    /// Cadenced via <see cref="RebuildFolderTreeRows"/> (SMP1 Phase 2).
     /// </summary>
     private async Task EagerPrefetchFolderTreeMetadataAsync(Guid treeRoot)
     {
@@ -713,29 +717,73 @@ public partial class CloudViewModel
     }
 
     /// <summary>
-    /// FSC1 Soft Ready Soft Only: after Soft Ready seed of SyncMapping roots, stamp Mapped green
-    /// before Ensure*. Union local disk kids only when Soft Ready meta cloud folders are known —
-    /// empty Soft Ready cloud ∪ local invents false LocalOnly debt → MappedNotSynced red.
+    /// FSC1 Soft Ready Soft Only + SMP1 Phase 1: after Soft Ready seed, stamp Mapped green and
+    /// BFS-fill Soft Ready folder/subfolder kids into the tree cache (no visual expand, no Loaded)
+    /// so expand honesty + lasting colors settle without click. Union local disk kids only when
+    /// Soft Ready meta cloud folders are known — empty Soft Ready cloud ∪ local invents false
+    /// LocalOnly debt → MappedNotSynced red.
     /// </summary>
     private void SoftReadyStampMappedRootsUnderMapKids(IReadOnlyList<CloudFolderTree.Node> seed)
     {
-        var any = false;
+        if (seed == null || seed.Count == 0) return;
+
+        var queue = new Queue<Guid>();
+        var enqueued = new HashSet<Guid>();
         foreach (var n in seed)
         {
             if (n.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
                 continue;
-            if (!IsFolderSynced(n.Id)) continue;
-            StampFolderTreePresenceForVisibleRow(n.Id);
+            if (!enqueued.Add(n.Id)) continue;
+            queue.Enqueue(n.Id);
+        }
+
+        var any = false;
+        var visited = 0;
+        var maxNodes = CloudFolderTree.DefaultMaxFolders;
+        while (queue.Count > 0 && visited < maxNodes)
+        {
+            var id = queue.Dequeue();
+            visited++;
+            if (!IsFolderSynced(id) && !_folderTreeUnderMap.Contains(id))
+                continue;
+
+            StampFolderTreePresenceForVisibleRow(id);
             any = true;
-            var softFolderKids = TryBuildSoftReadyItems(n.Id)
+
+            var softFolderKids = TryBuildSoftReadyItems(id)
                 ?.Where(i => i.IsFolder && !i.IsVirtualEntry)
                 .ToList()
                 ?? new List<CloudItemViewModel>();
             if (!CloudInteractiveListing.ShouldSoftReadyUnionLocalUnderMapKids(softFolderKids.Count))
+            {
+                // Soft Ready Soft Only unknown cloud inventory — keep SyncMapping Mapped green.
+                _folderTreeLoaded.Remove(id);
                 continue;
+            }
 
+            var softNodes = softFolderKids
+                .Select(i => new CloudFolderTree.Node(i.Id, i.Name))
+                .ToList();
+            var softLeafNames = softFolderKids.Select(i => i.Name).ToList();
+            var underKids = ApplyMappedLocalUnionToFolderTreeKids(id, softNodes, softLeafNames);
+            if (underKids.Count == 0)
+            {
+                _folderTreeLoaded.Remove(id);
+                continue;
+            }
+
+            _folderTreeChildren.TryGetValue(id, out var prior);
+            _folderTreeChildren[id] = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(prior, underKids);
             // Soft Ready Soft Only: do not mark Loaded — Ensure* still owns Api kids.
-            _folderTreeLoaded.Remove(n.Id);
+            _folderTreeLoaded.Remove(id);
+
+            foreach (var kid in underKids)
+            {
+                if (kid.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(kid.Id))
+                    continue;
+                if (!enqueued.Add(kid.Id)) continue;
+                queue.Enqueue(kid.Id);
+            }
         }
 
         if (any)
@@ -1768,6 +1816,15 @@ public partial class CloudViewModel
     }
 
     private void RebuildFolderTreeRows()
+    {
+        // SMP1 Phase 2: next status update starts only after the previous completes.
+        FolderTreeStatusCadence.Run(
+            ref _folderTreeStatusBusy,
+            ref _folderTreeStatusQueued,
+            RebuildFolderTreeRowsCore);
+    }
+
+    private void RebuildFolderTreeRowsCore()
     {
         if (_folderTreeRootId is not { } treeRoot || treeRoot == Guid.Empty)
         {

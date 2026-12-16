@@ -73,4 +73,13 @@ public class SyncMetaFirstSeedTests
         // Guard: Transferring rows must not be treated as intentional local deletes.
         Assert.True(CloudItemSyncStatus.IsAwaitingLocalBytes(CloudItemSyncStatus.PhaseTransferring));
     }
+
+    [Fact]
+    public void Smp1_TransferringPhase_IsAwaitingLocalBytes_ForDeferredMaterialize()
+    {
+        // SMP1 Phase 3 / CMS1 cite: ApplyRemote Added upserts Transferring; Materialize owns getFile.
+        Assert.True(CloudItemSyncStatus.IsAwaitingLocalBytes(CloudItemSyncStatus.PhaseTransferring));
+        Assert.False(CloudItemSyncStatus.IsAwaitingLocalBytes(CloudItemSyncStatus.PhaseSynced));
+    }
 }
+
