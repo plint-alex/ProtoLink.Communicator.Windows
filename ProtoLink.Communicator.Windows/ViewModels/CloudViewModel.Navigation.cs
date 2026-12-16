@@ -56,13 +56,17 @@ public partial class CloudViewModel
         // Change-then-wait: paint selection / crumbs / empty+Loading before GetEntities or settings IO.
         var previousListed = ListedFolderId;
         CurrentEntity = openTarget;
-        ApplyOptimisticFolderTreeSelection(
-            CloudFolderTree.SelectedFolderId(isFileOpen: !target.IsFolder, target.Id, target.ParentId));
+        // FVS1: list/open → tree select + expand ancestors (AT-FVS1-1/2); soft keep tree→list.
+        var treeSelected = CloudFolderTree.SelectedFolderId(
+            isFileOpen: !target.IsFolder, target.Id, target.ParentId);
+        RevealSelectedFolderInTree(treeSelected);
         var newListed = ListedFolderId;
         if (previousListed != newListed)
             BeginFolderListingLoad();
 
         await YieldForChromePaintAsync();
+        // Load collapsed-ancestor kids when sync reveal left selected off-screen.
+        await EnsureSelectedFolderVisibleInTreeAsync(treeSelected);
 
         PersistLastOpenCloudEntityId(target.Id);
         RecordRecentOpen(target, pushHistory);

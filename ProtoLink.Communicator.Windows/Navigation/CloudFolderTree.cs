@@ -101,6 +101,101 @@ public static class CloudFolderTree
         isFileOpen ? parentFolderId : openEntityId;
 
     /// <summary>
+    /// FVS1: breadcrumb ids that must be expanded so <paramref name="selectedFolderId"/> becomes
+    /// visible under <see cref="ProjectVisible"/>. Stops at the selected id (does not expand it).
+    /// Soft: empty / missing selected → empty; does not invent siblings.
+    /// </summary>
+    public static IReadOnlyList<Guid> AncestorIdsToExpandForReveal(
+        IReadOnlyList<Guid> breadcrumbTrail,
+        Guid selectedFolderId)
+    {
+        if (breadcrumbTrail == null || breadcrumbTrail.Count == 0 || selectedFolderId == Guid.Empty)
+            return Array.Empty<Guid>();
+
+        var result = new List<Guid>();
+        foreach (var id in breadcrumbTrail)
+        {
+            if (id == Guid.Empty) continue;
+            if (id == selectedFolderId) break;
+            result.Add(id);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// FVS1: walk the children map upward from <paramref name="selectedFolderId"/> to collect
+    /// parent ids that must be expanded for ProjectVisible reveal (stop at root / missing parent).
+    /// </summary>
+    public static IReadOnlyList<Guid> CollectAncestorIdsFromChildrenMap(
+        IReadOnlyDictionary<Guid, IReadOnlyList<Node>> childrenByParent,
+        Guid selectedFolderId,
+        Guid? stopAtRootId = null)
+    {
+        if (childrenByParent == null || selectedFolderId == Guid.Empty)
+            return Array.Empty<Guid>();
+
+        var parentOf = new Dictionary<Guid, Guid>();
+        foreach (var (parent, kids) in childrenByParent)
+        {
+            if (kids == null) continue;
+            foreach (var kid in kids)
+            {
+                if (kid.Id == Guid.Empty || kid.Id == parent) continue;
+                // First parent wins (stable); do not overwrite with later twins.
+                parentOf.TryAdd(kid.Id, parent);
+            }
+        }
+
+        var result = new List<Guid>();
+        var seen = new HashSet<Guid>();
+        var current = selectedFolderId;
+        while (parentOf.TryGetValue(current, out var parent)
+               && parent != Guid.Empty
+               && seen.Add(parent))
+        {
+            result.Add(parent);
+            if (stopAtRootId is { } stop && stop != Guid.Empty && parent == stop)
+                break;
+            current = parent;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// FVS1 offline: union breadcrumb + children-map ancestors into an expand set so a nested
+    /// selected folder becomes visible (parent expanded + child selected after ProjectVisible).
+    /// </summary>
+    public static HashSet<Guid> ExpandSetForSelectedReveal(
+        IReadOnlyList<Guid>? breadcrumbTrail,
+        IReadOnlyDictionary<Guid, IReadOnlyList<Node>>? childrenByParent,
+        Guid selectedFolderId,
+        Guid? treeRootId = null)
+    {
+        var set = new HashSet<Guid>();
+        if (selectedFolderId == Guid.Empty)
+            return set;
+
+        if (breadcrumbTrail != null)
+        {
+            foreach (var id in AncestorIdsToExpandForReveal(breadcrumbTrail, selectedFolderId))
+                set.Add(id);
+        }
+
+        if (childrenByParent != null)
+        {
+            foreach (var id in CollectAncestorIdsFromChildrenMap(
+                         childrenByParent, selectedFolderId, treeRootId))
+                set.Add(id);
+        }
+
+        if (treeRootId is { } root && root != Guid.Empty)
+            set.Add(root);
+        return set;
+    }
+
+    /// <summary>
     /// Full DFS flatten (legacy / tests). Prefer <see cref="ProjectVisible"/> for E9b UI.
     /// </summary>
     public static IReadOnlyList<FlatRow> Flatten(

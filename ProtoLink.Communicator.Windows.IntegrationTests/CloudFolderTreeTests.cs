@@ -82,6 +82,59 @@ public class CloudFolderTreeTests
         Assert.Equal(file, CloudFolderTree.SelectedFolderId(isFileOpen: false, file, parent));
     }
 
+    /// <summary>AT-FVS1-6: nested open under collapsed parent → expand ancestors + child selected.</summary>
+    [Fact]
+    public void ExpandSetForSelectedReveal_NestedUnderCollapsed_ParentExpandedChildSelected()
+    {
+        var root = Guid.NewGuid();
+        var parent = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        var map = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [root] = new[] { new CloudFolderTree.Node(parent, "Parent") },
+            [parent] = new[] { new CloudFolderTree.Node(child, "Child") }
+        };
+        var trail = new[] { root, parent, child };
+        // Cold: only root expanded (parent collapsed) — child not visible.
+        var collapsed = new HashSet<Guid> { root };
+        Assert.DoesNotContain(
+            child,
+            CloudFolderTree.ProjectVisible(
+                new CloudFolderTree.Node(root, "Root"),
+                map,
+                collapsed,
+                loadedParentIds: new HashSet<Guid> { root, parent },
+                selectedId: child).Select(r => r.Id));
+
+        var expand = CloudFolderTree.ExpandSetForSelectedReveal(trail, map, child, root);
+        Assert.Contains(root, expand);
+        Assert.Contains(parent, expand);
+        Assert.DoesNotContain(child, expand); // selected need not be expanded to be visible
+
+        var rows = CloudFolderTree.ProjectVisible(
+            new CloudFolderTree.Node(root, "Root"),
+            map,
+            expand,
+            loadedParentIds: new HashSet<Guid> { root, parent },
+            selectedId: child);
+        Assert.Contains(child, rows.Select(r => r.Id));
+        Assert.True(rows.Single(r => r.Id == child).Selected);
+        Assert.True(rows.Single(r => r.Id == parent).IsExpanded);
+    }
+
+    [Fact]
+    public void AncestorIdsToExpandForReveal_StopsAtSelected()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var c = Guid.NewGuid();
+        var ids = CloudFolderTree.AncestorIdsToExpandForReveal(new[] { a, b, c }, c);
+        Assert.Equal(new[] { a, b }, ids);
+        // Selected not on trail → expand full known trail (soft; map walk may refine).
+        Assert.Equal(new[] { a, b }, CloudFolderTree.AncestorIdsToExpandForReveal(new[] { a, b }, Guid.NewGuid()));
+        Assert.Empty(CloudFolderTree.AncestorIdsToExpandForReveal(new[] { a, b }, Guid.Empty));
+    }
+
     [Fact]
     public void ProjectVisible_StartsCollapsed_HidesGrandchildren()
     {

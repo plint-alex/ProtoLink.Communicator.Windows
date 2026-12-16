@@ -95,6 +95,58 @@ public partial class CloudViewModel
             r.IsSelected = folderId is { } id && r.Id == id;
     }
 
+    /// <summary>
+    /// FVS1: expand ancestors of the selected folder (breadcrumb + children-map) so ProjectVisible
+    /// can paint the row, then stamp selection. Soft: virtual / empty selected is a no-op expand.
+    /// </summary>
+    private void RevealSelectedFolderInTree(Guid? folderId)
+    {
+        if (folderId is not { } id || id == Guid.Empty || CloudVirtualNodes.IsVirtual(id))
+        {
+            ApplyOptimisticFolderTreeSelection(folderId);
+            return;
+        }
+
+        var trail = BreadcrumbPath
+            .Select(b => b.Id)
+            .Where(x => x != Guid.Empty && !CloudVirtualNodes.IsVirtual(x))
+            .ToList();
+        var expand = CloudFolderTree.ExpandSetForSelectedReveal(
+            trail,
+            _folderTreeChildren,
+            id,
+            _folderTreeRootId);
+        var touched = false;
+        foreach (var ancestorId in expand)
+        {
+            if (_folderTreeExpanded.Add(ancestorId))
+                touched = true;
+        }
+
+        if (touched || FolderTreeRows.Count == 0 || FolderTreeRows.All(r => r.Id != id))
+            RebuildFolderTreeRows();
+        ApplyOptimisticFolderTreeSelection(id);
+    }
+
+    /// <summary>
+    /// FVS1: after sync expand, Ensure* kids for expanded ancestors when the selected row is still
+    /// missing (collapsed parent never loaded). Soft-fail per Ensure* — do not wipe tree.
+    /// </summary>
+    private async Task EnsureSelectedFolderVisibleInTreeAsync(Guid? folderId)
+    {
+        RevealSelectedFolderInTree(folderId);
+        if (folderId is not { } id || id == Guid.Empty || CloudVirtualNodes.IsVirtual(id))
+            return;
+        if (FolderTreeRows.Any(r => r.Id == id))
+            return;
+        if (_folderTreeRootId is not { } treeRoot || treeRoot == Guid.Empty)
+            return;
+
+        await EnsureExpandedFolderChildrenLoadedAsync(treeRoot).ConfigureAwait(true);
+        RebuildFolderTreeRows();
+        ApplyOptimisticFolderTreeSelection(id);
+    }
+
     private async Task OpenFolderTreeRowAsync(CloudFolderTreeRowViewModel row)
     {
         // CTS1 Loading placeholder is chrome only — never navigate / GetEntities.
