@@ -319,6 +319,10 @@ public partial class CloudViewModel
             await EnsureExpandedFolderChildrenLoadedAsync(treeRoot).ConfigureAwait(true);
             if (refreshGen != _folderTreeRefreshGeneration) return;
 
+            // FTM1: eager recursive metadata fill (no visual expand) so parents paint ASAP.
+            await EagerPrefetchFolderTreeMetadataAsync(treeRoot).ConfigureAwait(true);
+            if (refreshGen != _folderTreeRefreshGeneration) return;
+
             _folderTreeRootId = treeRoot;
             RebuildFolderTreeRows();
         }
@@ -346,6 +350,45 @@ public partial class CloudViewModel
                 if (_folderTreeLoaded.Contains(id)) continue;
                 if (!await TryEnsureFolderTreeChildrenLoadedAsync(id))
                     continue; // soft-fail: leave unloaded; expand set stays for retry
+            }
+        }
+    }
+
+    /// <summary>
+    /// FTM1: BFS Ensure* for lasting sync metadata without expanding visual rows.
+    /// Parents rebuild after each load so complete chrome paints ASAP while descendants continue.
+    /// Caps work to DefaultMaxFolders; NFR-SYNC-1 soft-fail leaves Incomplete gray per item.
+    /// </summary>
+    private async Task EagerPrefetchFolderTreeMetadataAsync(Guid treeRoot)
+    {
+        if (treeRoot == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(treeRoot))
+            return;
+
+        var queue = new Queue<Guid>();
+        queue.Enqueue(treeRoot);
+        var visited = 0;
+        var maxNodes = CloudFolderTree.DefaultMaxFolders;
+        while (queue.Count > 0 && visited < maxNodes)
+        {
+            var id = queue.Dequeue();
+            if (CloudFolderTree.IsStartupLoadingPlaceholder(id)) continue;
+
+            if (!_folderTreeLoaded.Contains(id))
+            {
+                if (!await TryEnsureFolderTreeChildrenLoadedAsync(id).ConfigureAwait(true))
+                    continue; // soft-fail: leave Incomplete; do not wipe tree
+                visited++;
+                // Parent rows may already be visible — refresh chrome as soon as this node completes.
+                RebuildFolderTreeRows();
+            }
+
+            if (!_folderTreeChildren.TryGetValue(id, out var kids) || kids == null)
+                continue;
+            foreach (var kid in kids)
+            {
+                if (CloudFolderTree.IsStartupLoadingPlaceholder(kid.Id)) continue;
+                if (_folderTreeLoaded.Contains(kid.Id)) continue;
+                queue.Enqueue(kid.Id);
             }
         }
     }
@@ -1714,15 +1757,18 @@ public partial class CloudViewModel
         if (IsFolderSynced(id))
         {
             _folderTreeUnderMap.Add(id);
-            // FSC1/ASC1: Soft Ready / CloudRoot wipe may leave CloudOnly on a SyncMapping root —
-            // upgrade to Both so chrome is Mapped green without waiting for Ensure* expand.
+            // FTM1: Incomplete/Unknown under map stays Unknown (gray) until Ensure/union stamps
+            // real Both — do not invent Mapped green from Soft Ready alone.
+            // ASC1: CloudOnly wipe on a SyncMapping root may upgrade to Both (known cloud fact).
             // Keep LocalOnly (UAM1 bang / MappedNotSynced honesty under map).
             if (!_folderTreePresence.TryGetValue(id, out var cur)
-                || cur == CloudInteractiveListing.CloudPresenceKind.Unknown
-                || cur == CloudInteractiveListing.CloudPresenceKind.CloudOnly)
+                || cur == CloudInteractiveListing.CloudPresenceKind.Unknown)
             {
-                _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.Both;
+                return;
             }
+
+            if (cur == CloudInteractiveListing.CloudPresenceKind.CloudOnly)
+                _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.Both;
             return;
         }
 

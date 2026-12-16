@@ -285,9 +285,10 @@ public static class CloudInteractiveListing
     };
 
     /// <summary>
-    /// FPI1: map CML1 presence + under-SyncMapping into Folders-tree chrome.
+    /// FPI1/FTM1: map CML1 presence + under-SyncMapping into Folders-tree chrome.
     /// Unmapped LocalOnly → Local; unmapped CloudOnly → Cloud; under map Both → Mapped;
-    /// under map LocalOnly/CloudOnly → MappedNotSynced. Under map with Unknown → Mapped.
+    /// under map LocalOnly/CloudOnly → MappedNotSynced.
+    /// FTM1: under map Unknown → Unknown (gray) — never premature Mapped green.
     /// SNL1: under map never returns Local (LocalOnly → MappedNotSynced).
     /// </summary>
     public static FolderTreeChromeKind ResolveFolderTreeChrome(
@@ -301,7 +302,7 @@ public static class CloudInteractiveListing
                 CloudPresenceKind.Both => FolderTreeChromeKind.Mapped,
                 CloudPresenceKind.LocalOnly or CloudPresenceKind.CloudOnly =>
                     FolderTreeChromeKind.MappedNotSynced,
-                _ => FolderTreeChromeKind.Mapped
+                _ => FolderTreeChromeKind.Unknown
             };
         }
 

@@ -631,6 +631,29 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
+    public void FolderTreeChrome_Ftm1_UnderMapUnknownIsGrayNotMapped()
+    {
+        // AT-FTM1-2/6: Incomplete under Sync map must not invent Mapped green.
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Unknown,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.Unknown, underSyncMap: true));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusUnknownArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Unknown, darkChrome: false));
+        // Complete Both still Mapped (AT-FTM1-4); Incomplete→complete without Expand.
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.Both, underSyncMap: true));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeStatusMappedArgb,
+            CloudInteractiveListing.FolderTreeStatusArgb(
+                CloudInteractiveListing.FolderTreeChromeKind.Mapped, darkChrome: false));
+    }
+
+    [Fact]
     public void FolderTreeChrome_Fpi1_FourDistinctStates()
     {
         Assert.Equal(
@@ -653,6 +676,10 @@ public class CloudInteractiveListingTests
             CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced,
             CloudInteractiveListing.ResolveFolderTreeChrome(
                 CloudInteractiveListing.CloudPresenceKind.CloudOnly, underSyncMap: true));
+        Assert.Equal(
+            CloudInteractiveListing.FolderTreeChromeKind.Unknown,
+            CloudInteractiveListing.ResolveFolderTreeChrome(
+                CloudInteractiveListing.CloudPresenceKind.Unknown, underSyncMap: true));
 
         Assert.Equal("Local", CloudInteractiveListing.FolderTreeChromeLabel(
             CloudInteractiveListing.FolderTreeChromeKind.Local));
