@@ -9,4 +9,9 @@ public sealed record CloudFileSnapshot
     public long SizeBytes { get; init; }
 
     public string ContentHash { get; init; } = "";
+
+    /// <summary>
+    /// Soft Ready disposable body for LBS1 Apply (Add/Update). Null = meta-only mark.
+    /// </summary>
+    public byte[]? Payload { get; init; }
 }

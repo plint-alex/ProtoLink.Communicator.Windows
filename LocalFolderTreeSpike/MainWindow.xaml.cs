@@ -37,7 +37,7 @@ public partial class MainWindow : Window
         var version = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion ?? "dev";
-        Title = $"Local Folder Tree Spike (LCO1) {version} — PID {Environment.ProcessId}";
+        Title = $"Local Folder Tree Spike (LBS1) {version} — PID {Environment.ProcessId}";
         AutomationProperties.SetName(this, "Local Folder Tree Spike");
 
         // Local-first: paint saved metadata from SQLite before any cloud fetch (LFS1 held).
@@ -189,14 +189,17 @@ public partial class MainWindow : Window
 
         try
         {
+            var softFails = new List<string>();
             var next = await Task.Run(() =>
             {
                 var scanned = _pipeline.RunLocalScan(rootsSnapshot, previous);
                 foreach (var root in scanned.RootPaths.ToArray())
                 {
-                    // Soft Ready disposable fixture: match local + intentional Update/Add/Remove marks.
+                    // Soft Ready disposable fixture: match local + intentional Update/Add/Remove marks,
+                    // then LBS1 apply those plans as local byte ops (same serial update).
                     var fixture = BuildSoftReadyFixture(scanned, root);
                     scanned = _pipeline.RunCloudReconcile(scanned, root, fixture);
+                    scanned = _pipeline.RunBytePlanApply(scanned, root, fixture, softFailures: softFails);
                 }
 
                 return scanned;
@@ -207,8 +210,9 @@ public partial class MainWindow : Window
             PaintRootsFromState();
             PaintChildrenPanel();
             var plans = _state.Items.Values.Count(i => i.BytePlan != BytePlanKind.None);
+            var softNote = softFails.Count == 0 ? "" : $" · softFails={softFails.Count}";
             StatusText.Text =
-                $"Updated {_state.Items.Count} items · look={_lookMode} · phase={_state.LastPaintPhase} · bytePlans={plans} · {_store.DatabaseFilePath}";
+                $"Updated {_state.Items.Count} items · look={_lookMode} · phase={_state.LastPaintPhase} · bytePlans={plans}{softNote} · {_store.DatabaseFilePath}";
         }
         catch (Exception ex)
         {
@@ -222,7 +226,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Soft Ready fixture: mostly matching cloud meta, plus one Update / Remove / Add when possible
-    /// so byte-plan markers are visible without SyncEngine.
+    /// so BytePlan marks appear; payloads enable LBS1 Apply without SyncEngine.
     /// </summary>
     internal static IReadOnlyList<CloudFileSnapshot> BuildSoftReadyFixture(
         LocalSpikeStateDocument local,
@@ -247,30 +251,49 @@ public partial class MainWindow : Window
             .OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        string? omit = files.Count >= 2 ? files[^1] : null;
-        (string RelativePath, long SizeBytes, string ContentHash)? ov = null;
-        if (files.Count >= 1)
+        // LBS1: Soft Ready debt is one-shot / idempotent so Apply does not eat user files every 15s.
+        // Remove only targets an explicit demo leaf; Update only when bytes still differ; Add only when missing.
+        const string removeDemoRel = "_lbs1_remove_me.txt";
+        string? omit = files.FirstOrDefault(f =>
+            string.Equals(f, removeDemoRel, StringComparison.OrdinalIgnoreCase));
+
+        (string RelativePath, long SizeBytes, string ContentHash, byte[]? Payload)? ov = null;
+        var firstLocal = files
+            .FirstOrDefault(f =>
+                !string.Equals(f, "_lfs1_cloud_only.txt", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(f, removeDemoRel, StringComparison.OrdinalIgnoreCase));
+        if (firstLocal is not null)
         {
-            var first = files[0];
-            ov = (first, 999_999, "lfs1-intentional-update-hash");
+            var payload = SoftReadyPayload.IntentionalUpdate;
+            var targetHash = SoftReadyPayload.Hash(payload);
+            var fullFirst = Path.GetFullPath(Path.Combine(
+                Path.GetFullPath(rootPath),
+                firstLocal.Replace('/', Path.DirectorySeparatorChar)));
+            var currentHash = local.Items.TryGetValue(fullFirst, out var row)
+                ? row.ContentHash
+                : null;
+            if (!string.Equals(currentHash, targetHash, StringComparison.OrdinalIgnoreCase))
+            {
+                ov = (firstLocal, payload.LongLength, targetHash, payload);
+            }
         }
 
-        var extra = new List<CloudFileSnapshot>
+        var extra = new List<CloudFileSnapshot>();
+        var cloudOnlyFull = Path.GetFullPath(Path.Combine(
+            Path.GetFullPath(rootPath),
+            "_lfs1_cloud_only.txt"));
+        if (!File.Exists(cloudOnlyFull)
+            && !local.Items.ContainsKey(cloudOnlyFull))
         {
-            new()
-            {
-                RelativePath = "_lfs1_cloud_only.txt",
-                SizeBytes = 4,
-                ContentHash = "lfs1-cloud-only"
-            }
-        };
+            extra.Add(SoftReadyPayload.File("_lfs1_cloud_only.txt", SoftReadyPayload.CloudOnly));
+        }
 
         return CloudBytePlanReconciler.BuildMatchingFixture(
             local,
             rootPath,
-            extraCloudOnly: extra,
+            extraCloudOnly: extra.Count == 0 ? null : extra,
             omitLocalRelativePaths: omit is null ? null : new[] { omit },
-            overrideHashes: ov is null
+            overrideFiles: ov is null
                 ? null
                 : new[] { ov.Value });
     }

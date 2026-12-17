@@ -21,22 +21,18 @@ public class CloudBytePlanReconcilerTests
         try
         {
             var scanned = LocalSpikeScanner.Scan(new[] { root });
+            var updatePayload = SoftReadyPayload.IntentionalUpdate;
             var fixture = CloudBytePlanReconciler.BuildMatchingFixture(
                 scanned,
                 root,
                 extraCloudOnly: new[]
                 {
-                    new CloudFileSnapshot
-                    {
-                        RelativePath = "cloud-only.txt",
-                        SizeBytes = 3,
-                        ContentHash = "cloudhash"
-                    }
+                    SoftReadyPayload.File("cloud-only.txt", SoftReadyPayload.CloudOnly)
                 },
                 omitLocalRelativePaths: new[] { "remove.txt" },
-                overrideHashes: new[]
+                overrideFiles: new (string, long, string, byte[]?)[]
                 {
-                    ("update.txt", 99L, "new-hash")
+                    ("update.txt", updatePayload.LongLength, SoftReadyPayload.Hash(updatePayload), updatePayload)
                 });
 
             var next = CloudBytePlanReconciler.Reconcile(scanned, fixture, root);

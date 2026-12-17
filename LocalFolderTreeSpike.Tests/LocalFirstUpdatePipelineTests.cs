@@ -29,18 +29,20 @@ public class LocalFirstUpdatePipelineTests
 
             var fixture = CloudBytePlanReconciler.BuildMatchingFixture(scanned, root);
             var clouded = pipeline.RunCloudReconcile(scanned, root, fixture);
+            var applied = pipeline.RunBytePlanApply(clouded, root, fixture);
 
             Assert.Equal(
                 new[]
                 {
                     LocalFirstUpdatePipeline.PhaseLocalPaint,
                     LocalFirstUpdatePipeline.PhaseLocalScan,
-                    LocalFirstUpdatePipeline.PhaseCloudReconcile
+                    LocalFirstUpdatePipeline.PhaseCloudReconcile,
+                    LocalFirstUpdatePipeline.PhaseByteApply
                 },
                 pipeline.PhaseLog.ToArray());
-            Assert.Equal(LocalFirstUpdatePipeline.PhaseCloudReconcile, clouded.LastPaintPhase);
+            Assert.Equal(LocalFirstUpdatePipeline.PhaseByteApply, applied.LastPaintPhase);
             Assert.Contains(
-                clouded.Items.Values,
+                applied.Items.Values,
                 i => i.Chrome == SpikeChromeKind.Mapped && !i.IsDirectory);
         }
         finally

@@ -1,7 +1,7 @@
 namespace LocalFolderTreeSpike;
 
 /// <summary>
-/// LFS1 local-first order: paint saved local metadata → local scan/update → cloud reconcile + byte plans.
+/// LFS1 local-first order: paint saved local metadata → local scan/update → cloud reconcile → LBS1 byte apply.
 /// Serial: caller must hold <see cref="SerialUpdateGuard"/>.
 /// </summary>
 public sealed class LocalFirstUpdatePipeline
@@ -9,6 +9,7 @@ public sealed class LocalFirstUpdatePipeline
     public const string PhaseLocalPaint = "local-paint";
     public const string PhaseLocalScan = "local-scan";
     public const string PhaseCloudReconcile = "cloud-reconcile";
+    public const string PhaseByteApply = "byte-apply";
 
     public IReadOnlyList<string> PhaseLog => _phaseLog;
 
@@ -51,6 +52,22 @@ public sealed class LocalFirstUpdatePipeline
         next.PhaseLog = local.PhaseLog.ToList();
         next.LastPaintPhase = local.LastPaintPhase;
         Mark(next, PhaseCloudReconcile);
+        return next;
+    }
+
+    /// <summary>LBS1: execute BytePlan Add/Update/Remove after Soft Ready reconcile (same serial update).</summary>
+    public LocalSpikeStateDocument RunBytePlanApply(
+        LocalSpikeStateDocument local,
+        string rootPath,
+        IReadOnlyList<CloudFileSnapshot> cloudFiles,
+        DateTimeOffset? now = null,
+        ICollection<string>? softFailures = null)
+    {
+        ArgumentNullException.ThrowIfNull(local);
+        var next = BytePlanApplier.Apply(local, cloudFiles, rootPath, now, softFailures);
+        next.PhaseLog = local.PhaseLog.ToList();
+        next.LastPaintPhase = local.LastPaintPhase;
+        Mark(next, PhaseByteApply);
         return next;
     }
 

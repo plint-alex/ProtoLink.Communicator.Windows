@@ -4,7 +4,8 @@ namespace LocalFolderTreeSpike;
 
 /// <summary>
 /// After local paint/scan: reconcile Soft Ready cloud fixture into local store.
-/// Marks file bytes Add / Update / Remove. Does not pull Communicator SyncEngine.
+/// Marks file bytes Add / Update / Remove (LBS1 <see cref="BytePlanApplier"/> executes them).
+/// Does not pull Communicator SyncEngine.
 /// </summary>
 public static class CloudBytePlanReconciler
 {
@@ -132,14 +133,14 @@ public static class CloudBytePlanReconciler
         string rootPath,
         IEnumerable<CloudFileSnapshot>? extraCloudOnly = null,
         IEnumerable<string>? omitLocalRelativePaths = null,
-        IEnumerable<(string RelativePath, long SizeBytes, string ContentHash)>? overrideHashes = null)
+        IEnumerable<(string RelativePath, long SizeBytes, string ContentHash, byte[]? Payload)>? overrideFiles = null)
     {
         ArgumentNullException.ThrowIfNull(local);
         var fullRoot = Path.GetFullPath(rootPath);
         var omit = new HashSet<string>(
             (omitLocalRelativePaths ?? Array.Empty<string>()).Select(NormalizeRel),
             StringComparer.OrdinalIgnoreCase);
-        var overrides = (overrideHashes ?? Array.Empty<(string, long, string)>())
+        var overrides = (overrideFiles ?? Array.Empty<(string, long, string, byte[]?)>())
             .ToDictionary(x => NormalizeRel(x.RelativePath), x => x, StringComparer.OrdinalIgnoreCase);
 
         var list = new List<CloudFileSnapshot>();
@@ -157,7 +158,8 @@ public static class CloudBytePlanReconciler
                 {
                     RelativePath = rel,
                     SizeBytes = ov.SizeBytes,
-                    ContentHash = ov.ContentHash
+                    ContentHash = ov.ContentHash,
+                    Payload = ov.Payload
                 });
             }
             else
