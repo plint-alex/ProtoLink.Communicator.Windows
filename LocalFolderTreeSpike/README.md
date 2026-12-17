@@ -1,6 +1,18 @@
-# Local Folder Tree Spike (LTA1)
+# Local Folder Tree Spike (LSS1)
 
-Minimal **Windows-only** WPF app: add local folder roots and expand/collapse **subfolders from disk**. No SyncEngine, Cloud, Api, Map, Notes, or Messenger.
+Minimal **Windows-only** WPF app: local folder roots, expand/collapse subfolders, **persisted local state**, **serial periodic refresh**, and a **right children panel** (name / size / hash / stateUpdatedAt). No SyncEngine, Cloud, Api, Map, Notes, or Messenger.
+
+**Version:** `0.2.0-lss1` (extends CLOSED LTA1 `0.1.0-lta1`).
+
+## Persist path
+
+State JSON (roots + item metadata):
+
+`%LocalAppData%\ProtoLink\LocalFolderTreeSpike\state.json`
+
+Example: `C:\Users\<you>\AppData\Local\ProtoLink\LocalFolderTreeSpike\state.json`
+
+Cold start restores roots from this file without re-picking folders. Periodic refresh (15s) and **Refresh now** re-scan disk; a new update does not start while the previous is running.
 
 ## Run
 
@@ -19,11 +31,12 @@ Start-Process "LocalFolderTreeSpike\bin\Debug\net10.0-windows\LocalFolderTreeSpi
 
 ## Use
 
-1. Click **Add folder…** and pick a local directory.
-2. The root appears in the tree.
-3. Expand a node to load real disk subfolders (lazy, on expand).
+1. Click **Add folder…** and pick a local directory (persisted immediately; scan fills metadata).
+2. Expand tree nodes for subfolders (lazy disk load).
+3. Select a folder → right panel lists **direct children** (files + folders) with name, size, hash, stateUpdatedAt.
+4. Wait for the timer or click **Refresh now** — overlapping updates are skipped.
 
 ## Scope
 
-- **In:** multi-root local tree, expand/collapse, offline disk read.
-- **Out (v1):** sync, cloud, files pane, status colors, Android/web.
+- **In:** multi-root local tree, persist/restore, serial refresh, children panel columns.
+- **Out:** sync, cloud, Communicator chrome, Android/web.
