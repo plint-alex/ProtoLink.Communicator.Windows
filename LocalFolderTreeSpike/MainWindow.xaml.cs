@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private LocalSpikeStateDocument _state;
     private string? _selectedFolderPath;
     private bool _suppressSelectionCapture;
+    private LookMode _lookMode = LookMode.Combined;
 
     public MainWindow()
         : this(new LocalSpikeStateStore())
@@ -36,7 +37,7 @@ public partial class MainWindow : Window
         var version = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion ?? "dev";
-        Title = $"Local Folder Tree Spike (LDB1) {version} — PID {Environment.ProcessId}";
+        Title = $"Local Folder Tree Spike (LCO1) {version} — PID {Environment.ProcessId}";
         AutomationProperties.SetName(this, "Local Folder Tree Spike");
 
         // Local-first: paint saved metadata from SQLite before any cloud fetch (LFS1 held).
@@ -44,6 +45,7 @@ public partial class MainWindow : Window
         _state = _pipeline.PaintLocalFirst(loaded);
         PaintRootsFromState();
         PaintChildrenPanel();
+        UpdateLookChrome();
         StatusText.Text = $"Local-first paint · phase={_state.LastPaintPhase} · {_store.DatabaseFilePath}";
 
         _refreshTimer = new DispatcherTimer
@@ -66,6 +68,40 @@ public partial class MainWindow : Window
     public ObservableCollection<FolderNode> Roots { get; }
 
     public ObservableCollection<ChildRow> ChildrenRows { get; }
+
+    internal LookMode ActiveLookMode => _lookMode;
+
+    private void LookTab_OnChecked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.RadioButton { IsChecked: true } radio)
+        {
+            return;
+        }
+
+        var next = radio.Name switch
+        {
+            nameof(LocalLookTab) => LookMode.Local,
+            nameof(CloudLookTab) => LookMode.Cloud,
+            _ => LookMode.Combined
+        };
+
+        if (next == _lookMode)
+        {
+            return;
+        }
+
+        _lookMode = next;
+        // SRP1 soft: keep expand + selection when path still exists under the new look.
+        PaintRootsFromState();
+        PaintChildrenPanel();
+        UpdateLookChrome();
+        StatusText.Text = $"Look={_lookMode} · phase={_state.LastPaintPhase} · {_store.DatabaseFilePath}";
+    }
+
+    private void UpdateLookChrome()
+    {
+        ChildrenPanelTitle.Text = $"Children ({_lookMode} look)";
+    }
 
     private void AddFolderButton_OnClick(object sender, RoutedEventArgs e)
     {
@@ -172,7 +208,7 @@ public partial class MainWindow : Window
             PaintChildrenPanel();
             var plans = _state.Items.Values.Count(i => i.BytePlan != BytePlanKind.None);
             StatusText.Text =
-                $"Updated {_state.Items.Count} items · phase={_state.LastPaintPhase} · bytePlans={plans} · {_store.DatabaseFilePath}";
+                $"Updated {_state.Items.Count} items · look={_lookMode} · phase={_state.LastPaintPhase} · bytePlans={plans} · {_store.DatabaseFilePath}";
         }
         catch (Exception ex)
         {
@@ -263,14 +299,9 @@ public partial class MainWindow : Window
                     displayName = rootPath;
                 }
 
-                var chrome = SpikeChromeKind.Incomplete;
-                if (_state.Items.TryGetValue(rootPath, out var record))
-                {
-                    chrome = record.Chrome;
-                }
-
+                var chrome = ResolveTreeChrome(rootPath);
                 var root = new FolderNode(rootPath, displayName, chrome);
-                root.SetChromeLookup(LookupChrome);
+                root.SetChromeLookup(LookupDisplayChrome);
                 root.PrepareAsRoot();
                 Roots.Add(root);
             }
@@ -286,16 +317,39 @@ public partial class MainWindow : Window
         }
     }
 
-    private SpikeChromeKind LookupChrome(string path) =>
-        _store.QueryChrome(path)
-        ?? (_state.Items.TryGetValue(path, out var record) ? record.Chrome : SpikeChromeKind.Incomplete);
+    private SpikeChromeKind ResolveTreeChrome(string path)
+    {
+        if (!_state.Items.TryGetValue(path, out var record))
+        {
+            return SpikeChromeKind.Incomplete;
+        }
+
+        return LookFilter.DisplayChrome(record, _lookMode);
+    }
+
+    private SpikeChromeKind LookupDisplayChrome(string path)
+    {
+        if (_state.Items.TryGetValue(path, out var record))
+        {
+            return LookFilter.DisplayChrome(record, _lookMode);
+        }
+
+        var fromDb = _store.QueryChrome(path);
+        if (fromDb is null)
+        {
+            return SpikeChromeKind.Incomplete;
+        }
+
+        // DB chrome alone is sync chrome — only invent it on Combined.
+        return LookFilter.ShowsSyncStatusChrome(_lookMode) ? fromDb.Value : SpikeChromeKind.Incomplete;
+    }
 
     private void ApplyChromeToTree(IEnumerable<FolderNode> nodes)
     {
         foreach (var node in nodes)
         {
-            node.SetChromeLookup(LookupChrome);
-            node.SetChrome(LookupChrome(node.FullPath));
+            node.SetChromeLookup(LookupDisplayChrome);
+            node.SetChrome(LookupDisplayChrome(node.FullPath));
 
             if (node.Children.Count > 0 && node.Children[0].DisplayName != "…")
             {
@@ -314,7 +368,7 @@ public partial class MainWindow : Window
 
         // LDB1: children panel queries SQLite by parent relative path (indexed).
         var fromDb = _store.QueryDirectChildren(_selectedFolderPath);
-        foreach (var row in ChildrenProjector.ProjectRecords(fromDb))
+        foreach (var row in ChildrenProjector.ProjectRecords(fromDb, _lookMode))
         {
             ChildrenRows.Add(row);
         }

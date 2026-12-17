@@ -9,7 +9,8 @@ public static class ChildrenProjector
 {
     public static IReadOnlyList<ChildRow> ProjectDirectChildren(
         LocalSpikeStateDocument document,
-        string folderPath)
+        string folderPath,
+        LookMode look = LookMode.Combined)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
@@ -38,15 +39,18 @@ public static class ChildrenProjector
             matches.Add(item);
         }
 
-        return ProjectRecords(matches);
+        return ProjectRecords(matches, look);
     }
 
-    /// <summary>Map DB/query rows (LDB1) into children panel rows.</summary>
-    public static IReadOnlyList<ChildRow> ProjectRecords(IEnumerable<LocalItemRecord> items)
+    /// <summary>Map DB/query rows (LDB1) into children panel rows, filtered by LCO1 look.</summary>
+    public static IReadOnlyList<ChildRow> ProjectRecords(
+        IEnumerable<LocalItemRecord> items,
+        LookMode look = LookMode.Combined)
     {
         ArgumentNullException.ThrowIfNull(items);
 
         return items
+            .Where(item => LookFilter.IsVisible(item, look))
             .Select(item => new ChildRow
             {
                 Name = item.Name,
@@ -55,9 +59,9 @@ public static class ChildrenProjector
                 SizeDisplay = item.IsDirectory ? "—" : (item.SizeBytes?.ToString() ?? "—"),
                 HashDisplay = item.IsDirectory ? "—" : (string.IsNullOrEmpty(item.ContentHash) ? "—" : item.ContentHash),
                 StateUpdatedAt = item.StateUpdatedAt,
-                Chrome = item.Chrome,
-                StatusDisplay = SpikeStatusChrome.Label(item.Chrome),
-                BytePlanDisplay = item.BytePlan == BytePlanKind.None ? "—" : item.BytePlan.ToString()
+                Chrome = LookFilter.DisplayChrome(item, look),
+                StatusDisplay = LookFilter.StatusDisplay(item, look),
+                BytePlanDisplay = LookFilter.BytePlanDisplay(item, look)
             })
             .OrderByDescending(r => r.IsDirectory)
             .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
