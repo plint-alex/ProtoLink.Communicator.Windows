@@ -1017,6 +1017,42 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
+    public void ShowSyncAttentionForResolvedChrome_Lna1_LocalNeverBangs()
+    {
+        // Local chrome + any debt/rollup flag ⇒ no bang (AT-UAM1-8).
+        Assert.False(CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
+            CloudInteractiveListing.FolderTreeChromeKind.Local, attentionAfterRollup: true));
+        Assert.False(CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
+            CloudInteractiveListing.FolderTreeChromeKind.Local, attentionAfterRollup: false));
+
+        // LocalOnly-under-map paints MappedNotSynced — bang still allowed (CLOSED UAM1).
+        Assert.True(CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, attentionAfterRollup: true));
+        Assert.False(CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
+            CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, attentionAfterRollup: false));
+
+        Assert.True(CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
+            CloudInteractiveListing.FolderTreeChromeKind.Mapped, attentionAfterRollup: true));
+        Assert.False(CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
+            CloudInteractiveListing.FolderTreeChromeKind.Cloud, attentionAfterRollup: false));
+
+        // Chrome Local + NeedsSyncAttention debt still gates off.
+        var localChrome = CloudInteractiveListing.ResolveFolderTreeChrome(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: false);
+        Assert.Equal(CloudInteractiveListing.FolderTreeChromeKind.Local, localChrome);
+        var debtFlag = CloudInteractiveListing.NeedsSyncAttention(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: true);
+        Assert.True(debtFlag);
+        Assert.False(CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(localChrome, debtFlag));
+
+        // Under-map LocalOnly chrome is MappedNotSynced + bang.
+        var underMapChrome = CloudInteractiveListing.ResolveFolderTreeChrome(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: true);
+        Assert.Equal(CloudInteractiveListing.FolderTreeChromeKind.MappedNotSynced, underMapChrome);
+        Assert.True(CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(underMapChrome, debtFlag));
+    }
+
+    [Fact]
     public void HasLocalOnlyFileDebt_Uam1_IgnoresFoldersAndMatchedFiles()
     {
         var locals = new[]

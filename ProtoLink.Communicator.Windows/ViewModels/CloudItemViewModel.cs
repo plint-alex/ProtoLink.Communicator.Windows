@@ -178,9 +178,19 @@ public class CloudItemViewModel : ViewModelBase
          || (Presence == CloudInteractiveListing.CloudPresenceKind.Unknown
              && CloudItemSyncStatus.ShowsUnsyncedAffordance(SyncPhase)));
 
-    /// <summary>UAM1: LocalOnly under SyncMapping / mapped subtree → Needs sync a11y.</summary>
-    public bool NeedsSyncAttention =>
-        CloudInteractiveListing.NeedsSyncAttention(Presence, UnderSyncMap);
+    /// <summary>
+    /// UAM1: LocalOnly under SyncMapping / mapped subtree → Needs sync a11y.
+    /// LNA1: resolved Local (yellow) chrome never bangs even if UnderSyncMap races.
+    /// </summary>
+    public bool NeedsSyncAttention
+    {
+        get
+        {
+            var debt = CloudInteractiveListing.NeedsSyncAttention(Presence, UnderSyncMap);
+            var chrome = CloudInteractiveListing.ResolveFolderTreeChrome(Presence, UnderSyncMap);
+            return CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(chrome, debt);
+        }
+    }
 
     public string SyncBadgeAutomationName =>
         NeedsSyncAttention

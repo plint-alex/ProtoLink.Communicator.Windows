@@ -1932,8 +1932,9 @@ public partial class CloudViewModel
         {
             StampFolderTreePresenceForVisibleRow(row.Id);
             _folderTreePresence.TryGetValue(row.Id, out var presence);
-            var underMap = _folderTreeUnderMap.Contains(row.Id) || IsFolderSynced(row.Id)
-                || CloudInteractiveListing.IsProvisionalLocalId(row.Id);
+            // LNA1: provisional / QSL1 local-browse ids are NOT underSyncMap by id alone —
+            // PropagateUnderSyncMapByDepth inherits real map ancestry; listing stamp owns under-map kids.
+            var underMap = _folderTreeUnderMap.Contains(row.Id) || IsFolderSynced(row.Id);
             stamped.Add((row, presence, underMap));
         }
 
@@ -1962,9 +1963,7 @@ public partial class CloudViewModel
         CloudInteractiveListing.FolderTreeChromeKind FolderTreeBaseChromeOf(Guid childId)
         {
             _folderTreePresence.TryGetValue(childId, out var presence);
-            var under = _folderTreeUnderMap.Contains(childId)
-                || IsFolderSynced(childId)
-                || CloudInteractiveListing.IsProvisionalLocalId(childId);
+            var under = _folderTreeUnderMap.Contains(childId) || IsFolderSynced(childId);
             return CloudInteractiveListing.ResolveFolderTreeChrome(presence, under);
         }
 
@@ -1994,9 +1993,8 @@ public partial class CloudViewModel
                     childId =>
                     {
                         _folderTreePresence.TryGetValue(childId, out var presence);
-                        var under = _folderTreeUnderMap.Contains(childId)
-                            || IsFolderSynced(childId)
-                            || CloudInteractiveListing.IsProvisionalLocalId(childId);
+                        // LNA1: provisional id alone ≠ underSyncMap for NeedsSyncAttention.
+                        var under = _folderTreeUnderMap.Contains(childId) || IsFolderSynced(childId);
                         return CloudInteractiveListing.NeedsSyncAttention(presence, under)
                                || debtIds.Contains(childId);
                     });
@@ -2008,6 +2006,7 @@ public partial class CloudViewModel
         {
             var (row, presence, _) = stamped[i];
             var resolved = baseChrome[i];
+            var painted = rolled[i];
             FolderTreeRows.Add(new CloudFolderTreeRowViewModel
             {
                 Id = row.Id,
@@ -2019,9 +2018,11 @@ public partial class CloudViewModel
                 IsLoading = row.IsLoading,
                 Presence = presence,
                 UnderSyncMap = underPropagated[i],
-                ChromeRollup = rolled[i] != resolved ? rolled[i] : null,
+                ChromeRollup = painted != resolved ? painted : null,
                 FolderContentKind = ResolveFolderTreeContentKind(row.Id),
-                ShowSyncAttention = attention[i]
+                // LNA1: Local chrome ⇒ never bang (gate after debt/rollup).
+                ShowSyncAttention = CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
+                    painted, attention[i])
             });
         }
 
@@ -2087,11 +2088,11 @@ public partial class CloudViewModel
             return;
         }
 
-        // UAM1: provisional id ⇒ LocalOnly under map always (AT-UAM1-3). Soft Ready/Ensure* may have
-        // left CloudOnly/Both on the same id; MappedNotSynced chrome alone must not skip the bang.
+        // UAM1 AT-UAM1-3 + LNA1: provisional ⇒ LocalOnly presence (Soft Ready Both must not hide
+        // bang when already under a sync map via listing stamp). Do not invent underSyncMap from
+        // provisional id alone — yellow Local chrome is correct when not under a map.
         if (CloudInteractiveListing.IsProvisionalLocalId(id))
         {
-            _folderTreeUnderMap.Add(id);
             _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
             return;
         }

@@ -322,6 +322,16 @@ public static class CloudInteractiveListing
     public static bool NeedsSyncAttention(CloudPresenceKind presence, bool underSyncMap) =>
         underSyncMap && presence == CloudPresenceKind.LocalOnly;
 
+    /// <summary>
+    /// LNA1 / AT-UAM1-8: resolved Local (yellow) chrome must never show UAM1 bang — even when
+    /// debtIds / rollup / provisional races would otherwise set attention. Bang remains only for
+    /// LocalOnly-under-map (MappedNotSynced debt) per CLOSED UAM1.
+    /// </summary>
+    public static bool ShowSyncAttentionForResolvedChrome(
+        FolderTreeChromeKind chrome,
+        bool attentionAfterRollup) =>
+        attentionAfterRollup && chrome != FolderTreeChromeKind.Local;
+
     /// <summary>UAM1 trailing attention glyph (tree + contents).</summary>
     public const string SyncAttentionGlyph = "!";
 
