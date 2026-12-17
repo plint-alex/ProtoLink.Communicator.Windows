@@ -1,9 +1,9 @@
 namespace ProtoLink.Communicator.Windows.Navigation;
 
 /// <summary>
-/// Cloud Explorer column policy (E9 / E9d / E9e / E9h / TWX1).
-/// Wide (≥700): E9e two-panel with TWX1 permanence when rows exist.
-/// Narrow (&lt;700): E9h tree XOR contents. Back chrome XOR tree paint (HBT1/TWX1).
+/// Cloud Explorer column policy (E9 / E9d / E9e / E9h / TWX1 / FTV1).
+/// Wide (≥700): E9e two-panel with TWX1/FTV1 permanence when rows exist (incl. Syncing).
+/// Narrow (&lt;700): E9h tree XOR contents. Back chrome XOR tree paint (HBT1/TWX1/FTV1).
 /// </summary>
 public static class CloudExplorerColumnLayout
 {
@@ -110,6 +110,25 @@ public static class CloudExplorerColumnLayout
         var back = MayPaintBackChrome(isCompactLayout, panel, showFolderTree);
         return tree != back;
     }
+
+    /// <summary>
+    /// FTV1 AT-FTV1-3: Folders tree may hide only on narrow + contents/folder view with rows
+    /// (Back may paint). Wide must never use contents-only hide while rows exist.
+    /// </summary>
+    public static bool MayHideTreeForNarrowContents(
+        bool isCompactLayout,
+        CompactPanel panel,
+        bool showFolderTree)
+        => isCompactLayout
+           && showFolderTree
+           && panel == CompactPanel.Contents
+           && !ShouldShowTreePanel(isCompactLayout, panel, showFolderTree);
+
+    /// <summary>
+    /// FTV1 AT-FTV1-1/3: wide + rows ⇒ tree stays; hide path is narrow contents only.
+    /// </summary>
+    public static bool WideContentsOnlyWithoutTreeForbidden(bool isCompactLayout, bool showFolderTree)
+        => !isCompactLayout && showFolderTree;
 
     /// <summary>
     /// HBT1 / QBP1 / TWX1 shell ←: compact + CanGoBack + tree panel not painted.

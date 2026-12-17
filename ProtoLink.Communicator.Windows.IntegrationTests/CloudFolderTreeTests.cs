@@ -1076,6 +1076,40 @@ public class CloudFolderTreeTests
         Assert.Empty(next);
     }
 
+    /// <summary>FTV1 AT-FTV1-1: empty projection must not wipe lasting painted chrome mid Sync.</summary>
+    [Fact]
+    public void ShouldRetainPaintedFolderTreeRows_Ftv1_LastingRowsSurviveEmptyProjection()
+    {
+        var notes = Guid.NewGuid();
+        Assert.True(CloudFolderTree.ShouldRetainPaintedFolderTreeRows(
+            new[] { notes },
+            newVisibleCount: 0,
+            refreshOrBusyInFlight: false));
+        Assert.True(CloudFolderTree.ShouldRetainPaintedFolderTreeRows(
+            new[] { notes },
+            newVisibleCount: 0,
+            refreshOrBusyInFlight: true));
+        Assert.False(CloudFolderTree.ShouldRetainPaintedFolderTreeRows(
+            new[] { notes },
+            newVisibleCount: 1,
+            refreshOrBusyInFlight: true));
+        Assert.False(CloudFolderTree.ShouldRetainPaintedFolderTreeRows(
+            Array.Empty<Guid>(),
+            newVisibleCount: 0,
+            refreshOrBusyInFlight: true));
+    }
+
+    /// <summary>FTV1: Loading-only chrome retains while Sync/refresh in flight; settles to E9d when idle.</summary>
+    [Fact]
+    public void ShouldRetainPaintedFolderTreeRows_Ftv1_LoadingOnlyOnlyWhileBusy()
+    {
+        var loading = new[] { CloudFolderTree.StartupLoadingPlaceholderId };
+        Assert.True(CloudFolderTree.ShouldRetainPaintedFolderTreeRows(
+            loading, newVisibleCount: 0, refreshOrBusyInFlight: true));
+        Assert.False(CloudFolderTree.ShouldRetainPaintedFolderTreeRows(
+            loading, newVisibleCount: 0, refreshOrBusyInFlight: false));
+    }
+
     [Fact]
     public void ShouldBlankExpandForFolderCap_Mlc1_UnderMapNeverBlanks()
     {

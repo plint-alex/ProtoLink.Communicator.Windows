@@ -454,6 +454,34 @@ public static class CloudFolderTree
     }
 
     /// <summary>
+    /// FTV1 / AT-FTV1-1: empty projection must not wipe already-painted Folders chrome mid Sync /
+    /// Soft Ready refresh (wide ShowFolderTree=false ⇒ contents-only + no ←). Lasting folder rows
+    /// always retain; Loading-only retains while refresh/busy is still in flight. Genuine E9d
+    /// empty collapse only when prior was empty or Loading settled with no kids.
+    /// </summary>
+    public static bool ShouldRetainPaintedFolderTreeRows(
+        IEnumerable<Guid>? priorPaintedIds,
+        int newVisibleCount,
+        bool refreshOrBusyInFlight)
+    {
+        if (newVisibleCount > 0 || priorPaintedIds == null)
+            return false;
+
+        var any = false;
+        var lasting = false;
+        foreach (var id in priorPaintedIds)
+        {
+            any = true;
+            if (!IsStartupLoadingPlaceholder(id))
+                lasting = true;
+        }
+
+        if (!any) return false;
+        if (lasting) return true;
+        return refreshOrBusyInFlight;
+    }
+
+    /// <summary>
     /// QSN1: append extra folder roots (e.g. unmapped NotesRootPaths) onto an ASAP / Soft Ready
     /// seed without duplicates. Does not drop Loading placeholders — caller merges via
     /// <see cref="ApplyFolderTreeSeedNodes"/> / PreferIncoming as needed.

@@ -2082,7 +2082,27 @@ public partial class CloudViewModel
                 _folderTreeLoading);
         }
 
+        // FTV1: project empty before Clear — mid Sync/Soft Ready zero-row must not flip
+        // ShowFolderTree=false on wide (contents-only + no ←). ClearFolderTree still wipes.
+        var refreshOrBusy = _folderTreeRefreshRunning
+            || _folderTreeLoading.Count > 0
+            || CloudBigFolderOpControl.IsCancellableBusyStatus(StatusText);
+        if (CloudFolderTree.ShouldRetainPaintedFolderTreeRows(
+                FolderTreeRows.Select(r => r.Id),
+                visible.Count,
+                refreshOrBusy))
+        {
+            return;
+        }
+
         FolderTreeRows.Clear();
+        if (visible.Count == 0)
+        {
+            OnPropertyChanged(nameof(ShowFolderTree));
+            NotifyCompactChromeChanged();
+            return;
+        }
+
         var stamped = new List<(CloudFolderTree.VisibleRow Row,
             CloudInteractiveListing.CloudPresenceKind Presence, bool UnderMap)>(visible.Count);
         foreach (var row in visible)

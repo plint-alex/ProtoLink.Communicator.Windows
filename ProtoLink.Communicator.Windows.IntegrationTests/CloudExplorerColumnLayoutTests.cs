@@ -187,4 +187,29 @@ public class CloudExplorerColumnLayoutTests
         Assert.False(painted && CloudExplorerColumnLayout.ShouldShowShellBack(
             compact, panel, showTree, canGoBack: true));
     }
+
+    /// <summary>FTV1 AT-FTV1-1/3: wide + rows ⇒ never contents-only hide; hide only narrow contents.</summary>
+    [Fact]
+    public void Ftv1_WideNeverContentsOnlyHide_NarrowHideOnlyWithContents()
+    {
+        Assert.True(CloudExplorerColumnLayout.WideContentsOnlyWithoutTreeForbidden(
+            isCompactLayout: false, showFolderTree: true));
+        Assert.False(CloudExplorerColumnLayout.WideContentsOnlyWithoutTreeForbidden(
+            isCompactLayout: true, showFolderTree: true));
+        Assert.False(CloudExplorerColumnLayout.WideContentsOnlyWithoutTreeForbidden(
+            isCompactLayout: false, showFolderTree: false));
+
+        Assert.True(CloudExplorerColumnLayout.MayHideTreeForNarrowContents(
+            true, CloudExplorerColumnLayout.CompactPanel.Contents, showFolderTree: true));
+        Assert.False(CloudExplorerColumnLayout.MayHideTreeForNarrowContents(
+            false, CloudExplorerColumnLayout.CompactPanel.Contents, showFolderTree: true));
+        Assert.False(CloudExplorerColumnLayout.MayHideTreeForNarrowContents(
+            true, CloudExplorerColumnLayout.CompactPanel.Tree, showFolderTree: true));
+
+        // AT-FTV1-2: when tree hidden on narrow contents, Back may paint (XOR).
+        Assert.True(CloudExplorerColumnLayout.MayPaintBackChrome(
+            true, CloudExplorerColumnLayout.CompactPanel.Contents, true));
+        Assert.True(CloudExplorerColumnLayout.ShouldShowShellBack(
+            true, CloudExplorerColumnLayout.CompactPanel.Contents, true, canGoBack: true));
+    }
 }
