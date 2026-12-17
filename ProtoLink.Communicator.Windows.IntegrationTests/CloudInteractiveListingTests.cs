@@ -696,6 +696,17 @@ public class CloudInteractiveListingTests
         Assert.Empty(CloudInteractiveListing.SoftReadyLocalExpandKidsWithoutPresenceDebt(
             new[] { new CloudInteractiveListing.LocalDiskChild("f.txt", false, DateTime.UtcNow) },
             ""));
+
+        // Nested parent_with_kid: provisional expand kid must be Soft Ready BFS-visited
+        // (synced∥under-map-only gate left map-root Expand=1 and fixture parent Expand=0).
+        Assert.True(CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
+            isFolderSynced: false, markedUnderMap: false, isProvisionalLocalId: true));
+        Assert.True(CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
+            isFolderSynced: true, markedUnderMap: false, isProvisionalLocalId: false));
+        Assert.True(CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
+            isFolderSynced: false, markedUnderMap: true, isProvisionalLocalId: false));
+        Assert.False(CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
+            isFolderSynced: false, markedUnderMap: false, isProvisionalLocalId: false));
     }
 
     [Fact]

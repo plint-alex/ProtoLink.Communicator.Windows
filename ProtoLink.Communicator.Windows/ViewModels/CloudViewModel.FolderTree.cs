@@ -746,6 +746,8 @@ public partial class CloudViewModel
             _folderTreeNames[kid.Id] = kid.Name;
             _folderTreeCodes.TryAdd(kid.Id, CloudEntityCodes.CloudFolder);
             // Do not stamp LocalOnly presence — FSC1 Soft Ready Soft Only Mapped green on parent.
+            // Mark under-map (Unknown Incomplete) so Soft Ready BFS visits nested parents for ▸.
+            _folderTreeUnderMap.Add(kid.Id);
             _folderTreeLocalRelPath[kid.Id] = kid.RelPath;
             _folderTreeLocalDirectory[kid.Id] = Path.Combine(localDir, kid.Name);
             nodes.Add(new CloudFolderTree.Node(kid.Id, kid.Name));
@@ -795,7 +797,12 @@ public partial class CloudViewModel
         {
             var id = queue.Dequeue();
             visited++;
-            if (!IsFolderSynced(id) && !_folderTreeUnderMap.Contains(id))
+            // FIC1 Soft Only: provisional expand kids must be visited for nested ▸ (map-root Expand
+            // alone left at_fic1_parent_with_kid_test without Expand after 1.2.54).
+            if (!CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
+                    IsFolderSynced(id),
+                    _folderTreeUnderMap.Contains(id),
+                    CloudInteractiveListing.IsProvisionalLocalId(id)))
                 continue;
 
             StampFolderTreePresenceForVisibleRow(id);

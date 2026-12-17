@@ -1103,6 +1103,8 @@ public static class CloudInteractiveListing
     /// callers must <em>not</em> stamp LocalOnly presence (keep Unknown Incomplete gray; do not
     /// invent MappedNotSynced red over SyncMapping Mapped green). Distinct from
     /// <see cref="MergeMappedLocalFolderTreeKids"/> which stamps LocalOnly.
+    /// Callers <em>should</em> mark returned ids under-map (no LocalOnly) so Soft Ready BFS
+    /// visits nested parents for ▸ (<see cref="ShouldSoftReadyBfsVisitForExpandHonesty"/>).
     /// </summary>
     public static IReadOnlyList<(Guid Id, string Name, string RelPath)> SoftReadyLocalExpandKidsWithoutPresenceDebt(
         IReadOnlyList<LocalDiskChild> localChildren,
@@ -1123,6 +1125,18 @@ public static class CloudInteractiveListing
 
         return result;
     }
+
+    /// <summary>
+    /// Soft Ready Soft Only FIC1: Soft Ready BFS must visit SyncMapping roots, under-map flags,
+    /// <em>and</em> provisional local expand kids. A gate of only synced∥under-map skips nested
+    /// <c>at_fic1_parent_with_kid_test</c> after <see cref="SoftReadyLocalExpandKidsWithoutPresenceDebt"/>
+    /// (no LocalOnly debt ⇒ often no under-map flag yet) → parent row Expand missing.
+    /// </summary>
+    public static bool ShouldSoftReadyBfsVisitForExpandHonesty(
+        bool isFolderSynced,
+        bool markedUnderMap,
+        bool isProvisionalLocalId) =>
+        isFolderSynced || markedUnderMap || isProvisionalLocalId;
 
     /// <summary>
     /// FSC1 Soft Ready Soft Only: force My Cloud as tree root when resolve picked a nested
