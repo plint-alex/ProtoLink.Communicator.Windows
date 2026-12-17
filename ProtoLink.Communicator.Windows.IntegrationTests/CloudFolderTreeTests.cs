@@ -1130,6 +1130,54 @@ public class CloudFolderTreeTests
     }
 
     [Fact]
+    public void FindSoftReadyMappedLeavesForLocalExpandStamp_Fic1_SoftOnlyPreferIncomingCloudGuid()
+    {
+        // Soft Ready Soft Only PreferIncoming/FTD1: Soft Ready cloud Guid already owns the leaf;
+        // SoftReadyLocalExpandKids invents provisional same-leaf — stamp nested expand onto Guid.
+        var canonical = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var siblings = new[]
+        {
+            new CloudFolderTree.Node(canonical, "at_fic1_parent_with_kid_test"),
+            new CloudFolderTree.Node(
+                CloudInteractiveListing.ProvisionalLocalId("User_Test_1/other"),
+                "other")
+        };
+        var expandKids = new[]
+        {
+            (
+                CloudInteractiveListing.ProvisionalLocalId(
+                    "User_Test_1/at_fic1_parent_with_kid_test"),
+                "at_fic1_parent_with_kid_test",
+                "User_Test_1/at_fic1_parent_with_kid_test"),
+            (
+                CloudInteractiveListing.ProvisionalLocalId("User_Test_1/local-only"),
+                "local-only",
+                "User_Test_1/local-only")
+        };
+
+        var needs = CloudFolderTree.FindSoftReadyMappedLeavesForLocalExpandStamp(
+            siblings,
+            expandKids,
+            CloudInteractiveListing.IsProvisionalLocalId,
+            _ => null);
+
+        Assert.Single(needs);
+        Assert.Equal(canonical, needs[0].CanonicalId);
+        Assert.Equal("at_fic1_parent_with_kid_test", needs[0].LeafName);
+
+        // Already has expand kids → skip.
+        var kid = CloudInteractiveListing.ProvisionalLocalId(
+            "User_Test_1/at_fic1_parent_with_kid_test/at_fic1_kid_leaf_test");
+        Assert.Empty(CloudFolderTree.FindSoftReadyMappedLeavesForLocalExpandStamp(
+            siblings,
+            expandKids,
+            CloudInteractiveListing.IsProvisionalLocalId,
+            id => id == canonical
+                ? new[] { new CloudFolderTree.Node(kid, "at_fic1_kid_leaf_test") }
+                : null));
+    }
+
+    [Fact]
     public void MergeSoftReadyExpandKidsByLeaf_Fic1_KeepsCloudGuidAddsMissingLocalLeaf()
     {
         var cloud = Guid.Parse("11111111-2222-3333-4444-555555555555");

@@ -734,15 +734,48 @@ public partial class CloudViewModel
             return false;
 
         var localKids = CloudInteractiveListing.TryListLocalChildren(localDir);
+        var mapRelPrefix = BuildFolderTreeMapRelPrefix(parentId);
         var expandKids = CloudInteractiveListing.SoftReadyLocalExpandKidsWithoutPresenceDebt(
             localKids,
-            BuildFolderTreeMapRelPrefix(parentId));
+            mapRelPrefix);
         if (expandKids.Count == 0)
             return false;
+
+        _folderTreeChildren.TryGetValue(parentId, out var prior);
+        // Soft Ready Soft Only FIC1: PreferIncoming already painted Mapped cloud Guid for a leaf —
+        // stamp nested disk expand kids onto that Guid (merge-by-leaf would drop provisional twin).
+        var mappedLeaves = CloudFolderTree.FindSoftReadyMappedLeavesForLocalExpandStamp(
+            prior,
+            expandKids,
+            CloudInteractiveListing.IsProvisionalLocalId,
+            id => _folderTreeChildren.TryGetValue(id, out var kids) ? kids : null);
+        var stampedMapped = false;
+        var mappedLeafNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (canonical, leaf) in mappedLeaves)
+        {
+            mappedLeafNames.Add(leaf);
+            var childLocal = Path.Combine(localDir, leaf);
+            var childRel = string.IsNullOrEmpty(mapRelPrefix)
+                ? leaf
+                : mapRelPrefix.Trim('/') + "/" + leaf;
+            _folderTreeNames[canonical] = leaf;
+            _folderTreeCodes.TryAdd(canonical, CloudEntityCodes.CloudFolder);
+            _folderTreeUnderMap.Add(canonical);
+            _folderTreeLocalRelPath[canonical] = childRel;
+            _folderTreeLocalDirectory[canonical] = childLocal;
+            if (TryStampSoftReadyExpandKidsOntoMappedGuid(
+                    canonical, childLocal, childRel, enqueued, queue))
+                stampedMapped = true;
+            else if (enqueued.Add(canonical))
+                queue.Enqueue(canonical);
+        }
 
         var nodes = new List<CloudFolderTree.Node>(expandKids.Count);
         foreach (var kid in expandKids)
         {
+            // Soft Ready Guid already owns this leaf — do not invent a provisional twin sibling.
+            if (mappedLeafNames.Contains(kid.Name)) continue;
+
             _folderTreeNames[kid.Id] = kid.Name;
             _folderTreeCodes.TryAdd(kid.Id, CloudEntityCodes.CloudFolder);
             // Do not stamp LocalOnly presence — FSC1 Soft Ready Soft Only Mapped green on parent.
@@ -754,9 +787,57 @@ public partial class CloudViewModel
         }
 
         // Merge-by-leaf: PreferIncoming(expandOnly) would wipe Soft Ready cloud Guid kids.
-        _folderTreeChildren.TryGetValue(parentId, out var prior);
         var merged = CloudFolderTree.MergeSoftReadyExpandKidsByLeaf(prior, nodes);
         _folderTreeChildren[parentId] = merged;
+
+        foreach (var kid in merged)
+        {
+            if (kid.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(kid.Id))
+                continue;
+            if (!enqueued.Add(kid.Id)) continue;
+            queue.Enqueue(kid.Id);
+        }
+
+        return stampedMapped || merged.Count > 0;
+    }
+
+    /// <summary>
+    /// Soft Ready Soft Only FIC1: stamp expand-only local folder kids onto an existing Soft Ready
+    /// Mapped cloud Guid so CanExpand/▸ live on the painted PreferIncoming row.
+    /// </summary>
+    private bool TryStampSoftReadyExpandKidsOntoMappedGuid(
+        Guid mappedId,
+        string localDir,
+        string mapRelPrefix,
+        HashSet<Guid> enqueued,
+        Queue<Guid> queue)
+    {
+        if (mappedId == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(mappedId))
+            return false;
+        if (string.IsNullOrWhiteSpace(localDir))
+            return false;
+
+        var localKids = CloudInteractiveListing.TryListLocalChildren(localDir);
+        var expandKids = CloudInteractiveListing.SoftReadyLocalExpandKidsWithoutPresenceDebt(
+            localKids,
+            mapRelPrefix);
+        if (expandKids.Count == 0)
+            return false;
+
+        var nodes = new List<CloudFolderTree.Node>(expandKids.Count);
+        foreach (var kid in expandKids)
+        {
+            _folderTreeNames[kid.Id] = kid.Name;
+            _folderTreeCodes.TryAdd(kid.Id, CloudEntityCodes.CloudFolder);
+            _folderTreeUnderMap.Add(kid.Id);
+            _folderTreeLocalRelPath[kid.Id] = kid.RelPath;
+            _folderTreeLocalDirectory[kid.Id] = Path.Combine(localDir, kid.Name);
+            nodes.Add(new CloudFolderTree.Node(kid.Id, kid.Name));
+        }
+
+        _folderTreeChildren.TryGetValue(mappedId, out var prior);
+        var merged = CloudFolderTree.MergeSoftReadyExpandKidsByLeaf(prior, nodes);
+        _folderTreeChildren[mappedId] = merged;
 
         foreach (var kid in merged)
         {
@@ -845,7 +926,7 @@ public partial class CloudViewModel
             var id = queue.Dequeue();
             visited++;
             // FIC1 Soft Only: provisional / under-map / cached local mirror must be visited for
-            // nested ▸ (1.2.54 map-root only; 1.2.56 provisional visit; 1.2.57 cloud Guid + rehome).
+            // nested ▸ (1.2.54 map-root; 1.2.56 provisional; 1.2.57 rehome; 1.2.58 Mapped Guid stamp).
             if (!CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
                     IsFolderSynced(id),
                     _folderTreeUnderMap.Contains(id),
@@ -970,7 +1051,16 @@ public partial class CloudViewModel
         if (listingParentId is { } parentId && parentId != Guid.Empty)
         {
             if (parentUnderMap)
+            {
                 MergeUnderMapListingFoldersIntoTreeChildren(parentId, items);
+                // Soft Ready Soft Only FIC1: Soft Ready PreferIncoming Mapped Guids merged from
+                // listing must get expand kids on the painted cloud Guid (not only SoftReadyStamp BFS).
+                var expandEnqueue = new HashSet<Guid>();
+                var expandQueue = new Queue<Guid>();
+                TryStampSoftReadyLocalExpandKidsWithoutPresenceDebt(
+                    parentId, expandEnqueue, expandQueue);
+            }
+
             StampFolderTreeFileDebtFromListing(parentId, items);
         }
 

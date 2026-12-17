@@ -576,6 +576,72 @@ public static class CloudFolderTree
         folderCount >= maxFolders && !parentUnderMap;
 
     /// <summary>
+    /// Soft Ready Soft Only FIC1: Soft Ready PreferIncoming already owns a Mapped cloud Guid leaf
+    /// while SoftReadyLocalExpandKids only invents provisional same-leaf twins. Merge-by-leaf keeps
+    /// the cloud Guid and drops the provisional — nested disk kids must stamp onto the canonical
+    /// Mapped id or CanExpand stays false on the painted Soft Only Soft Ready row (tester Expand
+    /// dY≫0 after 1.2.57 rehome when provisional never held kids).
+    /// Returns (canonicalId, leafName) for Soft Ready/non-provisional siblings that match an expand
+    /// leaf and do not yet have real expand kids.
+    /// </summary>
+    public static IReadOnlyList<(Guid CanonicalId, string LeafName)> FindSoftReadyMappedLeavesForLocalExpandStamp(
+        IReadOnlyList<Node>? siblings,
+        IReadOnlyList<(Guid Id, string Name, string RelPath)>? expandKids,
+        Func<Guid, bool> isProvisionalLocalId,
+        Func<Guid, IReadOnlyList<Node>?> kidsOf)
+    {
+        if (siblings == null || siblings.Count == 0
+            || expandKids == null || expandKids.Count == 0
+            || isProvisionalLocalId == null
+            || kidsOf == null)
+        {
+            return Array.Empty<(Guid, string)>();
+        }
+
+        var canonicalByLeaf = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        foreach (var n in siblings)
+        {
+            if (n.Id == Guid.Empty || IsStartupLoadingPlaceholder(n.Id)) continue;
+            if (isProvisionalLocalId(n.Id)) continue;
+            var leaf = (n.Name ?? "").Trim();
+            if (leaf.Length == 0) continue;
+            canonicalByLeaf.TryAdd(leaf, n.Id);
+        }
+
+        if (canonicalByLeaf.Count == 0)
+            return Array.Empty<(Guid, string)>();
+
+        var result = new List<(Guid, string)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kid in expandKids)
+        {
+            var leaf = (kid.Name ?? "").Trim();
+            if (leaf.Length == 0 || !seen.Add(leaf)) continue;
+            if (!canonicalByLeaf.TryGetValue(leaf, out var canonical)) continue;
+
+            var existing = kidsOf(canonical);
+            if (existing != null && existing.Count > 0)
+            {
+                var hasReal = false;
+                foreach (var k in existing)
+                {
+                    if (k.Id != Guid.Empty && !IsStartupLoadingPlaceholder(k.Id))
+                    {
+                        hasReal = true;
+                        break;
+                    }
+                }
+
+                if (hasReal) continue;
+            }
+
+            result.Add((canonical, leaf));
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// Soft Ready Soft Only FIC1: Soft Ready/Api PreferIncoming keeps the cloud Guid for a leaf
     /// (FTD1) and drops the provisional twin — but expand-kids stamped under the provisional id
     /// must move onto the canonical Mapped row or CanExpand stays false (tester Expand dY≫0).
