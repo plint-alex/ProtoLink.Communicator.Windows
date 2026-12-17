@@ -1002,7 +1002,14 @@ public partial class CloudViewModel
             {
                 // Soft Ready Soft Only unknown cloud inventory — keep SyncMapping Mapped green
                 // (no LocalOnly ∪ debt). FNE1/SMP1/FIC1: still stamp known local folder kids for ▸.
+                // Soft Only Soft Ready live UT1 contents-aligned: TryStamp alone can leave Expand on
+                // a provisional neighbor (dY≈55) while PreferIncoming Mapped Guid stays leaf —
+                // ForceStamp after TryStamp so contents-aligned Folder· Mapped gets ▸.
                 if (TryStampSoftReadyLocalExpandKidsWithoutPresenceDebt(id, enqueued, queue))
+                    any = true;
+                if (_folderTreeChildren.TryGetValue(id, out var emptyCloudKids)
+                    && ForceStampSoftReadyExpandKidsOntoMappedSiblings(
+                        id, emptyCloudKids, enqueued, queue))
                     any = true;
                 _folderTreeLoaded.Remove(id);
                 continue;
@@ -1023,6 +1030,10 @@ public partial class CloudViewModel
             {
                 // Soft Ready Soft Only meta listed folders but union emptied — still stamp disk ▸.
                 if (TryStampSoftReadyLocalExpandKidsWithoutPresenceDebt(id, enqueued, queue))
+                    any = true;
+                if (_folderTreeChildren.TryGetValue(id, out var unionEmptyKids)
+                    && ForceStampSoftReadyExpandKidsOntoMappedSiblings(
+                        id, unionEmptyKids, enqueued, queue))
                     any = true;
                 _folderTreeLoaded.Remove(id);
                 continue;
@@ -1646,6 +1657,23 @@ public partial class CloudViewModel
         // CTV1/MLC1: under a mapping, union local-disk folders + presence (reuse CML1 MergeMappedLocalUnion).
         // Runs even when cloud kids were soft-truncated at DefaultMaxFolders.
         folderKids = ApplyMappedLocalUnionToFolderTreeKids(parentId, folderKids, cloudLeafNames);
+
+        // Soft Only Soft Ready live UT1 FIC1 contents-aligned: EagerPrefetch/Ensure PreferIncoming
+        // replaces Soft Ready siblings with Api Guids without SoftReadyStamp ForceStamp/Dedupe —
+        // provisional twin kept Expand (tester best dY=56) while contents-aligned Mapped Guid leaf.
+        if (CloudFolderTree.ShouldRestampSoftReadyExpandAfterUnderMapEnsure(
+                IsFolderTreeParentUnderMap(parentId)))
+        {
+            folderKids = CloudFolderTree.DedupeFolderKidsPreferNonProvisionalByLeaf(
+                    folderKids,
+                    CloudInteractiveListing.IsProvisionalLocalId)
+                .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            RehomeSoftReadyExpandKidsFromProvisionalTwins(
+                priorKids, folderKids, new HashSet<Guid>(), new Queue<Guid>());
+            ForceStampSoftReadyExpandKidsOntoMappedSiblings(
+                parentId, folderKids, new HashSet<Guid>(), new Queue<Guid>());
+        }
 
         _folderTreeFolderCount += folderKids.Count(
             n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));

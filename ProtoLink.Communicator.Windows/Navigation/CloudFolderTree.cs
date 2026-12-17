@@ -617,6 +617,15 @@ public static class CloudFolderTree
         && listedFolderId != treeRootId;
 
     /// <summary>
+    /// Soft Only Soft Ready live UT1 FIC1 contents-aligned: after under-map Ensure PreferIncoming
+    /// (EagerPrefetch) replaces Soft Ready siblings, callers must re-run leaf-dedupe + disk
+    /// expand ForceStamp onto Mapped Guids. SoftReadyStamp ForceStamp alone is insufficient when
+    /// Ensure later keeps a provisional Expand twin (tester best Expand dY≈56 vs contents Y).
+    /// </summary>
+    public static bool ShouldRestampSoftReadyExpandAfterUnderMapEnsure(bool parentUnderMap) =>
+        parentUnderMap;
+
+    /// <summary>
     /// Soft Ready Soft Only FIC1: under-map listing merge kept provisional + Soft Ready Guid
     /// same-leaf twins (merge-by-id). Painted PreferIncoming Mapped Guid row then lacks Expand
     /// while the provisional twin neighbor holds ▸ (tester dY≈55). Prefer non-provisional Guid
