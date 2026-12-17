@@ -1202,7 +1202,7 @@ public partial class CloudViewModel : ViewModelBase
             if (loadGen != _listingLoadGeneration || ListedFolderId != folderId) return;
 
             ApplyCheapItemSizes(fresh);
-            MergeListing(fresh, selectedId, reset: folderChanged);
+            PaintListingThroughLook(fresh, selectedId, reset: folderChanged);
             PersistListingDiskAsap(folderId, fresh);
             _listedFolderId = folderId;
             ClearNetworkBanner();
@@ -1729,7 +1729,7 @@ public partial class CloudViewModel : ViewModelBase
         if (fresh is not { Count: > 0 })
             return false;
         ApplyCheapItemSizes(fresh);
-        MergeListing(fresh, selectedId, reset: reset);
+        PaintListingThroughLook(fresh, selectedId, reset: reset);
         return true;
     }
 
@@ -1745,7 +1745,7 @@ public partial class CloudViewModel : ViewModelBase
         if (fresh.Count == 0)
             return false;
         ApplyCheapItemSizes(fresh);
-        MergeListing(fresh, selectedId, reset: reset);
+        PaintListingThroughLook(fresh, selectedId, reset: reset);
         return true;
     }
 
@@ -1778,7 +1778,7 @@ public partial class CloudViewModel : ViewModelBase
         AppendUnmappedLocalRootRows(folderId, fresh);
         if (fresh.Count == 0) return false;
         ApplyCheapItemSizes(fresh);
-        MergeListing(fresh, selectedId, reset: reset);
+        PaintListingThroughLook(fresh, selectedId, reset: reset);
         return true;
     }
 
@@ -1984,7 +1984,7 @@ public partial class CloudViewModel : ViewModelBase
             // QSL1: re-inject unmapped Notes roots (Api hydrate would otherwise drop them).
             AppendUnmappedLocalRootRows(folderId, fresh);
             ApplyCheapItemSizes(fresh);
-            MergeListing(fresh, selectedId, reset: false);
+            PaintListingThroughLook(fresh, selectedId, reset: false);
             // Values-light tree cache never re-fetches IncludeValues — push hydrate Names into it.
             ApplyHydratedNamesToFolderTree(fresh);
         }
@@ -2033,6 +2033,30 @@ public partial class CloudViewModel : ViewModelBase
             var local = CloudMappingMirrorPaths.GetLocalPathForCloudItem(item, breadcrumb, mappings);
             item.SizeBytes = CloudItemSizeCue.TryReadLocalFileLength(local, isFolder: false);
         }
+    }
+
+    /// <summary>
+    /// LCO2: cache full union listing, paint Items through the active look filter.
+    /// Soft-clears selection when the selected id is filtered out.
+    /// </summary>
+    private void PaintListingThroughLook(
+        List<CloudItemViewModel> fullUnion,
+        Guid? selectedId,
+        bool reset)
+    {
+        _lookSourceListing = fullUnion;
+        var projected = CloudLookFilter.ProjectItems(fullUnion, FolderLookMode, i => i.Presence);
+        var keepSelected = selectedId is { } sid && projected.Any(i => i.Id == sid)
+            ? selectedId
+            : null;
+        if (keepSelected is null && SelectedItem is not null
+            && selectedId is { } want
+            && SelectedItem.Id == want)
+        {
+            SelectedItem = null;
+        }
+
+        MergeListing(projected, keepSelected, reset: reset);
     }
 
     /// <summary>

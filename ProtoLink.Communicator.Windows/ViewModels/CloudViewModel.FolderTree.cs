@@ -6,6 +6,7 @@ using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
+using ProtoLink.Communicator.Windows.Services.Cloud;
 using ProtoLink.Communicator.Windows.Utilities;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
@@ -2213,13 +2214,15 @@ public partial class CloudViewModel
             IsFileOpen,
             CurrentEntity?.Id,
             CurrentEntity?.ParentId);
+        // LCO2: filter kids by presence before DFS so tree + contents share the same look.
+        var childrenForLook = ProjectFolderTreeChildrenForLook();
         IReadOnlyList<CloudFolderTree.VisibleRow> visible;
         if (ShouldOmitFolderTreeBrowseParent(treeRoot))
         {
             // E9g: My Cloud children as sequential depth-0 stacked trees (no wrapper row).
             visible = CloudFolderTree.ProjectVisibleStackedChildren(
                 treeRoot,
-                _folderTreeChildren,
+                childrenForLook,
                 _folderTreeExpanded,
                 _folderTreeLoaded,
                 selected,
@@ -2230,7 +2233,7 @@ public partial class CloudViewModel
             var rootName = _folderTreeNames.GetValueOrDefault(treeRoot, "Cloud");
             visible = CloudFolderTree.ProjectVisible(
                 new CloudFolderTree.Node(treeRoot, rootName),
-                _folderTreeChildren,
+                childrenForLook,
                 _folderTreeExpanded,
                 _folderTreeLoaded,
                 selected,
@@ -2388,6 +2391,45 @@ public partial class CloudViewModel
         {
             return CloudInteractiveListing.FolderContentKind.Plain;
         }
+    }
+
+    /// <summary>
+    /// LCO2: presence-filter folder-tree kids before DFS projection (Combined = identity).
+    /// Startup placeholders always kept so ▸ loading chrome stays honest.
+    /// </summary>
+    private IReadOnlyDictionary<Guid, IReadOnlyList<CloudFolderTree.Node>> ProjectFolderTreeChildrenForLook()
+    {
+        if (FolderLookMode == FolderLookMode.Combined)
+            return _folderTreeChildren;
+
+        var projected = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>(_folderTreeChildren.Count);
+        foreach (var (parent, kids) in _folderTreeChildren)
+        {
+            if (kids is null || kids.Count == 0)
+            {
+                projected[parent] = kids ?? Array.Empty<CloudFolderTree.Node>();
+                continue;
+            }
+
+            var filtered = new List<CloudFolderTree.Node>(kids.Count);
+            for (var i = 0; i < kids.Count; i++)
+            {
+                var kid = kids[i];
+                if (CloudFolderTree.IsStartupLoadingPlaceholder(kid.Id)
+                    || CloudLookFilter.IsVisible(
+                        _folderTreePresence.TryGetValue(kid.Id, out var presence)
+                            ? presence
+                            : CloudInteractiveListing.CloudPresenceKind.Unknown,
+                        FolderLookMode))
+                {
+                    filtered.Add(kid);
+                }
+            }
+
+            projected[parent] = filtered;
+        }
+
+        return projected;
     }
 
     /// <summary>

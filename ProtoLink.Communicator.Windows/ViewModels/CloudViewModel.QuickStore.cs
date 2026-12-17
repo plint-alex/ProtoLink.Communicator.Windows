@@ -1,6 +1,8 @@
 using System.IO;
+using System.Linq;
 using System.Windows.Input;
 using ProtoLink.Communicator.Windows.Navigation;
+using ProtoLink.Communicator.Windows.Services.Cloud;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -8,6 +10,62 @@ public partial class CloudViewModel
 {
     private QuickStoreNotesPaneMode _quickStoreNotesMode = QuickStoreNotesPaneMode.HideNotes;
     private string? _quickStoreNotesFolderPath;
+    /// <summary>LCO2: full CML1 union before look projection (contents). Null until first listing paint.</summary>
+    private List<CloudItemViewModel>? _lookSourceListing;
+    /// <summary>LCO2: cold start = Combined.</summary>
+    private FolderLookMode _folderLookMode = FolderLookMode.Combined;
+
+    /// <summary>LCO2 Quick store Folders look (Local · Cloud · Combined).</summary>
+    public FolderLookMode FolderLookMode
+    {
+        get => _folderLookMode;
+        set
+        {
+            if (_folderLookMode == value) return;
+            _folderLookMode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsLocalLook));
+            OnPropertyChanged(nameof(IsCloudLook));
+            OnPropertyChanged(nameof(IsCombinedLook));
+            ApplyFolderLookProjection();
+        }
+    }
+
+    public bool IsLocalLook
+    {
+        get => _folderLookMode == FolderLookMode.Local;
+        set { if (value) FolderLookMode = FolderLookMode.Local; }
+    }
+
+    public bool IsCloudLook
+    {
+        get => _folderLookMode == FolderLookMode.Cloud;
+        set { if (value) FolderLookMode = FolderLookMode.Cloud; }
+    }
+
+    public bool IsCombinedLook
+    {
+        get => _folderLookMode == FolderLookMode.Combined;
+        set { if (value) FolderLookMode = FolderLookMode.Combined; }
+    }
+
+    /// <summary>
+    /// LCO2: reproject tree + contents from cached union without SyncEngine reload.
+    /// Soft-clears contents selection when the selected row is filtered out (SRP1 spirit).
+    /// </summary>
+    private void ApplyFolderLookProjection()
+    {
+        if (_lookSourceListing is { } source)
+        {
+            var keepId = SelectedItem is { } sel
+                && CloudLookFilter.IsVisible(sel.Presence, _folderLookMode)
+                    ? sel.Id
+                    : (Guid?)null;
+            PaintListingThroughLook(source, keepId, reset: false);
+        }
+
+        RebuildFolderTreeRows();
+    }
 
     /// <summary>QS1: local folder whose index.html drives the Notes pane (null when hidden).</summary>
     public string? QuickStoreNotesFolderPath => _quickStoreNotesFolderPath;

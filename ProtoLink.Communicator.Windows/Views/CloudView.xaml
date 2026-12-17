@@ -53,7 +53,31 @@
                  QDN1: VerticalAlignment=Top so rows flush top (no reserved empty Back-host dead zone). -->
             <Grid x:Name="TreePane" Grid.Column="0" Background="{DynamicResource ListBackground}"
                   Visibility="{Binding ShowFolderTree, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <ListBox x:Name="FolderTreeListBox" ItemsSource="{Binding FolderTreeRows}"
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <!-- LCO2: compact Local · Cloud · Combined look (QDN1 one row; tree flush below). -->
+                <StackPanel Grid.Row="0"
+                            Orientation="Horizontal"
+                            Margin="6,4,6,2"
+                            AutomationProperties.Name="Look tabs">
+                    <RadioButton Content="Local"
+                                 Margin="0,0,10,0"
+                                 Padding="6,2"
+                                 IsChecked="{Binding IsLocalLook, Mode=TwoWay}"
+                                 AutomationProperties.Name="Local look"/>
+                    <RadioButton Content="Cloud"
+                                 Margin="0,0,10,0"
+                                 Padding="6,2"
+                                 IsChecked="{Binding IsCloudLook, Mode=TwoWay}"
+                                 AutomationProperties.Name="Cloud look"/>
+                    <RadioButton Content="Combined"
+                                 Padding="6,2"
+                                 IsChecked="{Binding IsCombinedLook, Mode=TwoWay}"
+                                 AutomationProperties.Name="Combined look"/>
+                </StackPanel>
+                <ListBox x:Name="FolderTreeListBox" Grid.Row="1" ItemsSource="{Binding FolderTreeRows}"
                          BorderThickness="0" Background="{DynamicResource ListBackground}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          VerticalAlignment="Top"
