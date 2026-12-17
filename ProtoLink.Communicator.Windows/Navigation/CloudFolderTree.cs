@@ -576,6 +576,136 @@ public static class CloudFolderTree
         folderCount >= maxFolders && !parentUnderMap;
 
     /// <summary>
+    /// Soft Ready Soft Only FIC1: Soft Ready/Api PreferIncoming keeps the cloud Guid for a leaf
+    /// (FTD1) and drops the provisional twin — but expand-kids stamped under the provisional id
+    /// must move onto the canonical Mapped row or CanExpand stays false (tester Expand dY≫0).
+    /// Returns (donorProvisionalId, canonicalId) pairs where donor has known kids and canonical
+    /// does not yet.
+    /// </summary>
+    public static IReadOnlyList<(Guid DonorProvisionalId, Guid CanonicalId)> FindSoftReadyExpandKidsRehomes(
+        IReadOnlyList<Node>? priorSiblings,
+        IReadOnlyList<Node>? canonicalSiblings,
+        Func<Guid, bool> isProvisionalLocalId,
+        Func<Guid, IReadOnlyList<Node>?> kidsOf)
+    {
+        if (priorSiblings == null || priorSiblings.Count == 0
+            || canonicalSiblings == null || canonicalSiblings.Count == 0
+            || isProvisionalLocalId == null
+            || kidsOf == null)
+        {
+            return Array.Empty<(Guid, Guid)>();
+        }
+
+        var provisionalByLeaf = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        foreach (var n in priorSiblings)
+        {
+            if (n.Id == Guid.Empty || IsStartupLoadingPlaceholder(n.Id)) continue;
+            if (!isProvisionalLocalId(n.Id)) continue;
+            var leaf = (n.Name ?? "").Trim();
+            if (leaf.Length == 0) continue;
+            provisionalByLeaf.TryAdd(leaf, n.Id);
+        }
+
+        if (provisionalByLeaf.Count == 0)
+            return Array.Empty<(Guid, Guid)>();
+
+        var result = new List<(Guid, Guid)>();
+        foreach (var n in canonicalSiblings)
+        {
+            if (n.Id == Guid.Empty || IsStartupLoadingPlaceholder(n.Id)) continue;
+            if (isProvisionalLocalId(n.Id)) continue;
+            var leaf = (n.Name ?? "").Trim();
+            if (leaf.Length == 0) continue;
+            if (!provisionalByLeaf.TryGetValue(leaf, out var donor) || donor == n.Id)
+                continue;
+
+            var donorKids = kidsOf(donor);
+            if (donorKids == null || donorKids.Count == 0) continue;
+            var hasRealDonorKid = false;
+            foreach (var k in donorKids)
+            {
+                if (k.Id != Guid.Empty && !IsStartupLoadingPlaceholder(k.Id))
+                {
+                    hasRealDonorKid = true;
+                    break;
+                }
+            }
+
+            if (!hasRealDonorKid) continue;
+
+            var canonicalKids = kidsOf(n.Id);
+            if (canonicalKids != null && canonicalKids.Count > 0)
+            {
+                var hasRealCanonicalKid = false;
+                foreach (var k in canonicalKids)
+                {
+                    if (k.Id != Guid.Empty && !IsStartupLoadingPlaceholder(k.Id))
+                    {
+                        hasRealCanonicalKid = true;
+                        break;
+                    }
+                }
+
+                if (hasRealCanonicalKid) continue;
+            }
+
+            result.Add((donor, n.Id));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Soft Ready Soft Only FIC1: merge expand-only local folder nodes into an existing Soft Ready
+    /// kid list by leaf — Soft Ready/Api Guid wins same leaf; missing local leaves are appended.
+    /// PreferIncoming(expandOnly) would wipe Soft Ready cloud kids when expandOnly is non-empty.
+    /// </summary>
+    public static IReadOnlyList<Node> MergeSoftReadyExpandKidsByLeaf(
+        IReadOnlyList<Node>? existingKids,
+        IReadOnlyList<Node>? expandKids)
+    {
+        var existing = existingKids ?? Array.Empty<Node>();
+        var expand = expandKids ?? Array.Empty<Node>();
+        if (expand.Count == 0)
+            return existing;
+        if (existing.Count == 0)
+            return expand;
+
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var merged = new List<Node>(existing.Count + expand.Count);
+        foreach (var n in existing)
+        {
+            if (n.Id == Guid.Empty || IsStartupLoadingPlaceholder(n.Id))
+            {
+                merged.Add(n);
+                continue;
+            }
+
+            var leaf = (n.Name ?? "").Trim();
+            if (leaf.Length > 0)
+                seenNames.Add(leaf);
+            merged.Add(n);
+        }
+
+        List<Node>? extra = null;
+        foreach (var n in expand)
+        {
+            if (n.Id == Guid.Empty || IsStartupLoadingPlaceholder(n.Id)) continue;
+            var leaf = (n.Name ?? "").Trim();
+            if (leaf.Length == 0) continue;
+            if (!seenNames.Add(leaf)) continue;
+            extra ??= new List<Node>();
+            extra.Add(n);
+        }
+
+        if (extra == null || extra.Count == 0)
+            return existing;
+
+        merged.AddRange(extra.OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase));
+        return merged;
+    }
+
+    /// <summary>
     /// MLC1 Soft Ready honesty: PreferIncoming drops prior provisional LocalOnly kids when
     /// Api/Soft Ready incoming is non-empty — reattach provisional ids still missing from
     /// incoming (disk union also re-adds them; this covers missing LocalPath soft-fail).

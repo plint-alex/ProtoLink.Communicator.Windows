@@ -1094,6 +1094,63 @@ public class CloudFolderTreeTests
     }
 
     [Fact]
+    public void FindSoftReadyExpandKidsRehomes_Fic1_SoftOnlyMappedParentGetsProvisionalKids()
+    {
+        // Soft Ready Soft Only: PreferIncoming keeps cloud Guid for at_fic1_parent_with_kid_test
+        // and drops provisional twin — expand kids must rehome onto Mapped canonical id.
+        var provisional = CloudInteractiveListing.ProvisionalLocalId(
+            "User_Test_1/at_fic1_parent_with_kid_test");
+        var canonical = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var kid = CloudInteractiveListing.ProvisionalLocalId(
+            "User_Test_1/at_fic1_parent_with_kid_test/at_fic1_kid_leaf_test");
+        var prior = new[] { new CloudFolderTree.Node(provisional, "at_fic1_parent_with_kid_test") };
+        var incoming = new[] { new CloudFolderTree.Node(canonical, "at_fic1_parent_with_kid_test") };
+        var kidsByParent = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [provisional] = new[] { new CloudFolderTree.Node(kid, "at_fic1_kid_leaf_test") }
+        };
+
+        var rehomes = CloudFolderTree.FindSoftReadyExpandKidsRehomes(
+            prior,
+            incoming,
+            CloudInteractiveListing.IsProvisionalLocalId,
+            id => kidsByParent.TryGetValue(id, out var k) ? k : null);
+
+        Assert.Single(rehomes);
+        Assert.Equal(provisional, rehomes[0].DonorProvisionalId);
+        Assert.Equal(canonical, rehomes[0].CanonicalId);
+
+        // Canonical already has kids → no rehome.
+        kidsByParent[canonical] = new[] { new CloudFolderTree.Node(kid, "at_fic1_kid_leaf_test") };
+        Assert.Empty(CloudFolderTree.FindSoftReadyExpandKidsRehomes(
+            prior,
+            incoming,
+            CloudInteractiveListing.IsProvisionalLocalId,
+            id => kidsByParent.TryGetValue(id, out var k) ? k : null));
+    }
+
+    [Fact]
+    public void MergeSoftReadyExpandKidsByLeaf_Fic1_KeepsCloudGuidAddsMissingLocalLeaf()
+    {
+        var cloud = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var localOnly = CloudInteractiveListing.ProvisionalLocalId("map/local-only-kid");
+        var existing = new[] { new CloudFolderTree.Node(cloud, "at_fic1_parent_with_kid_test") };
+        var expand = new[]
+        {
+            new CloudFolderTree.Node(
+                CloudInteractiveListing.ProvisionalLocalId("map/at_fic1_parent_with_kid_test"),
+                "at_fic1_parent_with_kid_test"),
+            new CloudFolderTree.Node(localOnly, "local-only-kid")
+        };
+
+        var merged = CloudFolderTree.MergeSoftReadyExpandKidsByLeaf(existing, expand);
+        Assert.Equal(2, merged.Count);
+        Assert.Contains(merged, n => n.Id == cloud && n.Name == "at_fic1_parent_with_kid_test");
+        Assert.Contains(merged, n => n.Id == localOnly && n.Name == "local-only-kid");
+        Assert.Same(existing, CloudFolderTree.MergeSoftReadyExpandKidsByLeaf(existing, Array.Empty<CloudFolderTree.Node>()));
+    }
+
+    [Fact]
     public void MergePriorProvisionalLocalOnlyKids_Mlc1_ReattachesMissingProvisional()
     {
         var provisional = CloudInteractiveListing.ProvisionalLocalId("roles/frontend-developer");

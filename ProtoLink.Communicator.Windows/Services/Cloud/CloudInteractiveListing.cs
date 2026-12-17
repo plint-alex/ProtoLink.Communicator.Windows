@@ -1128,15 +1128,17 @@ public static class CloudInteractiveListing
 
     /// <summary>
     /// Soft Ready Soft Only FIC1: Soft Ready BFS must visit SyncMapping roots, under-map flags,
-    /// <em>and</em> provisional local expand kids. A gate of only synced∥under-map skips nested
-    /// <c>at_fic1_parent_with_kid_test</c> after <see cref="SoftReadyLocalExpandKidsWithoutPresenceDebt"/>
-    /// (no LocalOnly debt ⇒ often no under-map flag yet) → parent row Expand missing.
+    /// provisional local expand kids, <em>and</em> rows that already have a cached local mirror
+    /// directory. Soft Ready Soft Only PreferIncoming can paint a cloud Guid Mapped row before
+    /// under-map is stamped; skipping those left <c>at_fic1_parent_with_kid_test</c> Expand=0
+    /// after 1.2.56 even when disk kids existed.
     /// </summary>
     public static bool ShouldSoftReadyBfsVisitForExpandHonesty(
         bool isFolderSynced,
         bool markedUnderMap,
-        bool isProvisionalLocalId) =>
-        isFolderSynced || markedUnderMap || isProvisionalLocalId;
+        bool isProvisionalLocalId,
+        bool hasCachedLocalDirectory = false) =>
+        isFolderSynced || markedUnderMap || isProvisionalLocalId || hasCachedLocalDirectory;
 
     /// <summary>
     /// FSC1 Soft Ready Soft Only: force My Cloud as tree root when resolve picked a nested

@@ -707,6 +707,17 @@ public class CloudInteractiveListingTests
             isFolderSynced: false, markedUnderMap: true, isProvisionalLocalId: false));
         Assert.False(CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
             isFolderSynced: false, markedUnderMap: false, isProvisionalLocalId: false));
+        // Soft Ready Soft Only Mapped cloud Guid may have local mirror before under-map stamp.
+        Assert.True(CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
+            isFolderSynced: false,
+            markedUnderMap: false,
+            isProvisionalLocalId: false,
+            hasCachedLocalDirectory: true));
+        Assert.False(CloudInteractiveListing.ShouldSoftReadyBfsVisitForExpandHonesty(
+            isFolderSynced: false,
+            markedUnderMap: false,
+            isProvisionalLocalId: false,
+            hasCachedLocalDirectory: false));
     }
 
     [Fact]
