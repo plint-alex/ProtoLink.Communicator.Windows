@@ -1266,6 +1266,115 @@ public class CloudFolderTreeTests
     }
 
     [Fact]
+    public void PreferHumanFolderTreeName_Fic1_SoftOnlyKeepsSoftReadyLeafOverCsf1Placeholder()
+    {
+        // Soft Only Soft Ready live Folder· Expand bind (1.2.61 FAIL dY=19): Ensure values-light
+        // ResolveRowName stamps CSF1 8-hex placeholder onto Soft Ready Guid — union then invents
+        // LocalOnly provisional twin (Expand on neighbor) while contents Mapped Guid stays leaf.
+        var mapped = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var placeholder = CloudInteractiveListing.UnresolvedFolderUiPlaceholder(mapped);
+        var kept = CloudFolderTree.PreferHumanFolderTreeName(
+            "at_fic1_parent_with_kid_test",
+            placeholder,
+            mapped,
+            CloudInteractiveListing.IsSyntheticFolderUiLabel,
+            CloudInteractiveListing.IsUnresolvedFolderPlaceholder);
+        Assert.Equal("at_fic1_parent_with_kid_test", kept);
+
+        var incomingHuman = CloudFolderTree.PreferHumanFolderTreeName(
+            placeholder,
+            "at_fic1_parent_with_kid_test",
+            mapped,
+            CloudInteractiveListing.IsSyntheticFolderUiLabel,
+            CloudInteractiveListing.IsUnresolvedFolderPlaceholder);
+        Assert.Equal("at_fic1_parent_with_kid_test", incomingHuman);
+    }
+
+    [Fact]
+    public void ResolveSoftReadyMappedChildLocalDirectory_Fic1_IgnoresStaleMapRootCache()
+    {
+        var parent = @"D:\Cloud\User_Test_1";
+        var leaf = "at_fic1_parent_with_kid_test";
+        var expected = Path.Combine(parent, leaf);
+        Assert.Equal(
+            expected,
+            CloudFolderTree.ResolveSoftReadyMappedChildLocalDirectory(parent, leaf, parent));
+        Assert.Equal(
+            expected,
+            CloudFolderTree.ResolveSoftReadyMappedChildLocalDirectory(parent, leaf, null));
+        Assert.Equal(
+            expected,
+            CloudFolderTree.ResolveSoftReadyMappedChildLocalDirectory(parent, leaf, expected));
+    }
+
+    [Fact]
+    public void ProjectVisible_Fic1_SoftOnlyFolderRowExpandBind_Dy16_PlaceholderTwinRehomes()
+    {
+        // Soft Only Soft Ready live UT1 Folder· Expand bind (1.2.61 FAIL dY=19): Ensure stamped
+        // CSF1 placeholder on Mapped Guid so union kept provisional human-named twin with ▸ while
+        // contents-aligned Guid Folder· stayed leaf. PreferHuman + Dedup + Rehome → Guid CanExpand
+        // only (offline stand-in for Expand |ΔY|≤16 vs contents Folder·).
+        var ut1 = Guid.Parse("61d332d2-8bbb-4ee0-a2da-e5ddb667e153");
+        var provisional = CloudInteractiveListing.ProvisionalLocalId(
+            "User_Test_1/at_fic1_parent_with_kid_test");
+        var mapped = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var kid = CloudInteractiveListing.ProvisionalLocalId(
+            "User_Test_1/at_fic1_parent_with_kid_test/at_fic1_kid_leaf_test");
+        var placeholder = CloudInteractiveListing.UnresolvedFolderUiPlaceholder(mapped);
+        var prior = new[]
+        {
+            new CloudFolderTree.Node(provisional, "at_fic1_parent_with_kid_test"),
+            new CloudFolderTree.Node(mapped, "at_fic1_parent_with_kid_test")
+        };
+        var afterEnsure = new[]
+        {
+            new CloudFolderTree.Node(mapped, placeholder),
+            new CloudFolderTree.Node(provisional, "at_fic1_parent_with_kid_test")
+        };
+        afterEnsure = afterEnsure
+            .Select(n =>
+            {
+                var priorName = prior.FirstOrDefault(p => p.Id == n.Id)?.Name;
+                var bound = CloudFolderTree.PreferHumanFolderTreeName(
+                    priorName,
+                    n.Name,
+                    n.Id,
+                    CloudInteractiveListing.IsSyntheticFolderUiLabel,
+                    CloudInteractiveListing.IsUnresolvedFolderPlaceholder);
+                return new CloudFolderTree.Node(n.Id, bound);
+            })
+            .ToArray();
+        afterEnsure = CloudFolderTree.DedupeFolderKidsPreferNonProvisionalByLeaf(
+            afterEnsure,
+            CloudInteractiveListing.IsProvisionalLocalId)
+            .ToArray();
+        var kidsByParent = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [provisional] = new[] { new CloudFolderTree.Node(kid, "at_fic1_kid_leaf_test") }
+        };
+        var rehomes = CloudFolderTree.FindSoftReadyExpandKidsRehomes(
+            prior,
+            afterEnsure,
+            CloudInteractiveListing.IsProvisionalLocalId,
+            id => kidsByParent.TryGetValue(id, out var k) ? k : null);
+        Assert.Single(rehomes);
+        kidsByParent[mapped] = kidsByParent[provisional];
+        kidsByParent[ut1] = afterEnsure;
+
+        var rows = CloudFolderTree.ProjectVisible(
+            new CloudFolderTree.Node(ut1, "User_Test_1"),
+            kidsByParent,
+            expandedIds: new HashSet<Guid> { ut1 },
+            loadedParentIds: new HashSet<Guid>(),
+            selectedId: mapped);
+
+        var mappedRow = Assert.Single(rows, r => r.Id == mapped);
+        Assert.True(mappedRow.CanExpand);
+        Assert.Equal("at_fic1_parent_with_kid_test", mappedRow.Name);
+        Assert.DoesNotContain(rows, r => r.Id == provisional);
+    }
+
+    [Fact]
     public void FindSoftReadyExpandKidsRehomes_Fic1_SoftOnlyMappedParentGetsProvisionalKids()
     {
         // Soft Ready Soft Only: PreferIncoming keeps cloud Guid for at_fic1_parent_with_kid_test

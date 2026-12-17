@@ -885,10 +885,11 @@ public partial class CloudViewModel
             var leaf = (n.Name ?? "").Trim();
             if (leaf.Length == 0) continue;
 
-            var childLocal = _folderTreeLocalDirectory.TryGetValue(n.Id, out var cached)
-                && !string.IsNullOrWhiteSpace(cached)
-                    ? cached
-                    : Path.Combine(parentLocal, leaf);
+            // Soft Only Soft Ready FIC1 Folder· Expand bind (dY≤16): never trust stale cache that
+            // points at map-root / wrong leaf — Path.Combine(parent, leaf) owns the mirror.
+            _folderTreeLocalDirectory.TryGetValue(n.Id, out var cached);
+            var childLocal = CloudFolderTree.ResolveSoftReadyMappedChildLocalDirectory(
+                parentLocal, leaf, cached);
             _folderTreeLocalDirectory[n.Id] = childLocal;
             _folderTreeUnderMap.Add(n.Id);
             _folderTreeNames[n.Id] = leaf;
@@ -1606,7 +1607,17 @@ public partial class CloudViewModel
                      StringComparer.OrdinalIgnoreCase))
         {
             _folderTreeCodes[e.Id] = e.Code ?? CloudEntityCodes.CloudFolder;
-            var name = CloudInteractiveListing.ResolveRowName(e, ResolveListingMetaName);
+            var incoming = CloudInteractiveListing.ResolveRowName(e, ResolveListingMetaName);
+            _folderTreeNames.TryGetValue(e.Id, out var priorName);
+            // Soft Only Soft Ready FIC1 Folder· Expand bind: keep Soft Ready human leaf when
+            // values-light Ensure would stamp CSF1 placeholder — else union invents provisional
+            // twin (Expand dY=19) while contents-aligned Mapped Guid stays leaf.
+            var name = CloudFolderTree.PreferHumanFolderTreeName(
+                priorName,
+                incoming,
+                e.Id,
+                CloudInteractiveListing.IsSyntheticFolderUiLabel,
+                CloudInteractiveListing.IsUnresolvedFolderPlaceholder);
             _folderTreeNames[e.Id] = name;
             canonicalKids.Add(new CloudFolderTree.Node(e.Id, name));
         }
@@ -1658,12 +1669,31 @@ public partial class CloudViewModel
         // Runs even when cloud kids were soft-truncated at DefaultMaxFolders.
         folderKids = ApplyMappedLocalUnionToFolderTreeKids(parentId, folderKids, cloudLeafNames);
 
-        // Soft Only Soft Ready live UT1 FIC1 contents-aligned: EagerPrefetch/Ensure PreferIncoming
-        // replaces Soft Ready siblings with Api Guids without SoftReadyStamp ForceStamp/Dedupe —
-        // provisional twin kept Expand (tester best dY=56) while contents-aligned Mapped Guid leaf.
+        // Soft Only Soft Ready live UT1 FIC1 contents-aligned + Folder· Expand bind (dY≤16):
+        // EagerPrefetch/Ensure PreferIncoming can leave Expand on provisional neighbor (dY=19/56)
+        // while contents-aligned Mapped Guid stays leaf — rebind human names, Dedup, Rehome, ForceStamp.
         if (CloudFolderTree.ShouldRestampSoftReadyExpandAfterUnderMapEnsure(
                 IsFolderTreeParentUnderMap(parentId)))
         {
+            folderKids = folderKids
+                .Select(n =>
+                {
+                    if (n.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
+                        return n;
+                    _folderTreeNames.TryGetValue(n.Id, out var cachedName);
+                    var bound = CloudFolderTree.PreferHumanFolderTreeName(
+                        cachedName,
+                        n.Name,
+                        n.Id,
+                        CloudInteractiveListing.IsSyntheticFolderUiLabel,
+                        CloudInteractiveListing.IsUnresolvedFolderPlaceholder);
+                    if (!string.IsNullOrWhiteSpace(bound))
+                        _folderTreeNames[n.Id] = bound;
+                    return string.Equals(n.Name, bound, StringComparison.Ordinal)
+                        ? n
+                        : new CloudFolderTree.Node(n.Id, bound);
+                })
+                .ToList();
             folderKids = CloudFolderTree.DedupeFolderKidsPreferNonProvisionalByLeaf(
                     folderKids,
                     CloudInteractiveListing.IsProvisionalLocalId)

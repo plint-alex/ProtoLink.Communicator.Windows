@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace ProtoLink.Communicator.Windows.Navigation;
 
 /// <summary>Pure helpers for Communicator Cloud/Photos persistent folder tree (AT-PC1 / AT-PC8 / E9b).</summary>
@@ -624,6 +626,91 @@ public static class CloudFolderTree
     /// </summary>
     public static bool ShouldRestampSoftReadyExpandAfterUnderMapEnsure(bool parentUnderMap) =>
         parentUnderMap;
+
+    /// <summary>
+    /// Soft Only Soft Ready FIC1 Folder· Expand bind (dY≤16): values-light Ensure ResolveRowName
+    /// may return CSF1 placeholder / folder-{guid} and overwrite Soft Ready human leaf names.
+    /// MergeMappedLocalUnion then fails name-match → LocalOnly provisional twin keeps ▸ while
+    /// contents-aligned Mapped Guid Folder· stays leaf (tester BestExpand dY=19). Keep prior
+    /// human name when incoming is synthetic/placeholder.
+    /// </summary>
+    public static string PreferHumanFolderTreeName(
+        string? priorName,
+        string? incomingName,
+        Guid folderId,
+        Func<Guid, string?, bool> isSyntheticFolderUiLabel,
+        Func<Guid, string?, bool> isUnresolvedFolderPlaceholder)
+    {
+        var incoming = (incomingName ?? "").Trim();
+        var prior = (priorName ?? "").Trim();
+        if (folderId == Guid.Empty)
+            return incoming.Length > 0 ? incoming : prior;
+
+        var incomingBad = incoming.Length == 0
+            || (isSyntheticFolderUiLabel?.Invoke(folderId, incoming) ?? false)
+            || (isUnresolvedFolderPlaceholder?.Invoke(folderId, incoming) ?? false);
+        if (incomingBad)
+        {
+            var priorOk = prior.Length > 0
+                && !(isSyntheticFolderUiLabel?.Invoke(folderId, prior) ?? false)
+                && !(isUnresolvedFolderPlaceholder?.Invoke(folderId, prior) ?? false);
+            if (priorOk)
+                return prior;
+        }
+
+        return incoming.Length > 0 ? incoming : prior;
+    }
+
+    /// <summary>
+    /// Soft Only Soft Ready FIC1 Folder· row Expand bind: always resolve Mapped child mirror as
+    /// <c>parentLocal/leaf</c>. Stale <paramref name="cachedChildLocal"/> pointing outside that
+    /// leaf (or at the map root) made ForceStamp miss disk kids on the contents-aligned Guid.
+    /// </summary>
+    public static string ResolveSoftReadyMappedChildLocalDirectory(
+        string parentLocalDirectory,
+        string leafName,
+        string? cachedChildLocal = null)
+    {
+        var parent = (parentLocalDirectory ?? "").Trim();
+        var leaf = (leafName ?? "").Trim();
+        if (parent.Length == 0 || leaf.Length == 0)
+            return (cachedChildLocal ?? "").Trim();
+
+        var expected = Path.Combine(parent, leaf);
+        var cached = (cachedChildLocal ?? "").Trim();
+        if (cached.Length == 0)
+            return expected;
+
+        // Accept cache only when it already targets this leaf under the parent (or equals expected).
+        if (string.Equals(cached, expected, StringComparison.OrdinalIgnoreCase))
+            return expected;
+
+        try
+        {
+            var parentFull = Path.GetFullPath(parent);
+            var cachedFull = Path.GetFullPath(cached);
+            var expectedFull = Path.GetFullPath(expected);
+            if (string.Equals(cachedFull, expectedFull, StringComparison.OrdinalIgnoreCase))
+                return expected;
+
+            var cachedLeaf = Path.GetFileName(
+                cachedFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.Equals(cachedLeaf, leaf, StringComparison.OrdinalIgnoreCase)
+                && cachedFull.StartsWith(
+                    parentFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return cached;
+            }
+        }
+        catch (Exception)
+        {
+            // NFR-SYNC-1: bad path → fall through to parent/leaf.
+        }
+
+        return expected;
+    }
 
     /// <summary>
     /// Soft Ready Soft Only FIC1: under-map listing merge kept provisional + Soft Ready Guid
