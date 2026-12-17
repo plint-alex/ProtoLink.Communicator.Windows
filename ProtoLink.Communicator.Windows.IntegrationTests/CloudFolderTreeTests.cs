@@ -1128,6 +1128,89 @@ public class CloudFolderTreeTests
     }
 
     [Fact]
+    public void ShouldStampSoftReadyListingExpandForNestedLastOpen_Fic1_SoftOnlyUt1LivePath()
+    {
+        // Soft Ready Soft Only FSC1 pin My Cloud while LastOpen is UT1 SyncMapping leaf.
+        var myCloud = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var ut1 = Guid.Parse("61d332d2-8bbb-4ee0-a2da-e5ddb667e153");
+        Assert.True(CloudFolderTree.ShouldStampSoftReadyListingExpandForNestedLastOpen(ut1, myCloud));
+        Assert.False(CloudFolderTree.ShouldStampSoftReadyListingExpandForNestedLastOpen(myCloud, myCloud));
+        Assert.False(CloudFolderTree.ShouldStampSoftReadyListingExpandForNestedLastOpen(
+            Guid.Empty, myCloud));
+    }
+
+    [Fact]
+    public void DedupeFolderKidsPreferNonProvisionalByLeaf_Fic1_SoftOnlyDropsProvisionalTwin()
+    {
+        // Live Soft Only: MergeUnderMapListingFolders kept provisional + Soft Ready Guid twins —
+        // Expand sat on provisional neighbor (dY≈55) while PreferIncoming Mapped Guid had none.
+        var provisional = CloudInteractiveListing.ProvisionalLocalId(
+            "User_Test_1/at_fic1_parent_with_kid_test");
+        var canonical = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var twins = new[]
+        {
+            new CloudFolderTree.Node(provisional, "at_fic1_parent_with_kid_test"),
+            new CloudFolderTree.Node(canonical, "at_fic1_parent_with_kid_test"),
+            new CloudFolderTree.Node(
+                CloudInteractiveListing.ProvisionalLocalId("User_Test_1/other"),
+                "other")
+        };
+
+        var deduped = CloudFolderTree.DedupeFolderKidsPreferNonProvisionalByLeaf(
+            twins,
+            CloudInteractiveListing.IsProvisionalLocalId);
+
+        Assert.Equal(2, deduped.Count);
+        Assert.Contains(deduped, n => n.Id == canonical && n.Name == "at_fic1_parent_with_kid_test");
+        Assert.DoesNotContain(deduped, n => n.Id == provisional);
+        var noTwin = new[]
+        {
+            new CloudFolderTree.Node(canonical, "at_fic1_parent_with_kid_test"),
+            new CloudFolderTree.Node(
+                CloudInteractiveListing.ProvisionalLocalId("User_Test_1/other"),
+                "other")
+        };
+        Assert.Same(noTwin, CloudFolderTree.DedupeFolderKidsPreferNonProvisionalByLeaf(
+            noTwin,
+            CloudInteractiveListing.IsProvisionalLocalId));
+    }
+
+    [Fact]
+    public void ProjectVisible_Fic1_SoftOnlyLiveUt1MappedGuidGetsExpandAfterKidsStamp()
+    {
+        // Soft Only Soft Ready live-path fixture: PreferIncoming Mapped Guid row must CanExpand
+        // when nested disk expand kids are stamped onto that Guid (not only offline rehome unit).
+        var ut1 = Guid.Parse("61d332d2-8bbb-4ee0-a2da-e5ddb667e153");
+        var parent = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var kid = CloudInteractiveListing.ProvisionalLocalId(
+            "User_Test_1/at_fic1_parent_with_kid_test/at_fic1_kid_leaf_test");
+        var children = new Dictionary<Guid, IReadOnlyList<CloudFolderTree.Node>>
+        {
+            [ut1] = new[]
+            {
+                new CloudFolderTree.Node(parent, "at_fic1_parent_with_kid_test")
+            },
+            [parent] = new[]
+            {
+                new CloudFolderTree.Node(kid, "at_fic1_kid_leaf_test")
+            }
+        };
+        var expanded = new HashSet<Guid> { ut1 };
+        var loaded = new HashSet<Guid>();
+
+        var rows = CloudFolderTree.ProjectVisible(
+            new CloudFolderTree.Node(ut1, "User_Test_1"),
+            children,
+            expanded,
+            loaded,
+            selectedId: parent);
+
+        var parentRow = Assert.Single(rows, r => r.Id == parent);
+        Assert.True(parentRow.CanExpand);
+        Assert.Equal("at_fic1_parent_with_kid_test", parentRow.Name);
+    }
+
+    [Fact]
     public void FindSoftReadyExpandKidsRehomes_Fic1_SoftOnlyMappedParentGetsProvisionalKids()
     {
         // Soft Ready Soft Only: PreferIncoming keeps cloud Guid for at_fic1_parent_with_kid_test

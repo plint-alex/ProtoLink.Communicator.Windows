@@ -604,6 +604,75 @@ public static class CloudFolderTree
         folderCount >= maxFolders && !parentUnderMap;
 
     /// <summary>
+    /// Soft Ready Soft Only FIC1 / nested LastOpen: when Folders tree root is pinned to My Cloud
+    /// (FSC1) but Soft Ready listing parent is a SyncMapping leaf (UT1 LastOpen), callers must
+    /// still stamp listing folders + disk expand onto that listed parent — seed-only Soft Ready
+    /// stamp of SyncMapping roots is not enough for PreferIncoming Mapped Guid ▸ paint.
+    /// </summary>
+    public static bool ShouldStampSoftReadyListingExpandForNestedLastOpen(
+        Guid listedFolderId,
+        Guid treeRootId) =>
+        listedFolderId != Guid.Empty
+        && treeRootId != Guid.Empty
+        && listedFolderId != treeRootId;
+
+    /// <summary>
+    /// Soft Ready Soft Only FIC1: under-map listing merge kept provisional + Soft Ready Guid
+    /// same-leaf twins (merge-by-id). Painted PreferIncoming Mapped Guid row then lacks Expand
+    /// while the provisional twin neighbor holds ▸ (tester dY≈55). Prefer non-provisional Guid
+    /// per leaf (FTD1); first wins among same class.
+    /// </summary>
+    public static IReadOnlyList<Node> DedupeFolderKidsPreferNonProvisionalByLeaf(
+        IReadOnlyList<Node>? kids,
+        Func<Guid, bool> isProvisionalLocalId)
+    {
+        if (kids == null || kids.Count == 0 || isProvisionalLocalId == null)
+            return kids ?? Array.Empty<Node>();
+
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var byLeaf = new Dictionary<string, Node>(comparer);
+        var order = new List<string>();
+        var passthrough = new List<Node>();
+        var droppedDuplicate = false;
+        foreach (var n in kids)
+        {
+            if (n.Id == Guid.Empty || IsStartupLoadingPlaceholder(n.Id))
+            {
+                passthrough.Add(n);
+                continue;
+            }
+
+            var leaf = (n.Name ?? "").Trim();
+            if (leaf.Length == 0)
+            {
+                passthrough.Add(n);
+                continue;
+            }
+
+            if (!byLeaf.TryGetValue(leaf, out var existing))
+            {
+                byLeaf[leaf] = n;
+                order.Add(leaf);
+                continue;
+            }
+
+            droppedDuplicate = true;
+            // Prefer Soft Ready/Api Guid over provisional twin for the same leaf.
+            if (isProvisionalLocalId(existing.Id) && !isProvisionalLocalId(n.Id))
+                byLeaf[leaf] = n;
+        }
+
+        if (!droppedDuplicate)
+            return kids;
+
+        var result = new List<Node>(order.Count + passthrough.Count);
+        result.AddRange(passthrough);
+        foreach (var leaf in order)
+            result.Add(byLeaf[leaf]);
+        return result;
+    }
+
+    /// <summary>
     /// Soft Ready Soft Only FIC1: Soft Ready PreferIncoming already owns a Mapped cloud Guid leaf
     /// while SoftReadyLocalExpandKids only invents provisional same-leaf twins. Merge-by-leaf keeps
     /// the cloud Guid and drops the provisional — nested disk kids must stamp onto the canonical

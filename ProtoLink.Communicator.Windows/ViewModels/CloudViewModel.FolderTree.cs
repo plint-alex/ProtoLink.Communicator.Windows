@@ -631,6 +631,14 @@ public partial class CloudViewModel
         {
             // Nested LastOpen (empty/Loading chrome): seed tree root from Soft Ready / disk / mappings.
             fromItems = CollectLocalFolderTreeSeedItems(root, listedFolderId);
+            // Soft Ready Soft Only FIC1: FSC1 pins My Cloud while LastOpen is UT1 SyncMapping —
+            // still stamp Soft Ready listing folders + disk expand onto the listed Mapped parent
+            // (seed SoftReadyStamp of map roots alone left PreferIncoming Guid CanExpand=false).
+            if (CloudFolderTree.ShouldStampSoftReadyListingExpandForNestedLastOpen(
+                    listedFolderId, root))
+            {
+                StampFolderTreePresenceFromListingItems(items, listedFolderId);
+            }
         }
 
         if (fromItems.Count == 0)
@@ -851,6 +859,55 @@ public partial class CloudViewModel
     }
 
     /// <summary>
+    /// Soft Ready Soft Only live UT1 FIC1: after PreferIncoming paints Soft Ready Mapped Guids,
+    /// stamp nested disk folder kids onto each Guid that already has a local mirror directory.
+    /// Covers Soft Only Soft Ready LastOpen when FindSoftReadyMappedLeaves prior/expand sets drift.
+    /// </summary>
+    private bool ForceStampSoftReadyExpandKidsOntoMappedSiblings(
+        Guid parentId,
+        IReadOnlyList<CloudFolderTree.Node>? siblings,
+        HashSet<Guid> enqueued,
+        Queue<Guid> queue)
+    {
+        if (siblings == null || siblings.Count == 0)
+            return false;
+        if (!TryGetFolderTreeLocalDirectory(parentId, out var parentLocal)
+            || string.IsNullOrWhiteSpace(parentLocal))
+            return false;
+
+        var mapRelPrefix = BuildFolderTreeMapRelPrefix(parentId);
+        var any = false;
+        foreach (var n in siblings)
+        {
+            if (n.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
+                continue;
+            if (CloudInteractiveListing.IsProvisionalLocalId(n.Id)) continue;
+            var leaf = (n.Name ?? "").Trim();
+            if (leaf.Length == 0) continue;
+
+            var childLocal = _folderTreeLocalDirectory.TryGetValue(n.Id, out var cached)
+                && !string.IsNullOrWhiteSpace(cached)
+                    ? cached
+                    : Path.Combine(parentLocal, leaf);
+            _folderTreeLocalDirectory[n.Id] = childLocal;
+            _folderTreeUnderMap.Add(n.Id);
+            _folderTreeNames[n.Id] = leaf;
+            _folderTreeCodes.TryAdd(n.Id, CloudEntityCodes.CloudFolder);
+
+            var childRel = string.IsNullOrEmpty(mapRelPrefix)
+                ? leaf
+                : mapRelPrefix.Trim('/') + "/" + leaf;
+            _folderTreeLocalRelPath.TryAdd(n.Id, childRel);
+
+            if (TryStampSoftReadyExpandKidsOntoMappedGuid(
+                    n.Id, childLocal, childRel, enqueued, queue))
+                any = true;
+        }
+
+        return any;
+    }
+
+    /// <summary>
     /// Soft Ready Soft Only FIC1: when Soft Ready PreferIncoming keeps cloud Guid for a leaf,
     /// copy expand-kids cache from the dropped provisional twin onto the Mapped canonical id.
     /// </summary>
@@ -975,6 +1032,10 @@ public partial class CloudViewModel
             var preferred = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(prior, underKids);
             // Soft Ready Soft Only FIC1: PreferIncoming drops provisional same-leaf twins (FTD1)
             // without moving expand-kids — rehome onto Mapped cloud Guid before enqueue.
+            // Also leaf-dedupe prior∪incoming leftovers so Guid (not provisional) is the painted row.
+            preferred = CloudFolderTree.DedupeFolderKidsPreferNonProvisionalByLeaf(
+                preferred,
+                CloudInteractiveListing.IsProvisionalLocalId);
             RehomeSoftReadyExpandKidsFromProvisionalTwins(prior, preferred, enqueued, queue);
             _folderTreeChildren[id] = preferred;
             // Soft Ready Soft Only: do not mark Loaded — Ensure* still owns Api kids.
@@ -991,6 +1052,11 @@ public partial class CloudViewModel
             // Soft Ready Soft Only cloud kids known — still merge missing local folder leaves for ▸
             // (union soft-fail / PreferIncoming wipe left nested parents CanExpand=false).
             if (TryStampSoftReadyLocalExpandKidsWithoutPresenceDebt(id, enqueued, queue))
+                any = true;
+            // Soft Ready Soft Only live UT1: force nested disk expand onto every Mapped Guid
+            // sibling that already has a local mirror (FindSoftReadyMappedLeaves alone missed
+            // when expandKids/prior leaf sets drifted after PreferIncoming).
+            if (ForceStampSoftReadyExpandKidsOntoMappedSiblings(id, preferred, enqueued, queue))
                 any = true;
         }
 
@@ -1059,6 +1125,11 @@ public partial class CloudViewModel
                 var expandQueue = new Queue<Guid>();
                 TryStampSoftReadyLocalExpandKidsWithoutPresenceDebt(
                     parentId, expandEnqueue, expandQueue);
+                if (_folderTreeChildren.TryGetValue(parentId, out var stampedKids))
+                {
+                    ForceStampSoftReadyExpandKidsOntoMappedSiblings(
+                        parentId, stampedKids, expandEnqueue, expandQueue);
+                }
             }
 
             StampFolderTreeFileDebtFromListing(parentId, items);
@@ -1106,6 +1177,32 @@ public partial class CloudViewModel
         var merged = byId.Values
             .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        // Soft Ready Soft Only FIC1: merge-by-id kept provisional + Soft Ready Guid twins —
+        // PreferIncoming Mapped Guid painted without ▸ while provisional neighbor held Expand.
+        merged = CloudFolderTree.DedupeFolderKidsPreferNonProvisionalByLeaf(
+                merged,
+                CloudInteractiveListing.IsProvisionalLocalId)
+            .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Soft Ready Soft Only live UT1: listing merge did not stamp local mirror paths —
+        // TryStamp / nested SoftReady BFS then skipped Mapped Guids (no local-dir / under-map).
+        if (TryGetFolderTreeLocalDirectory(parentId, out var parentLocal)
+            && !string.IsNullOrWhiteSpace(parentLocal))
+        {
+            foreach (var n in merged)
+            {
+                if (n.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))
+                    continue;
+                if (CloudInteractiveListing.IsProvisionalLocalId(n.Id)) continue;
+                var leaf = (n.Name ?? "").Trim();
+                if (leaf.Length == 0) continue;
+                _folderTreeUnderMap.Add(n.Id);
+                if (!_folderTreeLocalDirectory.ContainsKey(n.Id))
+                    _folderTreeLocalDirectory[n.Id] = Path.Combine(parentLocal, leaf);
+            }
+        }
+
         _folderTreeChildren[parentId] = merged;
         _folderTreeFolderCount = Math.Max(
             _folderTreeFolderCount,
