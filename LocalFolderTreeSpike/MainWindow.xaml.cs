@@ -14,6 +14,7 @@ public partial class MainWindow : Window
 
     private readonly LocalSpikeStateStore _store;
     private readonly SerialUpdateGuard _updateGuard = new();
+    private readonly LocalFirstUpdatePipeline _pipeline = new();
     private readonly DispatcherTimer _refreshTimer;
     private LocalSpikeStateDocument _state;
     private string? _selectedFolderPath;
@@ -34,12 +35,15 @@ public partial class MainWindow : Window
         var version = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion ?? "dev";
-        Title = $"Local Folder Tree Spike (LSS1) {version} — PID {Environment.ProcessId}";
+        Title = $"Local Folder Tree Spike (LFS1) {version} — PID {Environment.ProcessId}";
         AutomationProperties.SetName(this, "Local Folder Tree Spike");
 
-        _state = _store.LoadOrEmpty();
+        // Local-first: paint saved metadata before any cloud fetch.
+        var loaded = _store.LoadOrEmpty();
+        _state = _pipeline.PaintLocalFirst(loaded);
         PaintRootsFromState();
-        StatusText.Text = $"State: {_store.StateFilePath}";
+        PaintChildrenPanel();
+        StatusText.Text = $"Local-first paint · phase={_state.LastPaintPhase} · {_store.StateFilePath}";
 
         _refreshTimer = new DispatcherTimer
         {
@@ -98,6 +102,22 @@ public partial class MainWindow : Window
         }
 
         _state.RootPaths.Add(fullPath);
+        // New root: Incomplete until scan+cloud (never invent Mapped green).
+        if (!_state.Items.ContainsKey(fullPath))
+        {
+            _state.Items[fullPath] = new LocalItemRecord
+            {
+                FullPath = fullPath,
+                Name = Path.GetFileName(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+                IsDirectory = true,
+                ChildrenMetaKnown = false,
+                CloudMetaKnown = false,
+                Chrome = SpikeChromeKind.Incomplete,
+                StateUpdatedAt = DateTimeOffset.UtcNow
+            };
+        }
+
+        SpikeStatusChrome.ApplyAll(_state);
         _store.Save(_state);
         PaintRootsFromState();
         _ = RunUpdateAsync(triggeredBy: "add");
@@ -126,12 +146,26 @@ public partial class MainWindow : Window
 
         try
         {
-            var next = await Task.Run(() => LocalSpikeScanner.Scan(rootsSnapshot, previous)).ConfigureAwait(true);
+            var next = await Task.Run(() =>
+            {
+                var scanned = _pipeline.RunLocalScan(rootsSnapshot, previous);
+                foreach (var root in scanned.RootPaths.ToArray())
+                {
+                    // Soft Ready disposable fixture: match local + intentional Update/Add/Remove marks.
+                    var fixture = BuildSoftReadyFixture(scanned, root);
+                    scanned = _pipeline.RunCloudReconcile(scanned, root, fixture);
+                }
+
+                return scanned;
+            }).ConfigureAwait(true);
+
             _state = next;
             _store.Save(_state);
             PaintRootsFromState();
             PaintChildrenPanel();
-            StatusText.Text = $"Updated {_state.Items.Count} items · {_store.StateFilePath}";
+            var plans = _state.Items.Values.Count(i => i.BytePlan != BytePlanKind.None);
+            StatusText.Text =
+                $"Updated {_state.Items.Count} items · phase={_state.LastPaintPhase} · bytePlans={plans} · {_store.StateFilePath}";
         }
         catch (Exception ex)
         {
@@ -141,6 +175,61 @@ public partial class MainWindow : Window
         {
             _updateGuard.End();
         }
+    }
+
+    /// <summary>
+    /// Soft Ready fixture: mostly matching cloud meta, plus one Update / Remove / Add when possible
+    /// so byte-plan markers are visible without SyncEngine.
+    /// </summary>
+    internal static IReadOnlyList<CloudFileSnapshot> BuildSoftReadyFixture(
+        LocalSpikeStateDocument local,
+        string rootPath)
+    {
+        var files = local.Items.Values
+            .Where(i => !i.IsDirectory)
+            .Select(i =>
+            {
+                var rootFull = Path.GetFullPath(rootPath)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var full = Path.GetFullPath(i.FullPath);
+                if (!full.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                return full[(rootFull.Length + 1)..];
+            })
+            .Where(r => r is not null)
+            .Cast<string>()
+            .OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        string? omit = files.Count >= 2 ? files[^1] : null;
+        (string RelativePath, long SizeBytes, string ContentHash)? ov = null;
+        if (files.Count >= 1)
+        {
+            var first = files[0];
+            ov = (first, 999_999, "lfs1-intentional-update-hash");
+        }
+
+        var extra = new List<CloudFileSnapshot>
+        {
+            new()
+            {
+                RelativePath = "_lfs1_cloud_only.txt",
+                SizeBytes = 4,
+                ContentHash = "lfs1-cloud-only"
+            }
+        };
+
+        return CloudBytePlanReconciler.BuildMatchingFixture(
+            local,
+            rootPath,
+            extraCloudOnly: extra,
+            omitLocalRelativePaths: omit is null ? null : new[] { omit },
+            overrideHashes: ov is null
+                ? null
+                : new[] { ov.Value });
     }
 
     private void PaintRootsFromState()
@@ -161,12 +250,37 @@ public partial class MainWindow : Window
                 displayName = rootPath;
             }
 
-            var root = new FolderNode(rootPath, displayName);
+            var chrome = SpikeChromeKind.Incomplete;
+            if (_state.Items.TryGetValue(rootPath, out var record))
+            {
+                chrome = record.Chrome;
+            }
+
+            var root = new FolderNode(rootPath, displayName, chrome);
+            root.SetChromeLookup(LookupChrome);
             root.PrepareAsRoot();
             Roots.Add(root);
         }
 
         RestoreExpanded(Roots, expanded);
+        ApplyChromeToTree(Roots);
+    }
+
+    private SpikeChromeKind LookupChrome(string path) =>
+        _state.Items.TryGetValue(path, out var record) ? record.Chrome : SpikeChromeKind.Incomplete;
+
+    private void ApplyChromeToTree(IEnumerable<FolderNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            node.SetChromeLookup(LookupChrome);
+            node.SetChrome(LookupChrome(node.FullPath));
+
+            if (node.Children.Count > 0 && node.Children[0].DisplayName != "…")
+            {
+                ApplyChromeToTree(node.Children);
+            }
+        }
     }
 
     private void PaintChildrenPanel()

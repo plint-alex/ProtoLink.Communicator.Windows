@@ -42,7 +42,10 @@ public static class ChildrenProjector
                 IsDirectory = item.IsDirectory,
                 SizeDisplay = item.IsDirectory ? "—" : (item.SizeBytes?.ToString() ?? "—"),
                 HashDisplay = item.IsDirectory ? "—" : (string.IsNullOrEmpty(item.ContentHash) ? "—" : item.ContentHash),
-                StateUpdatedAt = item.StateUpdatedAt
+                StateUpdatedAt = item.StateUpdatedAt,
+                Chrome = item.Chrome,
+                StatusDisplay = SpikeStatusChrome.Label(item.Chrome),
+                BytePlanDisplay = item.BytePlan == BytePlanKind.None ? "—" : item.BytePlan.ToString()
             });
         }
 

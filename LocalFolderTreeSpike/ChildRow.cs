@@ -16,4 +16,10 @@ public sealed class ChildRow
     public required string FullPath { get; init; }
 
     public required bool IsDirectory { get; init; }
+
+    public required string StatusDisplay { get; init; }
+
+    public required string BytePlanDisplay { get; init; }
+
+    public required SpikeChromeKind Chrome { get; init; }
 }

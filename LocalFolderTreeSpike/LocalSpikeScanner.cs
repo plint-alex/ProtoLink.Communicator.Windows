@@ -3,8 +3,9 @@ using System.IO;
 namespace LocalFolderTreeSpike;
 
 /// <summary>
-/// Walks root folders on disk and builds/merges local state rows (name/size/hash/stateUpdatedAt).
+/// Walks root folders on disk and builds/merges local state rows.
 /// Soft-fails per item on IO/access errors; does not abort the pass.
+/// After enumerate, ChildrenMetaKnown=true; CloudMetaKnown stays false until cloud phase (Incomplete gray).
 /// </summary>
 public static class LocalSpikeScanner
 {
@@ -50,12 +51,16 @@ public static class LocalSpikeScanner
             UpsertDirectoryTree(fullRoot, previousItems, nextItems, stamp);
         }
 
-        return new LocalSpikeStateDocument
+        var doc = new LocalSpikeStateDocument
         {
-            Version = 1,
+            Version = 2,
             RootPaths = roots,
-            Items = nextItems
+            Items = nextItems,
+            LastPaintPhase = previous?.LastPaintPhase ?? "",
+            PhaseLog = previous?.PhaseLog?.ToList() ?? new List<string>()
         };
+        SpikeStatusChrome.ApplyAll(doc);
+        return doc;
     }
 
     private static void UpsertDirectoryTree(
@@ -70,6 +75,27 @@ public static class LocalSpikeScanner
             name = folderPath;
         }
 
+        IReadOnlyList<string> subdirs;
+        IReadOnlyList<string> files;
+        var childrenKnown = true;
+        try
+        {
+            subdirs = LocalFolderEnumerator.ListSubfolderPaths(folderPath);
+            files = LocalFolderEnumerator.ListFilePaths(folderPath);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            childrenKnown = false;
+            subdirs = Array.Empty<string>();
+            files = Array.Empty<string>();
+        }
+        catch (IOException)
+        {
+            childrenKnown = false;
+            subdirs = Array.Empty<string>();
+            files = Array.Empty<string>();
+        }
+
         next[folderPath] = Merge(
             previous,
             new LocalItemRecord
@@ -79,22 +105,15 @@ public static class LocalSpikeScanner
                 IsDirectory = true,
                 SizeBytes = null,
                 ContentHash = null,
+                ChildrenMetaKnown = childrenKnown,
+                CloudMetaKnown = false,
+                BytePlan = BytePlanKind.None,
+                Chrome = SpikeChromeKind.Incomplete,
                 StateUpdatedAt = stamp
             },
             stamp);
 
-        IReadOnlyList<string> subdirs;
-        IReadOnlyList<string> files;
-        try
-        {
-            subdirs = LocalFolderEnumerator.ListSubfolderPaths(folderPath);
-            files = LocalFolderEnumerator.ListFilePaths(folderPath);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return;
-        }
-        catch (IOException)
+        if (!childrenKnown)
         {
             return;
         }
@@ -126,6 +145,10 @@ public static class LocalSpikeScanner
                     IsDirectory = false,
                     SizeBytes = size,
                     ContentHash = hash,
+                    ChildrenMetaKnown = true,
+                    CloudMetaKnown = false,
+                    BytePlan = BytePlanKind.None,
+                    Chrome = SpikeChromeKind.Incomplete,
                     StateUpdatedAt = stamp
                 },
                 stamp);
@@ -151,18 +174,25 @@ public static class LocalSpikeScanner
             old.IsDirectory == scanned.IsDirectory
             && string.Equals(old.Name, scanned.Name, StringComparison.Ordinal)
             && old.SizeBytes == scanned.SizeBytes
-            && string.Equals(old.ContentHash, scanned.ContentHash, StringComparison.OrdinalIgnoreCase);
+            && string.Equals(old.ContentHash, scanned.ContentHash, StringComparison.OrdinalIgnoreCase)
+            && old.ChildrenMetaKnown == scanned.ChildrenMetaKnown;
 
         if (unchanged)
         {
+            // Local scan clears cloud-known until cloud phase; keep stamp if local payload same.
             return old with
             {
                 FullPath = scanned.FullPath,
                 Name = scanned.Name,
                 IsDirectory = scanned.IsDirectory,
                 SizeBytes = scanned.SizeBytes,
-                ContentHash = scanned.ContentHash
-                // keep old.StateUpdatedAt
+                ContentHash = scanned.ContentHash,
+                ChildrenMetaKnown = scanned.ChildrenMetaKnown,
+                CloudMetaKnown = false,
+                CloudSizeBytes = null,
+                CloudContentHash = null,
+                BytePlan = BytePlanKind.None,
+                Chrome = SpikeChromeKind.Incomplete
             };
         }
 

@@ -15,7 +15,7 @@ public class LocalSpikeStateStoreTests
             var stamp = DateTimeOffset.Parse("2026-12-17T07:00:00Z");
             var doc = new LocalSpikeStateDocument
             {
-                Version = 1,
+                Version = 2,
                 RootPaths = { @"D:\spike\root" },
                 Items =
                 {
@@ -24,6 +24,9 @@ public class LocalSpikeStateStoreTests
                         FullPath = @"D:\spike\root",
                         Name = "root",
                         IsDirectory = true,
+                        ChildrenMetaKnown = true,
+                        CloudMetaKnown = true,
+                        Chrome = SpikeChromeKind.Mapped,
                         StateUpdatedAt = stamp
                     },
                     [@"D:\spike\root\a.txt"] = new LocalItemRecord
@@ -33,20 +36,34 @@ public class LocalSpikeStateStoreTests
                         IsDirectory = false,
                         SizeBytes = 3,
                         ContentHash = "abc",
+                        ChildrenMetaKnown = true,
+                        CloudMetaKnown = true,
+                        BytePlan = BytePlanKind.Update,
+                        Chrome = SpikeChromeKind.MappedNotSynced,
                         StateUpdatedAt = stamp
                     }
+                },
+                LastPaintPhase = LocalFirstUpdatePipeline.PhaseCloudReconcile,
+                PhaseLog =
+                {
+                    LocalFirstUpdatePipeline.PhaseLocalPaint,
+                    LocalFirstUpdatePipeline.PhaseLocalScan,
+                    LocalFirstUpdatePipeline.PhaseCloudReconcile
                 }
             };
 
             store.Save(doc);
             var loaded = store.LoadOrEmpty();
 
-            Assert.Equal(1, loaded.Version);
+            Assert.Equal(2, loaded.Version);
             Assert.Single(loaded.RootPaths);
             Assert.Equal(2, loaded.Items.Count);
             Assert.True(loaded.Items.ContainsKey(@"D:\spike\root\a.txt"));
             Assert.Equal(3, loaded.Items[@"D:\spike\root\a.txt"].SizeBytes);
             Assert.Equal("abc", loaded.Items[@"D:\spike\root\a.txt"].ContentHash);
+            Assert.Equal(BytePlanKind.Update, loaded.Items[@"D:\spike\root\a.txt"].BytePlan);
+            Assert.Equal(SpikeChromeKind.MappedNotSynced, loaded.Items[@"D:\spike\root\a.txt"].Chrome);
+            Assert.Equal(LocalFirstUpdatePipeline.PhaseCloudReconcile, loaded.LastPaintPhase);
         }
         finally
         {

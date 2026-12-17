@@ -60,10 +60,13 @@ public class ChildrenProjectorTests
         Assert.Equal("—", rows[0].SizeDisplay);
         Assert.Equal("—", rows[0].HashDisplay);
         Assert.Equal(stamp, rows[0].StateUpdatedAt);
+        Assert.Equal("Incomplete", rows[0].StatusDisplay);
+        Assert.Equal("—", rows[0].BytePlanDisplay);
 
         Assert.Equal("note.txt", rows[1].Name);
         Assert.Equal("12", rows[1].SizeDisplay);
         Assert.Equal("deadbeef", rows[1].HashDisplay);
         Assert.Equal(stamp, rows[1].StateUpdatedAt);
+        Assert.Equal("Incomplete", rows[1].StatusDisplay);
     }
 }

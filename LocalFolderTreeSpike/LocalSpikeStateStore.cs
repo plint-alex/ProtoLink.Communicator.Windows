@@ -60,6 +60,8 @@ public sealed class LocalSpikeStateStore
 
             doc.Items = items;
             doc.RootPaths ??= new List<string>();
+            doc.PhaseLog ??= new List<string>();
+            doc.LastPaintPhase ??= "";
             return doc;
         }
         catch (JsonException)

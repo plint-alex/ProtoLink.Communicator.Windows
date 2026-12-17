@@ -1,18 +1,33 @@
-# Local Folder Tree Spike (LSS1)
+# Local Folder Tree Spike (LFS1)
 
-Minimal **Windows-only** WPF app: local folder roots, expand/collapse subfolders, **persisted local state**, **serial periodic refresh**, and a **right children panel** (name / size / hash / stateUpdatedAt). No SyncEngine, Cloud, Api, Map, Notes, or Messenger.
+Minimal **Windows-only** WPF app: local folder roots, expand/collapse subfolders, **persisted local state + statuses**, **local-first paint**, **serial periodic refresh**, **Soft Ready cloud fixture reconcile** with byte-plan Add/Update/Remove markers, and a **right children panel**.
 
-**Version:** `0.2.0-lss1` (extends CLOSED LTA1 `0.1.0-lta1`).
+Extends LSS1 (`0.2.0-lss1`). No Communicator SyncEngine remint; Android/web OOS.
+
+**Version:** `0.3.0-lfs1`
 
 ## Persist path
 
-State JSON (roots + item metadata):
+State JSON (roots + item metadata + chrome/byte-plan):
 
 `%LocalAppData%\ProtoLink\LocalFolderTreeSpike\state.json`
 
 Example: `C:\Users\<you>\AppData\Local\ProtoLink\LocalFolderTreeSpike\state.json`
 
-Cold start restores roots from this file without re-picking folders. Periodic refresh (15s) and **Refresh now** re-scan disk; a new update does not start while the previous is running.
+Cold start restores roots and **paints saved local statuses before any cloud phase**. Periodic refresh (15s) and **Refresh now** run: local scan → cloud fixture reconcile; a new update does not start while the previous is running (`SerialUpdateGuard`).
+
+## Status chrome (FTM1 / MQI1 spirit)
+
+| Chrome | Color | Rule |
+|--------|-------|------|
+| Incomplete | gray `#8E8E8E` | children or cloud meta not yet known; Incomplete kids demote Mapped parent |
+| Mapped | green `#43A047` | completely known/synced only — never invented |
+| MappedNotSynced | red | known debt (Update / local-vs-cloud) |
+| Local / Cloud | yellow / blue | Remove / Add byte plans |
+
+## Byte plan
+
+After local paint + scan, Soft Ready disposable cloud fixture marks files **Add** / **Update** / **Remove** (visible in Status bar count + Children panel **BytePlan** column).
 
 ## Run
 
@@ -31,12 +46,12 @@ Start-Process "LocalFolderTreeSpike\bin\Debug\net10.0-windows\LocalFolderTreeSpi
 
 ## Use
 
-1. Click **Add folder…** and pick a local directory (persisted immediately; scan fills metadata).
-2. Expand tree nodes for subfolders (lazy disk load).
-3. Select a folder → right panel lists **direct children** (files + folders) with name, size, hash, stateUpdatedAt.
+1. Click **Add folder…** and pick a local directory (persisted; Incomplete gray until scan+cloud).
+2. Expand tree nodes (status dot = chrome color).
+3. Select a folder → right panel: name, **Status**, **BytePlan**, size, hash, stateUpdatedAt.
 4. Wait for the timer or click **Refresh now** — overlapping updates are skipped.
 
 ## Scope
 
-- **In:** multi-root local tree, persist/restore, serial refresh, children panel columns.
-- **Out:** sync, cloud, Communicator chrome, Android/web.
+- **In:** multi-root local tree, persist/restore statuses, local-first paint order, serial refresh, Soft Ready cloud fixture byte plans, children panel.
+- **Out:** full SyncEngine, Communicator chrome remint, Android/web.

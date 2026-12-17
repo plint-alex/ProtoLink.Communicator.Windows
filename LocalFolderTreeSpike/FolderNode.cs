@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Windows.Media;
 
 namespace LocalFolderTreeSpike;
 
@@ -9,19 +10,31 @@ public sealed class FolderNode : INotifyPropertyChanged
 {
     private bool _isExpanded;
     private bool _childrenLoaded;
+    private SpikeChromeKind _chrome = SpikeChromeKind.Incomplete;
+    private System.Windows.Media.Brush _statusBrush = System.Windows.Media.Brushes.Gray;
+    private Func<string, SpikeChromeKind>? _chromeLookup;
 
-    public FolderNode(string fullPath, string displayName)
+    public FolderNode(string fullPath, string displayName, SpikeChromeKind chrome = SpikeChromeKind.Incomplete)
     {
         FullPath = fullPath;
         DisplayName = displayName;
         Children = new ObservableCollection<FolderNode>();
+        SetChrome(chrome);
     }
+
+    public void SetChromeLookup(Func<string, SpikeChromeKind>? lookup) => _chromeLookup = lookup;
 
     public string FullPath { get; }
 
     public string DisplayName { get; }
 
     public ObservableCollection<FolderNode> Children { get; }
+
+    public SpikeChromeKind Chrome => _chrome;
+
+    public string StatusLabel => SpikeStatusChrome.Label(_chrome);
+
+    public System.Windows.Media.Brush StatusBrush => _statusBrush;
 
     public bool IsExpanded
     {
@@ -44,6 +57,20 @@ public sealed class FolderNode : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    public void SetChrome(SpikeChromeKind chrome)
+    {
+        _chrome = chrome;
+        var argb = SpikeStatusChrome.Argb(chrome);
+        _statusBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(
+            (byte)((argb >> 24) & 0xFF),
+            (byte)((argb >> 16) & 0xFF),
+            (byte)((argb >> 8) & 0xFF),
+            (byte)(argb & 0xFF)));
+        OnPropertyChanged(nameof(Chrome));
+        OnPropertyChanged(nameof(StatusLabel));
+        OnPropertyChanged(nameof(StatusBrush));
+    }
+
     public void EnsureChildrenLoaded()
     {
         if (_childrenLoaded)
@@ -62,10 +89,11 @@ public sealed class FolderNode : INotifyPropertyChanged
                 name = childPath;
             }
 
-            var child = new FolderNode(childPath, name);
+            var childChrome = _chromeLookup?.Invoke(childPath) ?? SpikeChromeKind.Incomplete;
+            var child = new FolderNode(childPath, name, childChrome);
+            child.SetChromeLookup(_chromeLookup);
             if (LocalFolderEnumerator.HasSubfolders(childPath))
             {
-                // Placeholder so the expand glyph appears before first expand.
                 child.Children.Add(new FolderNode(childPath, "…"));
             }
 
