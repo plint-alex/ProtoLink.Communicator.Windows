@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _refreshTimer;
     private LocalSpikeStateDocument _state;
     private string? _selectedFolderPath;
+    private bool _suppressSelectionCapture;
 
     public MainWindow()
         : this(new LocalSpikeStateStore())
@@ -128,6 +129,12 @@ public partial class MainWindow : Window
 
     private void FolderTree_OnSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
+        // Roots.Clear() during refresh fires null selection — do not wipe preserved path.
+        if (_suppressSelectionCapture)
+        {
+            return;
+        }
+
         _selectedFolderPath = e.NewValue is FolderNode node ? node.FullPath : null;
         PaintChildrenPanel();
     }
@@ -235,35 +242,48 @@ public partial class MainWindow : Window
     private void PaintRootsFromState()
     {
         var expanded = CollectExpandedPaths(Roots);
-        Roots.Clear();
+        var selectedPath = _selectedFolderPath;
+        TreeSelectionPreserve.EnsureAncestorsExpanded(expanded, selectedPath, _state.RootPaths);
 
-        foreach (var rootPath in _state.RootPaths)
+        _suppressSelectionCapture = true;
+        try
         {
-            if (string.IsNullOrWhiteSpace(rootPath))
+            Roots.Clear();
+
+            foreach (var rootPath in _state.RootPaths)
             {
-                continue;
+                if (string.IsNullOrWhiteSpace(rootPath))
+                {
+                    continue;
+                }
+
+                var displayName = Path.GetFileName(rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrEmpty(displayName))
+                {
+                    displayName = rootPath;
+                }
+
+                var chrome = SpikeChromeKind.Incomplete;
+                if (_state.Items.TryGetValue(rootPath, out var record))
+                {
+                    chrome = record.Chrome;
+                }
+
+                var root = new FolderNode(rootPath, displayName, chrome);
+                root.SetChromeLookup(LookupChrome);
+                root.PrepareAsRoot();
+                Roots.Add(root);
             }
 
-            var displayName = Path.GetFileName(rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            if (string.IsNullOrEmpty(displayName))
-            {
-                displayName = rootPath;
-            }
-
-            var chrome = SpikeChromeKind.Incomplete;
-            if (_state.Items.TryGetValue(rootPath, out var record))
-            {
-                chrome = record.Chrome;
-            }
-
-            var root = new FolderNode(rootPath, displayName, chrome);
-            root.SetChromeLookup(LookupChrome);
-            root.PrepareAsRoot();
-            Roots.Add(root);
+            RestoreExpanded(Roots, expanded);
+            ApplyChromeToTree(Roots);
+            TreeSelectionPreserve.RestoreSelection(Roots, selectedPath);
+            _selectedFolderPath = selectedPath;
         }
-
-        RestoreExpanded(Roots, expanded);
-        ApplyChromeToTree(Roots);
+        finally
+        {
+            _suppressSelectionCapture = false;
+        }
     }
 
     private SpikeChromeKind LookupChrome(string path) =>

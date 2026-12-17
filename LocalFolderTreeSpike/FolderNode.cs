@@ -9,6 +9,7 @@ namespace LocalFolderTreeSpike;
 public sealed class FolderNode : INotifyPropertyChanged
 {
     private bool _isExpanded;
+    private bool _isSelected;
     private bool _childrenLoaded;
     private SpikeChromeKind _chrome = SpikeChromeKind.Incomplete;
     private System.Windows.Media.Brush _statusBrush = System.Windows.Media.Brushes.Gray;
@@ -52,6 +53,22 @@ public sealed class FolderNode : INotifyPropertyChanged
             {
                 EnsureChildrenLoaded();
             }
+        }
+    }
+
+    /// <summary>Bound to TreeViewItem.IsSelected so refresh rebuild can restore highlight.</summary>
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (_isSelected == value)
+            {
+                return;
+            }
+
+            _isSelected = value;
+            OnPropertyChanged();
         }
     }
 

@@ -4,7 +4,7 @@ Minimal **Windows-only** WPF app: local folder roots, expand/collapse subfolders
 
 Extends LSS1 (`0.2.0-lss1`). No Communicator SyncEngine remint; Android/web OOS.
 
-**Version:** `0.3.0-lfs1`
+**Version:** `0.3.1-lfs1`
 
 ## Persist path
 
@@ -50,8 +50,22 @@ Start-Process "LocalFolderTreeSpike\bin\Debug\net10.0-windows\LocalFolderTreeSpi
 2. Expand tree nodes (status dot = chrome color).
 3. Select a folder → right panel: name, **Status**, **BytePlan**, size, hash, stateUpdatedAt.
 4. Wait for the timer or click **Refresh now** — overlapping updates are skipped.
+5. **Non-destructive refresh:** Refresh / 15s timer keep expand paths **and** TreeView selection (children panel stays on that folder). `Roots.Clear` no longer wipes `_selectedFolderPath`; selection restores via `FolderNode.IsSelected` + `TreeSelectionPreserve` (SRP1 / tip `0.3.1-lfs1`).
+
+### Status meanings (dot colors)
+
+| Label | Color | Meaning |
+|-------|-------|---------|
+| Incomplete | gray | kids or cloud meta not known yet |
+| Mapped | green | completely known + synced — **not** “local-only” |
+| MappedNotSynced | red | known sync debt (Update / local≠cloud); Soft Ready fixture invents debt so root often rolls up red |
+| Local | yellow | local-only / Remove plan (on disk, not in cloud) |
+| Cloud | blue | cloud-only / Add plan |
+
+Size + hash appear on **file** rows in the Children panel (folders show `—`). Soft Ready fixture marks intentional Update/Add/Remove — red root is expected demo debt, not a “local-only” bug.
 
 ## Scope
 
-- **In:** multi-root local tree, persist/restore statuses, local-first paint order, serial refresh, Soft Ready cloud fixture byte plans, children panel.
+- **In:** multi-root local tree, persist/restore statuses, local-first paint order, serial refresh, Soft Ready cloud fixture byte plans, children panel, preserve expand+selection on refresh.
 - **Out:** full SyncEngine, Communicator chrome remint, Android/web.
+
