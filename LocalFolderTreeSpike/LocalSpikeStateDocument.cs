@@ -5,7 +5,7 @@ namespace LocalFolderTreeSpike;
 /// </summary>
 public sealed class LocalSpikeStateDocument
 {
-    public int Version { get; set; } = 2;
+    public int Version { get; set; } = 3;
 
     public List<string> RootPaths { get; set; } = new();
 

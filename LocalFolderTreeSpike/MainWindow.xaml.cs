@@ -36,15 +36,15 @@ public partial class MainWindow : Window
         var version = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion ?? "dev";
-        Title = $"Local Folder Tree Spike (LFS1) {version} — PID {Environment.ProcessId}";
+        Title = $"Local Folder Tree Spike (LDB1) {version} — PID {Environment.ProcessId}";
         AutomationProperties.SetName(this, "Local Folder Tree Spike");
 
-        // Local-first: paint saved metadata before any cloud fetch.
+        // Local-first: paint saved metadata from SQLite before any cloud fetch (LFS1 held).
         var loaded = _store.LoadOrEmpty();
         _state = _pipeline.PaintLocalFirst(loaded);
         PaintRootsFromState();
         PaintChildrenPanel();
-        StatusText.Text = $"Local-first paint · phase={_state.LastPaintPhase} · {_store.StateFilePath}";
+        StatusText.Text = $"Local-first paint · phase={_state.LastPaintPhase} · {_store.DatabaseFilePath}";
 
         _refreshTimer = new DispatcherTimer
         {
@@ -172,7 +172,7 @@ public partial class MainWindow : Window
             PaintChildrenPanel();
             var plans = _state.Items.Values.Count(i => i.BytePlan != BytePlanKind.None);
             StatusText.Text =
-                $"Updated {_state.Items.Count} items · phase={_state.LastPaintPhase} · bytePlans={plans} · {_store.StateFilePath}";
+                $"Updated {_state.Items.Count} items · phase={_state.LastPaintPhase} · bytePlans={plans} · {_store.DatabaseFilePath}";
         }
         catch (Exception ex)
         {
@@ -287,7 +287,8 @@ public partial class MainWindow : Window
     }
 
     private SpikeChromeKind LookupChrome(string path) =>
-        _state.Items.TryGetValue(path, out var record) ? record.Chrome : SpikeChromeKind.Incomplete;
+        _store.QueryChrome(path)
+        ?? (_state.Items.TryGetValue(path, out var record) ? record.Chrome : SpikeChromeKind.Incomplete);
 
     private void ApplyChromeToTree(IEnumerable<FolderNode> nodes)
     {
@@ -311,7 +312,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        foreach (var row in ChildrenProjector.ProjectDirectChildren(_state, _selectedFolderPath))
+        // LDB1: children panel queries SQLite by parent relative path (indexed).
+        var fromDb = _store.QueryDirectChildren(_selectedFolderPath);
+        foreach (var row in ChildrenProjector.ProjectRecords(fromDb))
         {
             ChildrenRows.Add(row);
         }

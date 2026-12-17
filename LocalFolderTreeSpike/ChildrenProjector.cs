@@ -15,7 +15,7 @@ public static class ChildrenProjector
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
 
         var normalizedParent = NormalizePath(folderPath);
-        var rows = new List<ChildRow>();
+        var matches = new List<LocalItemRecord>();
 
         foreach (var item in document.Items.Values)
         {
@@ -35,7 +35,19 @@ public static class ChildrenProjector
                 continue;
             }
 
-            rows.Add(new ChildRow
+            matches.Add(item);
+        }
+
+        return ProjectRecords(matches);
+    }
+
+    /// <summary>Map DB/query rows (LDB1) into children panel rows.</summary>
+    public static IReadOnlyList<ChildRow> ProjectRecords(IEnumerable<LocalItemRecord> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        return items
+            .Select(item => new ChildRow
             {
                 Name = item.Name,
                 FullPath = item.FullPath,
@@ -46,10 +58,7 @@ public static class ChildrenProjector
                 Chrome = item.Chrome,
                 StatusDisplay = SpikeStatusChrome.Label(item.Chrome),
                 BytePlanDisplay = item.BytePlan == BytePlanKind.None ? "—" : item.BytePlan.ToString()
-            });
-        }
-
-        return rows
+            })
             .OrderByDescending(r => r.IsDirectory)
             .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();

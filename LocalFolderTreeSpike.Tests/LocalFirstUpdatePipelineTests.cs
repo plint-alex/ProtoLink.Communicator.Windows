@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace LocalFolderTreeSpike.Tests;
@@ -51,10 +52,10 @@ public class LocalFirstUpdatePipelineTests
     [Fact]
     public void Cold_start_PaintLocalFirst_uses_saved_chrome_before_cloud()
     {
-        var path = Path.Combine(Path.GetTempPath(), "lfs1-cold-" + Guid.NewGuid().ToString("N") + ".json");
+        var path = Path.Combine(Path.GetTempPath(), "lfs1-cold-" + Guid.NewGuid().ToString("N") + ".db");
         try
         {
-            var store = new LocalSpikeStateStore(path);
+            using var store = new LocalSpikeStateStore(path);
             var stamp = DateTimeOffset.Parse("2026-12-17T09:00:00Z");
             var saved = new LocalSpikeStateDocument
             {
@@ -94,9 +95,19 @@ public class LocalFirstUpdatePipelineTests
         }
         finally
         {
-            if (File.Exists(path))
+            SqliteConnection.ClearAllPools();
+            foreach (var candidate in new[] { path, path + "-wal", path + "-shm" })
             {
-                File.Delete(path);
+                try
+                {
+                    if (File.Exists(candidate))
+                    {
+                        File.Delete(candidate);
+                    }
+                }
+                catch (IOException)
+                {
+                }
             }
         }
     }

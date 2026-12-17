@@ -1,20 +1,22 @@
-# Local Folder Tree Spike (LFS1)
+# Local Folder Tree Spike (LDB1)
 
-Minimal **Windows-only** WPF app: local folder roots, expand/collapse subfolders, **persisted local state + statuses**, **local-first paint**, **serial periodic refresh**, **Soft Ready cloud fixture reconcile** with byte-plan Add/Update/Remove markers, and a **right children panel**.
+Minimal **Windows-only** WPF app: local folder roots, expand/collapse subfolders, **SQLite relative-path store**, **local-first paint**, **serial periodic refresh**, **Soft Ready cloud fixture reconcile** with byte-plan Add/Update/Remove markers, and a **right children panel**.
 
-Extends LSS1 (`0.2.0-lss1`). No Communicator SyncEngine remint; Android/web OOS.
+Extends LSS1 (`0.2.0-lss1`) + LFS1 (`0.3.x-lfs1`). No Communicator SyncEngine remint; Android/web OOS.
 
-**Version:** `0.3.1-lfs1`
+**Version:** `0.4.0-ldb1`
 
 ## Persist path
 
-State JSON (roots + item metadata + chrome/byte-plan):
+SQLite DB (roots + item metadata keyed by `rootId` + relative path):
 
-`%LocalAppData%\ProtoLink\LocalFolderTreeSpike\state.json`
+`%LocalAppData%\ProtoLink\LocalFolderTreeSpike\store.db`
 
-Example: `C:\Users\<you>\AppData\Local\ProtoLink\LocalFolderTreeSpike\state.json`
+Example: `C:\Users\<you>\AppData\Local\ProtoLink\LocalFolderTreeSpike\store.db`
 
-Cold start restores roots and **paints saved local statuses before any cloud phase**. Periodic refresh (15s) and **Refresh now** run: local scan → cloud fixture reconcile; a new update does not start while the previous is running (`SerialUpdateGuard`).
+One-shot migrate: if legacy `state.json` exists beside the DB and the DB has no roots yet, contents are imported then the JSON file is deleted. The spike no longer writes JSON.
+
+Cold start restores roots and **paints saved local statuses from the DB before any cloud phase**. Children panel and chrome lookups query SQLite by parent relative path (indexed). Periodic refresh (15s) and **Refresh now** run: local scan → cloud fixture reconcile; a new update does not start while the previous is running (`SerialUpdateGuard`).
 
 ## Status chrome (FTM1 / MQI1 spirit)
 
@@ -46,11 +48,11 @@ Start-Process "LocalFolderTreeSpike\bin\Debug\net10.0-windows\LocalFolderTreeSpi
 
 ## Use
 
-1. Click **Add folder…** and pick a local directory (persisted; Incomplete gray until scan+cloud).
-2. Expand tree nodes (status dot = chrome color).
-3. Select a folder → right panel: name, **Status**, **BytePlan**, size, hash, stateUpdatedAt.
+1. Click **Add folder…** and pick a local directory (persisted to SQLite; Incomplete gray until scan+cloud).
+2. Expand tree nodes (status dot = chrome color from DB).
+3. Select a folder → right panel: name, **Status**, **BytePlan**, size, hash, stateUpdatedAt (SQL children-of query).
 4. Wait for the timer or click **Refresh now** — overlapping updates are skipped.
-5. **Non-destructive refresh:** Refresh / 15s timer keep expand paths **and** TreeView selection (children panel stays on that folder). `Roots.Clear` no longer wipes `_selectedFolderPath`; selection restores via `FolderNode.IsSelected` + `TreeSelectionPreserve` (SRP1 / tip `0.3.1-lfs1`).
+5. **Non-destructive refresh:** Refresh / 15s timer keep expand paths **and** TreeView selection (children panel stays on that folder).
 
 ### Status meanings (dot colors)
 
@@ -66,6 +68,5 @@ Size + hash appear on **file** rows in the Children panel (folders show `—`). 
 
 ## Scope
 
-- **In:** multi-root local tree, persist/restore statuses, local-first paint order, serial refresh, Soft Ready cloud fixture byte plans, children panel, preserve expand+selection on refresh.
+- **In:** multi-root local tree, SQLite relative store, local-first paint order, serial refresh, Soft Ready cloud fixture byte plans, children panel, preserve expand+selection on refresh.
 - **Out:** full SyncEngine, Communicator chrome remint, Android/web.
-
