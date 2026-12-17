@@ -596,6 +596,24 @@ public partial class CloudView : System.Windows.Controls.UserControl
     {
         if (IsFolderTreeExpandAffordance(e.OriginalSource as DependencyObject)) return;
         if (IsFolderTreeCompositeIconToggleHit(e.OriginalSource as DependencyObject)) return;
+
+        // FIC1 Soft Only: ListBoxItem AutomationName is full-row Folder · Mapped (FTM1 Soft Only).
+        // Left-of-bounds glyph clicks can report Border/DockPanel as OriginalSource — re-hit-test
+        // and toggle when the pixel is the composite icon (must not Open).
+        var hit = VisualTreeHelper
+            .HitTest(FolderTreeListBox, e.GetPosition(FolderTreeListBox))
+            ?.VisualHit as DependencyObject;
+        if (IsFolderTreeExpandAffordance(hit)) return;
+        if (IsFolderTreeCompositeIconToggleHit(hit))
+        {
+            var row = FindFolderTreeRow(hit);
+            if (row != null
+                && _vm?.ToggleFolderTreeExpandCommand is { } cmd
+                && cmd.CanExecute(row))
+                cmd.Execute(row);
+            return;
+        }
+
         OpenFolderTreeFromSender(e.OriginalSource as DependencyObject);
     }
 

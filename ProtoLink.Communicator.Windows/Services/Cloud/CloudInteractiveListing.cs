@@ -1088,6 +1088,33 @@ public static class CloudInteractiveListing
         softReadyCloudFolderKidCount > 0;
 
     /// <summary>
+    /// Soft Ready Soft Only FNE1/SMP1/FIC1: when Soft Ready cloud folder kids are empty, still
+    /// list local folder leaves for expand affordance. Returns provisional ids + rel paths only —
+    /// callers must <em>not</em> stamp LocalOnly presence (keep Unknown Incomplete gray; do not
+    /// invent MappedNotSynced red over SyncMapping Mapped green). Distinct from
+    /// <see cref="MergeMappedLocalFolderTreeKids"/> which stamps LocalOnly.
+    /// </summary>
+    public static IReadOnlyList<(Guid Id, string Name, string RelPath)> SoftReadyLocalExpandKidsWithoutPresenceDebt(
+        IReadOnlyList<LocalDiskChild> localChildren,
+        string mapRelPrefix)
+    {
+        localChildren ??= Array.Empty<LocalDiskChild>();
+        var result = new List<(Guid Id, string Name, string RelPath)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var local in localChildren)
+        {
+            if (!local.IsFolder || string.IsNullOrWhiteSpace(local.LeafName)) continue;
+            if (!seen.Add(local.LeafName)) continue;
+            var rel = string.IsNullOrEmpty(mapRelPrefix)
+                ? local.LeafName
+                : mapRelPrefix.Trim('/') + "/" + local.LeafName;
+            result.Add((ProvisionalLocalId(rel), local.LeafName, rel));
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// FSC1 Soft Ready Soft Only: force My Cloud as tree root when resolve picked a nested
     /// mapped leaf (otherwise Soft Ready Soft Only leaves Folders tree empty of SyncMapping roots).
     /// </summary>

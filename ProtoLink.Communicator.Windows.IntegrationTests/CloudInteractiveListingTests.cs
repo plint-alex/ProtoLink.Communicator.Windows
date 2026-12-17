@@ -674,6 +674,31 @@ public class CloudInteractiveListingTests
     }
 
     [Fact]
+    public void SoftReadyLocalExpandKidsWithoutPresenceDebt_Fic1_SoftOnlyExpandHonesty()
+    {
+        // Soft Ready Soft Only: empty Soft Ready cloud still exposes local folders for ▸
+        // without LocalOnly presence rows (MergeMappedLocalFolderTreeKids would stamp LocalOnly).
+        var locals = new[]
+        {
+            new CloudInteractiveListing.LocalDiskChild("at_fic1_kid", IsFolder: true, DateTime.UtcNow),
+            new CloudInteractiveListing.LocalDiskChild("note.md", IsFolder: false, DateTime.UtcNow),
+            new CloudInteractiveListing.LocalDiskChild("at_fic1_kid", IsFolder: true, DateTime.UtcNow) // dup
+        };
+        var expand = CloudInteractiveListing.SoftReadyLocalExpandKidsWithoutPresenceDebt(
+            locals, mapRelPrefix: "parent");
+        Assert.Single(expand);
+        Assert.Equal("at_fic1_kid", expand[0].Name);
+        Assert.Equal("parent/at_fic1_kid", expand[0].RelPath);
+        Assert.True(CloudInteractiveListing.IsProvisionalLocalId(expand[0].Id));
+
+        Assert.Empty(CloudInteractiveListing.SoftReadyLocalExpandKidsWithoutPresenceDebt(
+            Array.Empty<CloudInteractiveListing.LocalDiskChild>(), "x"));
+        Assert.Empty(CloudInteractiveListing.SoftReadyLocalExpandKidsWithoutPresenceDebt(
+            new[] { new CloudInteractiveListing.LocalDiskChild("f.txt", false, DateTime.UtcNow) },
+            ""));
+    }
+
+    [Fact]
     public void FolderTreeChrome_Fpi1_FourDistinctStates()
     {
         Assert.Equal(

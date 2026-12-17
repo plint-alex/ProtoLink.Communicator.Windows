@@ -717,11 +717,62 @@ public partial class CloudViewModel
     }
 
     /// <summary>
+    /// Soft Ready Soft Only FNE1/SMP1/FIC1: empty Soft Ready cloud must not invent LocalOnly chrome
+    /// debt, but known local folder kids still stamp <see cref="_folderTreeChildren"/> so ▸ / icon
+    /// toggle settle Soft Only Soft Ready (tester Expand=0 + glyph Open after Soft Ready Soft Only).
+    /// Presence left Unknown (Incomplete gray) until Soft Ready/Api union — not LocalOnly red.
+    /// </summary>
+    private bool TryStampSoftReadyLocalExpandKidsWithoutPresenceDebt(
+        Guid parentId,
+        HashSet<Guid> enqueued,
+        Queue<Guid> queue)
+    {
+        if (!IsFolderTreeParentUnderMap(parentId))
+            return false;
+        if (!TryGetFolderTreeLocalDirectory(parentId, out var localDir)
+            || string.IsNullOrWhiteSpace(localDir))
+            return false;
+
+        var localKids = CloudInteractiveListing.TryListLocalChildren(localDir);
+        var expandKids = CloudInteractiveListing.SoftReadyLocalExpandKidsWithoutPresenceDebt(
+            localKids,
+            BuildFolderTreeMapRelPrefix(parentId));
+        if (expandKids.Count == 0)
+            return false;
+
+        var nodes = new List<CloudFolderTree.Node>(expandKids.Count);
+        foreach (var kid in expandKids)
+        {
+            _folderTreeNames[kid.Id] = kid.Name;
+            _folderTreeCodes.TryAdd(kid.Id, CloudEntityCodes.CloudFolder);
+            // Do not stamp LocalOnly presence — FSC1 Soft Ready Soft Only Mapped green on parent.
+            _folderTreeLocalRelPath[kid.Id] = kid.RelPath;
+            _folderTreeLocalDirectory[kid.Id] = Path.Combine(localDir, kid.Name);
+            nodes.Add(new CloudFolderTree.Node(kid.Id, kid.Name));
+        }
+
+        _folderTreeChildren.TryGetValue(parentId, out var prior);
+        _folderTreeChildren[parentId] =
+            CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(prior, nodes);
+
+        foreach (var kid in nodes)
+        {
+            if (kid.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(kid.Id))
+                continue;
+            if (!enqueued.Add(kid.Id)) continue;
+            queue.Enqueue(kid.Id);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// FSC1 Soft Ready Soft Only + SMP1 Phase 1: after Soft Ready seed, stamp Mapped green and
     /// BFS-fill Soft Ready folder/subfolder kids into the tree cache (no visual expand, no Loaded)
     /// so expand honesty + lasting colors settle without click. Union local disk kids only when
     /// Soft Ready meta cloud folders are known — empty Soft Ready cloud ∪ local invents false
-    /// LocalOnly debt → MappedNotSynced red.
+    /// LocalOnly debt → MappedNotSynced red. Empty Soft Ready still stamps expand-only local kids
+    /// via <see cref="TryStampSoftReadyLocalExpandKidsWithoutPresenceDebt"/>.
     /// </summary>
     private void SoftReadyStampMappedRootsUnderMapKids(IReadOnlyList<CloudFolderTree.Node> seed)
     {
@@ -756,7 +807,10 @@ public partial class CloudViewModel
                 ?? new List<CloudItemViewModel>();
             if (!CloudInteractiveListing.ShouldSoftReadyUnionLocalUnderMapKids(softFolderKids.Count))
             {
-                // Soft Ready Soft Only unknown cloud inventory — keep SyncMapping Mapped green.
+                // Soft Ready Soft Only unknown cloud inventory — keep SyncMapping Mapped green
+                // (no LocalOnly ∪ debt). FNE1/SMP1/FIC1: still stamp known local folder kids for ▸.
+                if (TryStampSoftReadyLocalExpandKidsWithoutPresenceDebt(id, enqueued, queue))
+                    any = true;
                 _folderTreeLoaded.Remove(id);
                 continue;
             }
@@ -766,6 +820,12 @@ public partial class CloudViewModel
                 .ToList();
             var softLeafNames = softFolderKids.Select(i => i.Name).ToList();
             var underKids = ApplyMappedLocalUnionToFolderTreeKids(id, softNodes, softLeafNames);
+            if (underKids.Count == 0)
+            {
+                // Soft Ready folders known — keep expand honesty even if union returned empty.
+                underKids = softNodes;
+            }
+
             if (underKids.Count == 0)
             {
                 _folderTreeLoaded.Remove(id);
