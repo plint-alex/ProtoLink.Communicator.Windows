@@ -94,9 +94,10 @@ public partial class MessengerView : System.Windows.Controls.UserControl
     {
         if (DataContext is not MessengerViewModel vm) return;
 
-        // NLI1 remint: match Notes/Cloud — set Visibility + Min/MaxWidth atomically with
-        // GridLength. Binding-only Visibility after Width=0 left ChatPane measured off-window
-        // (UIA Send/MS2 present, PNG mid-body blank) until resize.
+        // NLI1 remint2: compact chat overlays ChatPane into the already-filled star column
+        // (ContactsColumn / Grid.Column=0). Flipping ChatColumn 0→* after MaxWidth=0 left
+        // conversation off-window (PNG blank; UIA Send/MS2 present) until resize — QS path
+        // never had that flip. Wide keeps contacts|chat side-by-side.
         var panes = MessengerNarrowColumnLayout.Resolve(
             vm.IsCompactLayout, vm.SelectedContact != null);
 
@@ -106,20 +107,14 @@ public partial class MessengerView : System.Windows.Controls.UserControl
             ContactsColumn.MaxWidth = double.PositiveInfinity;
             ContactsColumn.Width = new GridLength(1, GridUnitType.Star);
         }
-        else if (panes.ShowContacts)
+        else
         {
             ContactsColumn.MinWidth = 0;
             ContactsColumn.MaxWidth = double.PositiveInfinity;
             ContactsColumn.Width = new GridLength(280);
         }
-        else
-        {
-            ContactsColumn.Width = new GridLength(0);
-            ContactsColumn.MinWidth = 0;
-            ContactsColumn.MaxWidth = 0;
-        }
 
-        if (panes.ChatFill)
+        if (panes.ChatColumnOpen)
         {
             ChatColumn.MinWidth = 0;
             ChatColumn.MaxWidth = double.PositiveInfinity;
@@ -127,10 +122,14 @@ public partial class MessengerView : System.Windows.Controls.UserControl
         }
         else
         {
+            // Compact: second column unused — conversation lives in column 0.
             ChatColumn.Width = new GridLength(0);
             ChatColumn.MinWidth = 0;
             ChatColumn.MaxWidth = 0;
         }
+
+        Grid.SetColumn(ContactsPane, 0);
+        Grid.SetColumn(ChatPane, panes.ChatGridColumn);
 
         // SetCurrentValue keeps ShowContactsPane/ShowChatPane bindings alive.
         ContactsPane.SetCurrentValue(
@@ -140,7 +139,7 @@ public partial class MessengerView : System.Windows.Controls.UserControl
             VisibilityProperty,
             panes.ShowChat ? Visibility.Visible : Visibility.Collapsed);
 
-        // NLI1: Visibility + column XOR must remeasure before next SizeChanged (shell ← too).
+        // NLI1: Visibility + column host must remeasure before next SizeChanged (shell ← too).
         NarrowPanelLayoutInvalidate.AfterPanelSwitch(this);
     }
 

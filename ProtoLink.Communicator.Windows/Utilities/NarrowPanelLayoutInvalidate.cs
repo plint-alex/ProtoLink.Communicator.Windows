@@ -30,7 +30,7 @@ public static class NarrowPanelLayoutInvalidate
             return;
 
         // Second pass: shell TabToolbar ← / content host may still be dirty after the
-        // surface XOR (Messenger remint — chat column filled only after window nudge).
+        // surface XOR (Messenger remint2 — compact chat overlays column 0 after window nudge).
         window.InvalidateMeasure();
         window.InvalidateArrange();
         window.UpdateLayout();

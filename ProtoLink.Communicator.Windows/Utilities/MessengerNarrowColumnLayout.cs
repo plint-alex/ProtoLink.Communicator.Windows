@@ -1,40 +1,73 @@
 namespace ProtoLink.Communicator.Windows.Utilities;
 
 /// <summary>
-/// NLI1 — Messenger narrow list↔conversation column XOR (contacts vs chat).
-/// Cloud/Notes collapse with MinWidth/MaxWidth=0 + Visibility; Messenger must match
-/// so the conversation column fills the shell before the next SizeChanged.
+/// NLI1 — Messenger narrow list↔conversation paint.
+/// Remint1 (Visibility + MaxWidth=0 on the expanding ChatColumn) still left conversation
+/// off-window until resize. Remint2: keep the star column that already fills the host
+/// (ContactsColumn) and overlay ChatPane into Grid.Column=0 via Visibility XOR — no flip
+/// of which column owns *.
 /// </summary>
 public static class MessengerNarrowColumnLayout
 {
-    public readonly struct PaneWidths
+    public readonly struct PanePlacement
     {
-        public PaneWidths(bool showContacts, bool showChat, bool contactsFill, bool chatFill)
+        public PanePlacement(
+            bool showContacts,
+            bool showChat,
+            bool contactsFill,
+            bool chatColumnOpen,
+            int chatGridColumn)
         {
             ShowContacts = showContacts;
             ShowChat = showChat;
             ContactsFill = contactsFill;
-            ChatFill = chatFill;
+            ChatColumnOpen = chatColumnOpen;
+            ChatGridColumn = chatGridColumn;
         }
 
         public bool ShowContacts { get; }
         public bool ShowChat { get; }
+        /// <summary>ContactsColumn is the host-filling star column.</summary>
         public bool ContactsFill { get; }
-        public bool ChatFill { get; }
+        /// <summary>Wide only: ChatColumn is a second star/fill column (Grid.Column=1).</summary>
+        public bool ChatColumnOpen { get; }
+        /// <summary>0 = overlay on star host column (compact chat); 1 = wide side-by-side.</summary>
+        public int ChatGridColumn { get; }
     }
 
     /// <summary>
-    /// Decide which panes fill vs collapse for the current compact/selection state.
-    /// Wide: both panes; compact: XOR contacts list vs conversation.
+    /// Decide pane Visibility and which grid column hosts the conversation.
+    /// Compact chat: ChatPane → column 0 (same star as list); Contacts Collapsed.
+    /// Compact list: Contacts column 0 star; Chat Collapsed (column unused).
+    /// Wide: contacts fixed + chat column 1 star.
     /// </summary>
-    public static PaneWidths Resolve(bool isCompactLayout, bool hasSelectedContact)
+    public static PanePlacement Resolve(bool isCompactLayout, bool hasSelectedContact)
     {
         if (!isCompactLayout)
-            return new PaneWidths(showContacts: true, showChat: true, contactsFill: false, chatFill: true);
+        {
+            return new PanePlacement(
+                showContacts: true,
+                showChat: true,
+                contactsFill: false,
+                chatColumnOpen: true,
+                chatGridColumn: 1);
+        }
 
         if (hasSelectedContact)
-            return new PaneWidths(showContacts: false, showChat: true, contactsFill: false, chatFill: true);
+        {
+            return new PanePlacement(
+                showContacts: false,
+                showChat: true,
+                contactsFill: true,
+                chatColumnOpen: false,
+                chatGridColumn: 0);
+        }
 
-        return new PaneWidths(showContacts: true, showChat: false, contactsFill: true, chatFill: false);
+        return new PanePlacement(
+            showContacts: true,
+            showChat: false,
+            contactsFill: true,
+            chatColumnOpen: false,
+            chatGridColumn: 0);
     }
 }
