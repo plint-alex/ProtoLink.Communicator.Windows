@@ -191,7 +191,7 @@ public partial class MainWindow : Window
         {
             var softFails = new List<string>();
             var cloudKinds = new List<string>();
-            var next = await Task.Run(() =>
+            var next = await Task.Run(async () =>
             {
                 var scanned = _pipeline.RunLocalScan(rootsSnapshot, previous, softFailures: softFails);
                 var session = CommunicatorCloudSession.TryLoad();
@@ -206,7 +206,7 @@ public partial class MainWindow : Window
                     if (kind == CloudInventoryKind.Live && session is not null && mapping is not null)
                     {
                         using var live = new LiveCloudInventoryClient(session);
-                        cloudFiles = live.ListFilesAsync(mapping.CloudFolderId, prefix).GetAwaiter().GetResult();
+                        cloudFiles = await live.ListFilesAsync(mapping.CloudFolderId, prefix).ConfigureAwait(false);
                         foreach (var fail in live.SoftFailures)
                         {
                             softFails.Add(fail);
