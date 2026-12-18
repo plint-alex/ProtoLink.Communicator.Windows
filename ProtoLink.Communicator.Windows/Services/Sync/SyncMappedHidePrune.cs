@@ -1,0 +1,116 @@
+using System.IO;
+using ProtoLink.Communicator.Windows.Services;
+
+namespace ProtoLink.Communicator.Windows.Services.Sync;
+
+/// <summary>
+/// AT-MHC: after a mapping walk, parent listing omit + GetEntities-by-id omit means the CloudFile is hidden.
+/// Prune that local mirror without waiting for sibling mapping walks (Protolink.ru can take minutes).
+/// Listing-miss kids that GetEntities-by-id still returns stay for later rematerialize.
+/// </summary>
+internal static class SyncMappedHidePrune
+{
+    public static async Task PruneOmittedHiddenAfterWalkAsync(
+        JsonSyncMetadataStore store,
+        CloudApiService api,
+        SyncMappingInfo mapping,
+        IReadOnlyList<RemoteLocated> remoteLocated,
+        Func<string, string, string> toFull,
+        CancellationToken ct)
+    {
+        var listed = remoteLocated
+            .Where(x => x.MappingId == mapping.Id)
+            .Select(x => x.Entry.Id)
+            .ToHashSet();
+        var omitted = store.GetAll(mapping.Id)
+            .Where(m => m.RemoteId != Guid.Empty && !listed.Contains(m.RemoteId))
+            .ToList();
+        if (omitted.Count == 0) return;
+
+        HashSet<Guid> stillVisible;
+        try
+        {
+            stillVisible = await SyncMappedVisibleConfirm.LoadVisibleIdsAsync(
+                api, omitted.Select(m => m.RemoteId), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SyncRemoteDownload.LogMaterializeFailed(
+                "PruneHiddenAfterWalk.VisibleConfirm",
+                mapping.LocalRootPath,
+                mapping.CloudFolderId.ToString("D"),
+                ex.Message);
+            return;
+        }
+
+        foreach (var meta in omitted)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (stillVisible.Contains(meta.RemoteId)) continue;
+            if (IsLocalDirty(mapping, meta, toFull)) continue;
+            await TryDeleteLocalAndDropMetaAsync(store, mapping, meta, toFull, ct).ConfigureAwait(false);
+        }
+    }
+
+    public static async Task<bool> TryDeleteLocalAndDropMetaAsync(
+        JsonSyncMetadataStore store,
+        SyncMappingInfo mapping,
+        SyncItemMeta meta,
+        Func<string, string, string> toFull,
+        CancellationToken ct)
+    {
+        if (AgentsRoleQueuePaths.IsUnderAgentsTree(meta.RelativePath) ||
+            AgentsRoleQueuePaths.IsForcePruneProtected(meta.RelativePath, mapping.LocalRootPath))
+        {
+            SyncRemoteDownload.LogMaterializeFailed(
+                "ApplyRemotePhase.AgentsTreeSkipRemoved",
+                meta.RelativePath,
+                meta.RemoteId.ToString("D"),
+                "skip Sync Removed under Agents tree");
+            return false;
+        }
+
+        var full = toFull(mapping.LocalRootPath, meta.RelativePath);
+        try
+        {
+            if (meta.IsFolder) await MappedFolderIoGate.DeleteDirectoryAsync(full).ConfigureAwait(false);
+            else await MappedFolderIoGate.DeleteFileAsync(full).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
+                                  || ex is IOException or UnauthorizedAccessException)
+        {
+            SyncRemoteDownload.LogMaterializeFailed(
+                "ApplyRemotePhase.Removed",
+                meta.RelativePath,
+                meta.RemoteId.ToString("D"),
+                ex.Message);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var stillLocal = meta.IsFolder ? Directory.Exists(full) : File.Exists(full);
+        if (stillLocal)
+        {
+            SyncRemoteDownload.LogMaterializeFailed(
+                "ApplyRemotePhase.Removed",
+                meta.RelativePath,
+                meta.RemoteId.ToString("D"),
+                "local path still present after prune");
+            return false;
+        }
+
+        DeletedLocalMirrorTombstones.Remember(full);
+        store.Delete(mapping.Id, meta.RelativePath);
+        return true;
+    }
+
+    private static bool IsLocalDirty(
+        SyncMappingInfo mapping,
+        SyncItemMeta meta,
+        Func<string, string, string> toFull)
+    {
+        if (meta.IsFolder) return false;
+        var full = toFull(mapping.LocalRootPath, meta.RelativePath);
+        if (!File.Exists(full)) return false;
+        return new FileInfo(full).Length != meta.SizeBytes;
+    }
+}

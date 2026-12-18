@@ -42,8 +42,14 @@ public sealed partial class SyncEngine
 
         var remoteLocated = new List<RemoteLocated>();
         // Walk all mappings first so ApplyRemote can see cross-mapping renames.
+        // AT-MHC: prune hidden omitted CloudFiles after each mapping walk so a sibling
+        // Protolink.ru walk cannot delay User_Test_1 leftover local files.
         foreach (var mapping in mappings)
+        {
             await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
+            await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
+                _store, _api, mapping, remoteLocated, ToFull, ct);
+        }
 
         var byId = mappings.ToDictionary(m => m.Id);
 
@@ -1185,47 +1191,8 @@ public sealed partial class SyncEngine
                         await RematerializeMappedLocalAsync(mapping, rem.Meta, dirty, ct);
                         break;
                     }
-                    // Walk can miss Agents when Soft Ready / empty GetEntities lists nothing —
-                    // do not delete local Agents tree (Android isUnderAgentsTree parity · 2026-12-04).
-                    if (AgentsRoleQueuePaths.IsUnderAgentsTree(rem.Meta.RelativePath) ||
-                        AgentsRoleQueuePaths.IsForcePruneProtected(rem.Meta.RelativePath, mapping.LocalRootPath))
-                    {
-                        SyncRemoteDownload.LogMaterializeFailed(
-                            "ApplyRemotePhase.AgentsTreeSkipRemoved",
-                            rem.Meta.RelativePath,
-                            rem.Meta.RemoteId.ToString("D"),
-                            "skip Sync Removed under Agents tree");
-                        break;
-                    }
-                    var full = ToFull(mapping.LocalRootPath, rem.Meta.RelativePath);
-                    try
-                    {
-                        if (rem.Meta.IsFolder) await MappedFolderIoGate.DeleteDirectoryAsync(full);
-                        else await MappedFolderIoGate.DeleteFileAsync(full);
-                    }
-                    catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
-                                              || ex is IOException or UnauthorizedAccessException)
-                    {
-                        // NFR-SYNC-1 / AT-MHC-4: missing or locked path soft-fails this item.
-                        SyncRemoteDownload.LogMaterializeFailed(
-                            "ApplyRemotePhase.Removed",
-                            rem.Meta.RelativePath,
-                            rem.Meta.RemoteId.ToString("D"),
-                            ex.Message);
-                    }
-                    var stillLocal = rem.Meta.IsFolder ? Directory.Exists(full) : File.Exists(full);
-                    if (stillLocal)
-                    {
-                        // Keep meta so AutoPush cannot treat leftover disk as Local Added.
-                        SyncRemoteDownload.LogMaterializeFailed(
-                            "ApplyRemotePhase.Removed",
-                            rem.Meta.RelativePath,
-                            rem.Meta.RemoteId.ToString("D"),
-                            "local path still present after prune");
-                        break;
-                    }
-                    DeletedLocalMirrorTombstones.Remember(full);
-                    _store.Delete(mapping.Id, rem.Meta.RelativePath);
+                    await SyncMappedHidePrune.TryDeleteLocalAndDropMetaAsync(
+                        _store, mapping, rem.Meta, ToFull, ct);
                     break;
                 }
                 case RemoteChange.Updated upd:

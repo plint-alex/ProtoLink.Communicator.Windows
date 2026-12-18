@@ -176,6 +176,55 @@ public class SyncMappedHideLocalConvergeTests
     }
 
     [Fact]
+    public async Task Reconcile_HidePrune_DoesNotWaitForSiblingMappingWalk()
+    {
+        var fx = HideFixture.Create(writeHiddenLocal: true, writeMissingSiblingLocal: false);
+        var siblingRoot = Path.Combine(Path.GetTempPath(), "pl-mhc-sib-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(siblingRoot);
+        try
+        {
+            var siblingFolderId = Guid.NewGuid();
+            var siblingFileId = Guid.NewGuid();
+            var siblingMapping = new SyncMappingInfo
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                CloudFolderId = siblingFolderId,
+                LocalRootPath = siblingRoot
+            };
+            File.WriteAllText(Path.Combine(siblingRoot, "keep-sib.txt"), "sib");
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = siblingMapping.Id,
+                RemoteId = siblingFileId,
+                ParentRemoteId = siblingFolderId,
+                RelativePath = "keep-sib.txt",
+                IsFolder = false,
+                SizeBytes = 3,
+                ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("sib")),
+                RemoteUpdateTime = DateTime.UtcNow.AddHours(-1)
+            });
+            fx.Handler.SiblingRootFolderId = siblingFolderId;
+            fx.Handler.SiblingFileId = siblingFileId;
+            fx.Handler.OnSiblingWalk = () =>
+            {
+                Assert.False(File.Exists(fx.HiddenFullPath), "AT-MHC-1: hide prune must not wait for sibling map walk");
+                Assert.DoesNotContain(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.HiddenFileId);
+            };
+
+            await fx.Engine.ReconcileAllAsync(new[] { fx.Mapping, siblingMapping });
+
+            Assert.False(File.Exists(fx.HiddenFullPath));
+            Assert.True(File.Exists(fx.KeepFullPath));
+            Assert.True(fx.Handler.SiblingWalkSeen);
+        }
+        finally
+        {
+            fx.Dispose();
+            try { Directory.Delete(siblingRoot, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
     public void MappedFullSync_StartsFromShell_NotOnlyQuickStoreCloudViewLoaded()
     {
         var root = RepoRoot();
@@ -314,6 +363,10 @@ public class SyncMappedHideLocalConvergeTests
         public int AddEntitiesCalls { get; private set; }
         public int DeleteEntityCalls { get; private set; }
         public bool EmptyRootListing { get; set; }
+        public Guid? SiblingRootFolderId { get; set; }
+        public Guid? SiblingFileId { get; set; }
+        public Action? OnSiblingWalk { get; set; }
+        public bool SiblingWalkSeen { get; private set; }
 
         public HideHttpHandler(Guid rootFolderId, Guid parentFolderId, Guid keepFileId)
         {
@@ -400,12 +453,23 @@ public class SyncMappedHideLocalConvergeTests
                         list.Add(EntityJson(_keepFileId, CloudEntityCodes.CloudFile, "keep.txt"));
                     else if (id == _rootFolderId)
                         list.Add(EntityJson(_rootFolderId, CloudEntityCodes.CloudFolder, "User_Test_1"));
+                    else if (SiblingRootFolderId is Guid sibling && id == sibling)
+                        list.Add(EntityJson(sibling, CloudEntityCodes.CloudFolder, "Protolink.ru"));
+                    else if (SiblingFileId is Guid siblingFile && id == siblingFile)
+                        list.Add(EntityJson(siblingFile, CloudEntityCodes.CloudFile, "keep-sib.txt"));
                 }
             }
             else if (parentId == _rootFolderId && !EmptyRootListing)
             {
                 list.Add(EntityJson(_parentFolderId, CloudEntityCodes.CloudFolder, "at_fic1_leaf_files_only_test"));
                 list.Add(EntityJson(_keepFileId, CloudEntityCodes.CloudFile, "keep.txt"));
+            }
+            else if (SiblingRootFolderId is Guid sibling && parentId == sibling)
+            {
+                SiblingWalkSeen = true;
+                OnSiblingWalk?.Invoke();
+                if (SiblingFileId is Guid siblingFile)
+                    list.Add(EntityJson(siblingFile, CloudEntityCodes.CloudFile, "keep-sib.txt"));
             }
 
             return new HttpResponseMessage(HttpStatusCode.OK)
