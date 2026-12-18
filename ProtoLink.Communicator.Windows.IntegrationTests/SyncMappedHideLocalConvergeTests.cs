@@ -136,6 +136,46 @@ public class SyncMappedHideLocalConvergeTests
     }
 
     [Fact]
+    public async Task Reconcile_EmptyRootListing_DoesNotPruneCloudVisibleSiblings()
+    {
+        var fx = HideFixture.Create(writeHiddenLocal: true, writeMissingSiblingLocal: false);
+        try
+        {
+            fx.Handler.EmptyRootListing = true;
+            await fx.Engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.True(Directory.Exists(fx.ParentFullPath), "Cloud-visible parent folder must stay local");
+            Assert.True(File.Exists(fx.KeepFullPath), "Cloud-visible sibling file must stay local");
+            Assert.Contains(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.ParentFolderId && m.IsFolder);
+            Assert.False(File.Exists(fx.HiddenFullPath), "by-id omit still prunes the hidden CloudFile");
+        }
+        finally
+        {
+            fx.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_MissingLocalCloudVisibleFolder_RematerializesWithoutForce()
+    {
+        var fx = HideFixture.Create(writeHiddenLocal: false, writeMissingSiblingLocal: false);
+        try
+        {
+            Directory.Delete(fx.ParentFullPath, recursive: true);
+            File.Delete(fx.KeepFullPath);
+            await fx.Engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.True(Directory.Exists(fx.ParentFullPath), "ordinary Sync rematerializes Cloud-visible folder");
+            Assert.True(File.Exists(fx.KeepFullPath), "ordinary Sync rematerializes Cloud-visible file");
+            Assert.Equal(0, fx.Handler.DeleteEntityCalls);
+        }
+        finally
+        {
+            fx.Dispose();
+        }
+    }
+
+    [Fact]
     public void MappedFullSync_StartsFromShell_NotOnlyQuickStoreCloudViewLoaded()
     {
         var root = RepoRoot();
@@ -272,6 +312,8 @@ public class SyncMappedHideLocalConvergeTests
 
         public int AddEntityCalls { get; private set; }
         public int AddEntitiesCalls { get; private set; }
+        public int DeleteEntityCalls { get; private set; }
+        public bool EmptyRootListing { get; set; }
 
         public HideHttpHandler(Guid rootFolderId, Guid parentFolderId, Guid keepFileId)
         {
@@ -314,8 +356,15 @@ public class SyncMappedHideLocalConvergeTests
                     Content = new StringContent($"{{\"id\":\"{id}\"}}", Encoding.UTF8, "application/json")
                 });
             }
-            if (path.Contains("addFile", StringComparison.OrdinalIgnoreCase)
-                || path.Contains("DeleteEntity", StringComparison.OrdinalIgnoreCase))
+            if (path.Contains("DeleteEntity", StringComparison.OrdinalIgnoreCase))
+            {
+                DeleteEntityCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                });
+            }
+            if (path.Contains("addFile", StringComparison.OrdinalIgnoreCase))
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
@@ -339,7 +388,21 @@ public class SyncMappedHideLocalConvergeTests
                 parentId = parents[0].GetGuid();
 
             var list = new List<object>();
-            if (parentId == _rootFolderId)
+            if (doc.RootElement.TryGetProperty("ids", out var ids)
+                && ids.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var idEl in ids.EnumerateArray())
+                {
+                    var id = idEl.GetGuid();
+                    if (id == _parentFolderId)
+                        list.Add(EntityJson(_parentFolderId, CloudEntityCodes.CloudFolder, "at_fic1_leaf_files_only_test"));
+                    else if (id == _keepFileId)
+                        list.Add(EntityJson(_keepFileId, CloudEntityCodes.CloudFile, "keep.txt"));
+                    else if (id == _rootFolderId)
+                        list.Add(EntityJson(_rootFolderId, CloudEntityCodes.CloudFolder, "User_Test_1"));
+                }
+            }
+            else if (parentId == _rootFolderId && !EmptyRootListing)
             {
                 list.Add(EntityJson(_parentFolderId, CloudEntityCodes.CloudFolder, "at_fic1_leaf_files_only_test"));
                 list.Add(EntityJson(_keepFileId, CloudEntityCodes.CloudFile, "keep.txt"));

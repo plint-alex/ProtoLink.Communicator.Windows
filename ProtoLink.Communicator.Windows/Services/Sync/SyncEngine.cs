@@ -366,8 +366,7 @@ public sealed partial class SyncEngine
                 loc.RelativePath.Replace('/', Path.DirectorySeparatorChar));
             if (loc.Entry.IsFolder)
             {
-                if (DeletedLocalMirrorTombstones.IsUnderTombstone(full))
-                    continue;
+                // Current walk listed this Cloud kid — rematerialize even if a prior prune tombstoned it.
                 try { Directory.CreateDirectory(full); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -388,8 +387,7 @@ public sealed partial class SyncEngine
                 continue;
             }
 
-            if (DeletedLocalMirrorTombstones.IsUnderTombstone(full))
-                continue;
+            // Current walk listed this Cloud kid — rematerialize even if a prior prune tombstoned it.
 
             // CMS1: meta-first — missing locals get Transferring rows (Soft Ready) before getFile.
             if (!File.Exists(full))
@@ -958,6 +956,12 @@ public sealed partial class SyncEngine
             // CMS1: Transferring/Pending meta without local bytes must not DeleteEntity.
             if (CloudItemSyncStatus.IsAwaitingLocalBytes(rm.Meta.SyncPhase))
                 continue;
+            if (remoteInMapping.Any(x => x.Entry.Id == rm.Meta.RemoteId))
+            {
+                // Local gone while Cloud still lists the kid — rematerialize, do not DeleteEntity.
+                await RematerializeMappedLocalAsync(mapping, rm.Meta, dirty, ct);
+                continue;
+            }
             if (!alreadyDeleted.Add(rm.Meta.RemoteId))
             {
                 var alreadyPath = rm.Meta.RelativePath ?? "";
@@ -1023,6 +1027,33 @@ public sealed partial class SyncEngine
         // the listing provided it; classifier then relies on UpdateTime / presence only.
         var cross = allRemote;
         var changes = _remoteClassifier.Classify(meta, cross, allIds, dirty);
+        var confirmIds = changes.OfType<RemoteChange.Removed>()
+            .Where(r => r.Meta.MappingId == mapping.Id)
+            .Select(r => r.Meta.RemoteId)
+            .Concat(changes.OfType<RemoteChange.Added>()
+                .Where(a => DeletedLocalMirrorTombstones.IsUnderTombstone(ToFull(mapping.LocalRootPath, a.RelativePath)))
+                .Select(a => a.Remote.Id))
+            .Concat(meta.Where(m =>
+            {
+                var full = ToFull(mapping.LocalRootPath, m.RelativePath);
+                var missing = m.IsFolder ? !Directory.Exists(full) : !File.Exists(full);
+                return missing && cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == m.RemoteId);
+            }).Select(m => m.RemoteId));
+        HashSet<Guid> stillVisible;
+        try
+        {
+            stillVisible = await SyncMappedVisibleConfirm.LoadVisibleIdsAsync(_api, confirmIds, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Fail closed: listing-miss confirm unavailable → do not prune this pass.
+            stillVisible = confirmIds.Where(id => id != Guid.Empty).ToHashSet();
+            SyncRemoteDownload.LogMaterializeFailed(
+                "ApplyRemotePhase.VisibleConfirm",
+                mapping.LocalRootPath,
+                mapping.CloudFolderId.ToString("D"),
+                ex.Message);
+        }
 
         foreach (var c in changes)
         {
@@ -1094,7 +1125,9 @@ public sealed partial class SyncEngine
                 {
                     if (!cross.Any(e => e.MappingId == mapping.Id && e.Entry.Id == add.Remote.Id)) break;
                     var full = ToFull(mapping.LocalRootPath, add.RelativePath);
-                    if (DeletedLocalMirrorTombstones.IsUnderTombstone(full)) break;
+                    if (DeletedLocalMirrorTombstones.IsUnderTombstone(full)
+                        && !stillVisible.Contains(add.Remote.Id))
+                        break;
                     try
                     {
                         if (add.Remote.IsFolder)
@@ -1144,6 +1177,12 @@ public sealed partial class SyncEngine
                 {
                     if (rem.Meta.MappingId != mapping.Id) break;
                     if (cross.Any(x => x.Entry.Id == rem.Meta.RemoteId)) break;
+                    if (stillVisible.Contains(rem.Meta.RemoteId))
+                    {
+                        // Parent walk omitted a Cloud-visible kid — rematerialize, do not prune.
+                        await RematerializeMappedLocalAsync(mapping, rem.Meta, dirty, ct);
+                        break;
+                    }
                     // Walk can miss Agents when Soft Ready / empty GetEntities lists nothing —
                     // do not delete local Agents tree (Android isUnderAgentsTree parity · 2026-12-04).
                     if (AgentsRoleQueuePaths.IsUnderAgentsTree(rem.Meta.RelativePath) ||
@@ -1212,6 +1251,95 @@ public sealed partial class SyncEngine
                     break;
                 }
             }
+        }
+
+        await RematerializeWalkListedMissingLocalsAsync(mapping, cross, stillVisible, dirty, ct);
+    }
+
+    /// <summary>
+    /// Cloud-visible mapped kids whose local mirror is gone must rematerialize on ordinary Sync
+    /// (no Force Download). Listing-miss wipe left UT1 folders absent while GetEntities still listed them.
+    /// </summary>
+    private async Task RematerializeWalkListedMissingLocalsAsync(
+        SyncMappingInfo mapping,
+        List<RemoteLocated> cross,
+        HashSet<Guid> stillVisible,
+        HashSet<string> dirty,
+        CancellationToken ct)
+    {
+        foreach (var row in _store.GetAll(mapping.Id))
+        {
+            ct.ThrowIfCancellationRequested();
+            var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
+                         || stillVisible.Contains(row.RemoteId);
+            if (!listed) continue;
+            await RematerializeMappedLocalAsync(mapping, row, dirty, ct);
+        }
+    }
+
+    private async Task RematerializeMappedLocalAsync(
+        SyncMappingInfo mapping,
+        SyncItemMeta meta,
+        HashSet<string> dirty,
+        CancellationToken ct)
+    {
+        var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
+        try
+        {
+            if (meta.IsFolder)
+            {
+                if (!Directory.Exists(full))
+                    Directory.CreateDirectory(full);
+            }
+            else if (!File.Exists(full))
+            {
+                var bytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+                if (bytes == null)
+                {
+                    _store.Upsert(new SyncItemMeta
+                    {
+                        MappingId = mapping.Id,
+                        RemoteId = meta.RemoteId,
+                        ParentRemoteId = meta.ParentRemoteId,
+                        RelativePath = meta.RelativePath,
+                        IsFolder = false,
+                        SizeBytes = meta.SizeBytes,
+                        ContentHash = "",
+                        RemoteUpdateTime = meta.RemoteUpdateTime,
+                        SyncPhase = CloudItemSyncStatus.PhaseTransferring
+                    });
+                }
+                else
+                {
+                    var parent = Path.GetDirectoryName(full);
+                    if (!string.IsNullOrEmpty(parent))
+                        Directory.CreateDirectory(parent);
+                    await MappedFolderIoGate.WriteAllBytesAsync(full, bytes, ct);
+                    _store.Upsert(new SyncItemMeta
+                    {
+                        MappingId = mapping.Id,
+                        RemoteId = meta.RemoteId,
+                        ParentRemoteId = meta.ParentRemoteId,
+                        RelativePath = meta.RelativePath,
+                        IsFolder = false,
+                        SizeBytes = bytes.Length,
+                        ContentHash = ContentHashUtil.Sha256Hex(bytes),
+                        RemoteUpdateTime = meta.RemoteUpdateTime,
+                        SyncPhase = CloudItemSyncStatus.PhaseSynced
+                    });
+                }
+            }
+
+            dirty.Add(SyncPathUtil.Normalize(meta.RelativePath));
+        }
+        catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
+                                  || ex is IOException or UnauthorizedAccessException)
+        {
+            SyncRemoteDownload.LogMaterializeFailed(
+                "ApplyRemotePhase.Rematerialize",
+                meta.RelativePath,
+                meta.RemoteId.ToString("D"),
+                ex.Message);
         }
     }
 
@@ -1353,9 +1481,13 @@ public sealed partial class SyncEngine
             var cloudKids = children
                 .Where(c => CloudEntityClassify.IsCloudFolderOrFile(c.TypeEntityId, c.Code))
                 .ToList();
+            var listedIds = cloudKids.Select(c => c.Id).ToHashSet();
+            var metaChildOmitted = metaByRemoteId.Values.Any(m =>
+                m.ParentRemoteId == folderId && !listedIds.Contains(m.RemoteId));
             var allKnown = cloudKids.Count > 0 && cloudKids.All(c => metaByRemoteId.ContainsKey(c.Id));
-            // Empty folder listing is fine with meta-name mode (nothing to name).
-            if (cloudKids.Count == 0 || allKnown)
+            // Empty listing is trusted only when meta has no kids under this folder.
+            // Omitted known kids (hide / listing miss) need IncludeValues before prune.
+            if (!metaChildOmitted && (cloudKids.Count == 0 || allKnown))
             {
                 useMetaNames = true;
             }
