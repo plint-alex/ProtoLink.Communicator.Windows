@@ -72,6 +72,8 @@ public sealed partial class SyncEngine
                 remoteForMapping,
                 ct);
             StampLastSyncIfSettled(mapping);
+            // Persist leftover uploads before the sibling mapping Walk/Compare continues.
+            _store.FlushBatchCheckpoint();
         }
     }
 

@@ -46,6 +46,20 @@ public class CloudFolderSynchronizer
                 CloudFolderId = cloudFolderId,
                 LocalRootPath = Path.GetFullPath(localPath)
             };
+            // MSC3: leftover mapped files must upload before Walk/Compare can hold the
+            // exclusive lane (live PLRU LastSync froze while AutoPush never ran).
+            try
+            {
+                await _engine.PushLocalChangesAsync(new[] { mapping }, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Cloud-first pull must still run if leftover upload fails.
+            }
             await _engine.ReconcileAllAsync(new[] { mapping }, cancellationToken);
             reportStatus("Sync complete.");
             return true;
@@ -89,6 +103,19 @@ public class CloudFolderSynchronizer
                     CloudFolderName = m.CloudFolderName ?? ""
                 })
                 .ToList();
+            // MSC3: upload unset leftover (Agents churn) before the unlimited Walk batch.
+            try
+            {
+                await _engine.PushLocalChangesAsync(list, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Cloud-first pull must still run if leftover upload fails.
+            }
             await _engine.ReconcileAllAsync(list, cancellationToken);
             reportStatus("Sync complete.");
             return true;

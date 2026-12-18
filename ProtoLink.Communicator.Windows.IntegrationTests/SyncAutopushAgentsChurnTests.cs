@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Services.Sync;
 using Xunit;
@@ -223,6 +224,70 @@ public class SyncAutopushAgentsChurnTests
             Assert.Contains(store.GetAll(mappingId), m =>
                 m.RelativePath.Replace('\\', '/').Equals("sibling-msc3-test.txt", StringComparison.OrdinalIgnoreCase));
         }
+
+        try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        try { Directory.Delete(metaDir, recursive: true); } catch { /* ignore */ }
+    }
+
+    [Fact]
+    public async Task SynchronizeAll_UploadsUnsetAgentsLeftover_BeforeReconcileWalk()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pl-syncall-left-" + Guid.NewGuid().ToString("N"));
+        var metaDir = Path.Combine(Path.GetTempPath(), "pl-syncall-left-meta-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(metaDir);
+        var keepDir = Path.Combine(root, "notes");
+        Directory.CreateDirectory(keepDir);
+        File.WriteAllText(Path.Combine(keepDir, "keep.txt"), "stable-keep");
+        var leftover = Path.Combine(
+            root, "Agents", "roles", "frontend-developer", "progress",
+            "P1-msc3-leftover-test", "index.html");
+        Directory.CreateDirectory(Path.GetDirectoryName(leftover)!);
+        File.WriteAllText(leftover, "leftover-v1");
+
+        var cloudFolderId = Guid.NewGuid();
+        var mappingId = cloudFolderId.ToString("N");
+        var store = new JsonSyncMetadataStore(metaDir);
+        store.Upsert(new SyncItemMeta
+        {
+            MappingId = mappingId,
+            RemoteId = Guid.NewGuid(),
+            ParentRemoteId = cloudFolderId,
+            RelativePath = "notes",
+            IsFolder = true,
+            SizeBytes = 0
+        });
+        store.Upsert(new SyncItemMeta
+        {
+            MappingId = mappingId,
+            RemoteId = Guid.NewGuid(),
+            ParentRemoteId = cloudFolderId,
+            RelativePath = "notes/keep.txt",
+            IsFolder = false,
+            SizeBytes = Encoding.UTF8.GetByteCount("stable-keep"),
+            ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("stable-keep"))
+        });
+
+        var creates = new List<string>();
+        using var http = new HttpClient(new CaptureCreateHandler(creates))
+        {
+            BaseAddress = new Uri("http://sync-test.local/")
+        };
+        var sync = new CloudFolderSynchronizer(new CloudApiService(http), store);
+        var mapping = new CloudSyncMapping
+        {
+            CloudFolderId = cloudFolderId,
+            LocalPath = root,
+            CloudFolderName = "plru-leftover-test"
+        };
+
+        var ok = await sync.SynchronizeAllAsync(
+            new[] { mapping },
+            _ => { },
+            null);
+        Assert.True(ok);
+        Assert.Contains(store.GetAll(mappingId), m =>
+            m.RelativePath.Replace('\\', '/').Contains("P1-msc3-leftover-test", StringComparison.OrdinalIgnoreCase));
 
         try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
         try { Directory.Delete(metaDir, recursive: true); } catch { /* ignore */ }
