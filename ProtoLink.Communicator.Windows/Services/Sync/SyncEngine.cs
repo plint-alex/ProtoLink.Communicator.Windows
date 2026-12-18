@@ -553,6 +553,9 @@ public sealed partial class SyncEngine
             ct.ThrowIfCancellationRequested();
             var path = SyncPathUtil.Normalize(a.Entry.RelativePath);
             var addFullProbe = ToFull(mapping.LocalRootPath, a.Entry.RelativePath);
+            // AT-MHC-2: leftover disk after mapped CloudFile hide must not AddEntity.
+            if (DeletedLocalMirrorTombstones.IsUnderTombstone(addFullProbe))
+                continue;
             try
             {
                 RemoteLocated? existingRemote = null;
@@ -1152,8 +1155,33 @@ public sealed partial class SyncEngine
                         break;
                     }
                     var full = ToFull(mapping.LocalRootPath, rem.Meta.RelativePath);
-                    if (rem.Meta.IsFolder) await MappedFolderIoGate.DeleteDirectoryAsync(full);
-                    else await MappedFolderIoGate.DeleteFileAsync(full);
+                    try
+                    {
+                        if (rem.Meta.IsFolder) await MappedFolderIoGate.DeleteDirectoryAsync(full);
+                        else await MappedFolderIoGate.DeleteFileAsync(full);
+                    }
+                    catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
+                                              || ex is IOException or UnauthorizedAccessException)
+                    {
+                        // NFR-SYNC-1 / AT-MHC-4: missing or locked path soft-fails this item.
+                        SyncRemoteDownload.LogMaterializeFailed(
+                            "ApplyRemotePhase.Removed",
+                            rem.Meta.RelativePath,
+                            rem.Meta.RemoteId.ToString("D"),
+                            ex.Message);
+                    }
+                    var stillLocal = rem.Meta.IsFolder ? Directory.Exists(full) : File.Exists(full);
+                    if (stillLocal)
+                    {
+                        // Keep meta so AutoPush cannot treat leftover disk as Local Added.
+                        SyncRemoteDownload.LogMaterializeFailed(
+                            "ApplyRemotePhase.Removed",
+                            rem.Meta.RelativePath,
+                            rem.Meta.RemoteId.ToString("D"),
+                            "local path still present after prune");
+                        break;
+                    }
+                    DeletedLocalMirrorTombstones.Remember(full);
                     _store.Delete(mapping.Id, rem.Meta.RelativePath);
                     break;
                 }
