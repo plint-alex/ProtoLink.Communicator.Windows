@@ -67,6 +67,34 @@ public class PublishReleaseArchiveScriptTests
     }
 
     [Fact]
+    public void PublishScript_PruneHistoryOnly_RepairsCodesAndSkipsLatestOverwrite()
+    {
+        var publish = File.ReadAllText(Path.Combine(RepoRoot(), "tools", "Publish-Release-To-Cloud.ps1"));
+        Assert.Contains("[switch] $PruneHistoryOnly", publish, StringComparison.Ordinal);
+        Assert.Contains("without overwriting latest", publish, StringComparison.Ordinal);
+        Assert.Contains("function Repair-HistoryArchiveCloudFileCodes", publish, StringComparison.Ordinal);
+        Assert.Contains("function Test-HistoryArchiveRow", publish, StringComparison.Ordinal);
+        Assert.Contains("prune stand stub", publish, StringComparison.Ordinal);
+
+        var pruneOnly = publish.IndexOf("if ($PruneHistoryOnly)", StringComparison.Ordinal);
+        var snapshot = publish.IndexOf("# D10: snapshot previous latest", StringComparison.Ordinal);
+        var pruneReturn = publish.IndexOf("History repair+prune complete.", StringComparison.Ordinal);
+        Assert.True(pruneOnly > 0 && pruneReturn > pruneOnly && snapshot > pruneReturn,
+            "-PruneHistoryOnly must repair+prune and return before any latest snapshot/overwrite.");
+
+        var pruneFn = publish.IndexOf("function Invoke-PrunePlatformHistory", StringComparison.Ordinal);
+        Assert.True(pruneFn > 0);
+        var pruneBody = publish[pruneFn..];
+        var nextFn = pruneBody.IndexOf("\nfunction ", 1, StringComparison.Ordinal);
+        if (nextFn > 0)
+            pruneBody = pruneBody[..nextFn];
+        var standDrop = pruneBody.IndexOf("*-stand*", StringComparison.Ordinal);
+        var capCheck = pruneBody.IndexOf("$MaxArchivePerPlatform", StringComparison.Ordinal);
+        Assert.True(standDrop > 0 && capCheck > standDrop,
+            "Stand stubs must be dropped before the ≤5 archive cap.");
+    }
+
+    [Fact]
     public void CloudBlobUpload_SupportsCopyFrom()
     {
         var program = File.ReadAllText(Path.Combine(RepoRoot(), "tools", "CloudBlobUpload", "Program.cs"));

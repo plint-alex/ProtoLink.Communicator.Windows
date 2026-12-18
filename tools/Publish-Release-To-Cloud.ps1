@@ -20,6 +20,8 @@
   Windows and Android uploads are independent: omit a path / use -SkipWindows for Android-only.
   After upload, gate D runs by default: anonymous getFile SHA256 match + anonymous GetView/communicator.
   Use -SkipVerify only for emergencies (skips those checks).
+  Archive CloudFile metadata always writes code CloudFile (view + prune). -PruneHistoryOnly
+  repairs drifted history codes and prunes each platform to ≤ 5 without overwriting latest.
 
 .EXAMPLE
   .\tools\Publish-Release-To-Cloud.ps1 -BaseUrl http://localhost:5000/
@@ -65,7 +67,9 @@ param(
 
     [string] $MinioBucket = "protolink-files",
 
-    [switch] $SkipVerify
+    [switch] $SkipVerify,
+
+    [switch] $PruneHistoryOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -154,23 +158,25 @@ $MaxArchivePerPlatform = 5
 
 $BaseUrl = $BaseUrl.TrimEnd('/') + "/"
 
-if (-not $SkipWindows -and -not $WindowsSetupPath) {
-    $WindowsSetupPath = Find-NewestArtifact -Directory $ArtifactsDir -Filter "$WindowsNamePrefix-*.exe"
-}
-if (-not $SkipAndroid -and -not $AndroidApkPath) {
-    $AndroidApkPath = Find-NewestArtifact -Directory $ArtifactsDir -Filter "$AndroidNamePrefix-*.apk"
+if (-not $PruneHistoryOnly) {
+    if (-not $SkipWindows -and -not $WindowsSetupPath) {
+        $WindowsSetupPath = Find-NewestArtifact -Directory $ArtifactsDir -Filter "$WindowsNamePrefix-*.exe"
+    }
+    if (-not $SkipAndroid -and -not $AndroidApkPath) {
+        $AndroidApkPath = Find-NewestArtifact -Directory $ArtifactsDir -Filter "$AndroidNamePrefix-*.apk"
+    }
 }
 
-$uploadWindows = (-not $SkipWindows) -and $WindowsSetupPath -and (Test-Path -LiteralPath $WindowsSetupPath)
-$uploadAndroid = (-not $SkipAndroid) -and $AndroidApkPath -and (Test-Path -LiteralPath $AndroidApkPath)
+$uploadWindows = (-not $PruneHistoryOnly) -and (-not $SkipWindows) -and $WindowsSetupPath -and (Test-Path -LiteralPath $WindowsSetupPath)
+$uploadAndroid = (-not $PruneHistoryOnly) -and (-not $SkipAndroid) -and $AndroidApkPath -and (Test-Path -LiteralPath $AndroidApkPath)
 
-if (-not $SkipWindows -and $WindowsSetupPath -and -not (Test-Path -LiteralPath $WindowsSetupPath)) {
+if (-not $PruneHistoryOnly -and -not $SkipWindows -and $WindowsSetupPath -and -not (Test-Path -LiteralPath $WindowsSetupPath)) {
     throw "Windows setup not found: $WindowsSetupPath (expected versioned name $WindowsNamePrefix-<version>.exe under artifacts/)"
 }
-if (-not $SkipAndroid -and $AndroidApkPath -and -not (Test-Path -LiteralPath $AndroidApkPath)) {
+if (-not $PruneHistoryOnly -and -not $SkipAndroid -and $AndroidApkPath -and -not (Test-Path -LiteralPath $AndroidApkPath)) {
     throw "Android APK not found: $AndroidApkPath (expected versioned name $AndroidNamePrefix-<versionName>.apk under artifacts/)"
 }
-if (-not $uploadWindows -and -not $uploadAndroid) {
+if (-not $PruneHistoryOnly -and -not $uploadWindows -and -not $uploadAndroid) {
     throw @"
 Nothing to upload. Provide a Windows setup and/or Android APK, or place versioned artifacts under:
   $ArtifactsDir\$WindowsNamePrefix-<version>.exe
@@ -220,6 +226,17 @@ function Test-AndroidArtifactName {
     return ($FileName -eq "$AndroidNamePrefix.apk") -or (
         $FileName.StartsWith("$AndroidNamePrefix-") -and $FileName.EndsWith(".apk")
     )
+}
+
+function Test-CommunicatorArchiveFileName {
+    param([string] $FileName)
+    return (Test-WindowsArtifactName $FileName) -or (Test-AndroidArtifactName $FileName)
+}
+
+function Test-HistoryArchiveRow {
+    param([string] $Code, [string] $FileName)
+    if ($Code -eq "CloudFile") { return $true }
+    return (Test-CommunicatorArchiveFileName $FileName)
 }
 
 Write-Host "=== Publish Communicator release to ProtoLink cloud ==="
@@ -307,11 +324,11 @@ if (-not $releaseId -or -not $releaseHistoryId) {
 }
 
 if (-not $releaseId) { throw "communicator-release-latest not found. Run Apply-CommunicatorPage.ps1 first." }
-if (($uploadWindows -or $uploadAndroid) -and -not $releaseHistoryId) {
+if (($uploadWindows -or $uploadAndroid -or $PruneHistoryOnly) -and -not $releaseHistoryId) {
     throw "communicator-release-history not found. Run Apply-CommunicatorPage.ps1 first (D10 history folder)."
 }
 
-if ((-not $platformWindowsId -and $uploadWindows) -or (-not $platformAndroidId -and $uploadAndroid)) {
+if ((-not $platformWindowsId -and ($uploadWindows -or ($PruneHistoryOnly -and -not $SkipWindows))) -or (-not $platformAndroidId -and ($uploadAndroid -or ($PruneHistoryOnly -and -not $SkipAndroid)))) {
     # Platform dimension lives under communicator-catalog (sibling taxonomy), not under host.
     $catalogList = Invoke-Json -Method POST -Url ($BaseUrl + "api/Entities/GetEntities?fromCache=false") -Token $token -Body @{
         parentIds = @($PublicId)
@@ -362,10 +379,10 @@ if ((-not $platformWindowsId -and $uploadWindows) -or (-not $platformAndroidId -
     }
 }
 
-if ($uploadWindows -and -not $platformWindowsId) {
+if (($uploadWindows -or ($PruneHistoryOnly -and -not $SkipWindows)) -and -not $platformWindowsId) {
     throw "communicator-platform-windows not found. Run Apply-CommunicatorPage.ps1 first."
 }
-if ($uploadAndroid -and -not $platformAndroidId) {
+if (($uploadAndroid -or ($PruneHistoryOnly -and -not $SkipAndroid)) -and -not $platformAndroidId) {
     throw "communicator-platform-android not found. Run Apply-CommunicatorPage.ps1 first."
 }
 
@@ -458,7 +475,9 @@ function Set-CloudFileUploadMetadata {
     }
     $e = @($ents)[0]
     if (-not $e) { throw "CloudFile entity $EntityId not readable before mime/name UpdateEntity" }
-    $code = $e.code; if (-not $code) { $code = $e.Code }
+    # Public /communicator history + prune require code CloudFile (D10). Snapshot metadata
+    # must not persist a drifted leaf-name code from GetEntities.
+    $code = "CloudFile"
     $order = 0
     if ($null -ne $e.order) { $order = [int]$e.order } elseif ($null -ne $e.Order) { $order = [int]$e.Order }
     $hidden = $false
@@ -493,6 +512,36 @@ function Set-CloudFileUploadMetadata {
         )
     } | Out-Null
     Write-Host "  mimeType/name values updated on entity -> $FileName"
+}
+
+function Repair-HistoryArchiveCloudFileCodes {
+    param(
+        [string] $HistoryId,
+        [string] $Token,
+        [string] $Base
+    )
+    $list = Invoke-Json -Method POST -Url ($Base + "api/Entities/GetEntities?fromCache=false") -Token $Token -Body @{
+        parentIds = @($HistoryId)
+        skip = 0
+        take = 500
+        includeValues = $true
+        showHidden = $true
+    }
+    $repaired = 0
+    foreach ($item in @($list)) {
+        $id = [string]$item.id; if (-not $id) { $id = [string]$item.Id }
+        if (-not $id) { continue }
+        $code = $item.code; if (-not $code) { $code = $item.Code }
+        $meta = Get-CloudFileLeafAndMime -EntityId $id -Token $Token -Base $Base
+        if (-not $meta -or -not $meta.FileName) { continue }
+        if (-not (Test-CommunicatorArchiveFileName $meta.FileName)) { continue }
+        if ($code -eq "CloudFile") { continue }
+        Write-Host "  repair history code $id : '$code' -> CloudFile ($($meta.FileName))"
+        Set-CloudFileUploadMetadata -EntityId $id -FileName $meta.FileName -ContentType $meta.ContentType `
+            -Token $Token -Base $Base
+        $repaired++
+    }
+    Write-Host "History CloudFile code repair: $repaired row(s)"
 }
 
 function Invoke-ArchiveRulesCli {
@@ -639,11 +688,11 @@ function Find-HistoryArchiveForSemver {
     $onPlatform = Get-PlatformChildIdSet -PlatformId $PlatformId -Token $Token -Base $Base
     foreach ($item in @($list)) {
         $code = $item.code; if (-not $code) { $code = $item.Code }
-        if ($code -ne "CloudFile") { continue }
         $id = [string]$item.id; if (-not $id) { $id = [string]$item.Id }
         if (-not $id -or -not $onPlatform.Contains($id)) { continue }
         $meta = Get-CloudFileLeafAndMime -EntityId $id -Token $Token -Base $Base
         if (-not $meta) { continue }
+        if (-not (Test-HistoryArchiveRow -Code $code -FileName $meta.FileName)) { continue }
         $parsed = Get-SemverFromArtifactFileName -FileName $meta.FileName
         if ($parsed -and ($parsed -eq $Semver)) { return $id }
     }
@@ -668,12 +717,12 @@ function Get-HistoryArchiveRowsForPlatform {
     $rows = New-Object System.Collections.Generic.List[object]
     foreach ($item in @($list)) {
         $code = $item.code; if (-not $code) { $code = $item.Code }
-        if ($code -ne "CloudFile") { continue }
         $id = [string]$item.id; if (-not $id) { $id = [string]$item.Id }
         if (-not $id -or -not $onPlatform.Contains($id)) { continue }
         $meta = Get-CloudFileLeafAndMime -EntityId $id -Token $Token -Base $Base
         $fileName = ""
         if ($meta -and $meta.FileName) { $fileName = [string]$meta.FileName }
+        if (-not (Test-HistoryArchiveRow -Code $code -FileName $fileName)) { continue }
         $semver = Get-SemverFromArtifactFileName -FileName $fileName
         if (-not $semver) { $semver = $fileName }
         $created = $item.creationTime
@@ -684,6 +733,7 @@ function Get-HistoryArchiveRowsForPlatform {
             id = $id
             semver = $semver
             creationTimeUtc = $createdUtc
+            fileName = $fileName
         }
         [void]$rows.Add($row)
     }
@@ -789,6 +839,22 @@ function Invoke-PrunePlatformHistory {
         [string] $Base
     )
     $rows = @(Get-HistoryArchiveRowsForPlatform -HistoryId $HistoryId -PlatformId $PlatformId -Token $Token -Base $Base)
+    $standRows = @($rows | Where-Object {
+        $n = [string]$_.fileName
+        $s = [string]$_.semver
+        ($n -like "*-stand*") -or ($s -like "*-stand*")
+    })
+    foreach ($stand in $standRows) {
+        $standId = [string]$stand.id
+        if (-not $standId) { continue }
+        Write-Host "  history $PlatformLabel : prune stand stub $standId ($($stand.fileName))"
+        Remove-HistoryArchiveCloudFile -EntityId $standId -Token $Token -Base $Base
+    }
+    $rows = @($rows | Where-Object {
+        $n = [string]$_.fileName
+        $s = [string]$_.semver
+        -not (($n -like "*-stand*") -or ($s -like "*-stand*"))
+    })
     if ($rows.Count -le $MaxArchivePerPlatform) {
         Write-Host "  history $PlatformLabel : $($rows.Count) archive row(s) (cap $MaxArchivePerPlatform) - no prune"
         return
@@ -931,6 +997,21 @@ function Publish-File {
 
 $windowsFileName = $null
 $androidFileName = $null
+
+if ($PruneHistoryOnly) {
+    Write-Host "=== Repair + prune communicator release history (no latest overwrite) ==="
+    Repair-HistoryArchiveCloudFileCodes -HistoryId $releaseHistoryId -Token $token -Base $BaseUrl
+    if (-not $SkipWindows) {
+        Invoke-PrunePlatformHistory -HistoryId $releaseHistoryId -PlatformId $platformWindowsId `
+            -PlatformLabel "Windows" -Token $token -Base $BaseUrl
+    }
+    if (-not $SkipAndroid) {
+        Invoke-PrunePlatformHistory -HistoryId $releaseHistoryId -PlatformId $platformAndroidId `
+            -PlatformLabel "Android" -Token $token -Base $BaseUrl
+    }
+    Write-Host "History repair+prune complete."
+    return
+}
 
 # D10: snapshot previous latest into history (+ prune ≤5) before overwriting stable latest ids.
 if ($uploadWindows) {

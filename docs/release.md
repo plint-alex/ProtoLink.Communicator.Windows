@@ -23,7 +23,13 @@ Uploads Windows and/or Android artifacts via the Files API and writes each uploa
 
 ### Version history (D10)
 
-When a platform’s version entity semver **changes**, the script first snapshots the current latest CloudFile into `communicator-release-history` (new CloudFile: history + platform parents, public read, versioned filename, MinIO object copy), then prunes that platform to at most **5** archive rows (lowest semver first; `DeleteEntity` also removes the MinIO object). Same-version re-upload skips archive creation. Idempotent: an existing archive for the same platform+semver is reused (blob re-copied). Latest stable CloudFile ids are unchanged after the snapshot (D3). Rules live in `tools/PublishReleaseArchive` (unit-tested).
+When a platform’s version entity semver **changes**, the script first snapshots the current latest CloudFile into `communicator-release-history` (new CloudFile: history + platform parents, public read, versioned filename, MinIO object copy), then prunes that platform to at most **5** archive rows (lowest semver first; `DeleteEntity` also removes the MinIO object). Archive metadata always writes entity `code` = `CloudFile` (the public `/communicator` view skips any other code). `*-stand*` stubs are dropped before ranking so stand SemVer cannot crowd out product `1.2.x`. Same-version re-upload skips archive creation. Idempotent: an existing archive for the same platform+semver is reused (blob re-copied). Latest stable CloudFile ids are unchanged after the snapshot (D3). Rules live in `tools/PublishReleaseArchive` (unit-tested).
+
+Repair drifted history codes and prune without overwriting latest:
+
+```powershell
+.\tools\Publish-Release-To-Cloud.ps1 -BaseUrl https://protolink.ru/ -PruneHistoryOnly
+```
 
 ### Required: `-BaseUrl`
 

@@ -27,6 +27,8 @@ public class PublishReleaseCloudFileNameScriptTests
     {
         var publish = File.ReadAllText(Path.Combine(RepoRoot(), "tools", "Publish-Release-To-Cloud.ps1"));
         Assert.Contains("function Set-CloudFileUploadMetadata", publish, StringComparison.Ordinal);
+        Assert.Contains("must not persist a drifted leaf-name code", publish, StringComparison.Ordinal);
+        Assert.Contains("$code = \"CloudFile\"", publish, StringComparison.Ordinal);
         Assert.Contains("Both paths: force leaf name", publish, StringComparison.Ordinal);
         Assert.Contains("Set-CloudFileUploadMetadata -EntityId $EntityId -FileName $fileName", publish, StringComparison.Ordinal);
 
