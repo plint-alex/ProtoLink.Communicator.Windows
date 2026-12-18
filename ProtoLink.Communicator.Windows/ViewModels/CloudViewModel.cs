@@ -21,6 +21,7 @@ public partial class CloudViewModel : ViewModelBase
     private readonly ISettingsService _settingsService;
     private readonly CloudApiService _api;
     private readonly CloudMappedSyncCoordinator _mappedSync;
+    private int _mappedSyncHostStarted;
     private readonly ISyncMappingStore _syncStore;
     private readonly Action<Exception>? _syncFullErrorReporter;
     private readonly Action? _onAuthRequired;

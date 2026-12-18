@@ -70,11 +70,11 @@ public partial class CloudView : System.Windows.Controls.UserControl
             }
         }
 
-        // One deferred mapped-sync kickoff per view instance (014cd52 Sync lane; not on Interactive).
+        // Coalesce with MainWindow.EnsureMappedSyncStarted (Messenger-first: this view may stay unloaded).
         if (!_deferredSyncStarted)
         {
             _deferredSyncStarted = true;
-            _ = StartDeferredSyncAsync();
+            _vm.EnsureMappedSyncStarted();
         }
     }
 
@@ -161,20 +161,6 @@ public partial class CloudView : System.Windows.Controls.UserControl
         _vm.EnterCompactContents();
         // Files (and entity-focused opens) show info/preview; folders stay on the listing.
         _vm.ShowEntityInCompact = _vm.IsFileOpen;
-    }
-
-    private async Task StartDeferredSyncAsync()
-    {
-        try
-        {
-            await Task.Delay(1500);
-            if (_vm != null)
-                await _vm.SyncAllMappingsOnStartupAsync();
-        }
-        catch
-        {
-            // Sync errors are reported via CloudViewModel callback.
-        }
     }
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)

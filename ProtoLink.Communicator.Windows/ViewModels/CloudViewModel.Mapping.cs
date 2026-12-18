@@ -695,6 +695,31 @@ public partial class CloudViewModel
         await _mappedSync.SynchronizeAllMappedAsync();
     }
 
+    /// <summary>
+    /// AT-MHC: mapped full Sync must run even when Messenger is the selected tab.
+    /// WPF TabControl PART_SelectedContentHost leaves Quick store CloudView unloaded, so
+    /// CloudView.Loaded cannot own startup reconcile. AutoPush LastSync is not hide-prune proof.
+    /// </summary>
+    public void EnsureMappedSyncStarted()
+    {
+        if (!_authService.IsAuthenticated) return;
+        if (System.Threading.Interlocked.Exchange(ref _mappedSyncHostStarted, 1) == 1) return;
+        _ = StartMappedSyncHostAsync();
+    }
+
+    private async Task StartMappedSyncHostAsync()
+    {
+        try
+        {
+            await Task.Delay(1500).ConfigureAwait(true);
+            await SyncAllMappingsOnStartupAsync().ConfigureAwait(true);
+        }
+        catch
+        {
+            System.Threading.Interlocked.Exchange(ref _mappedSyncHostStarted, 0);
+        }
+    }
+
     private void SyncCurrentMapping()
     {
         if (CurrentFolderMapping is { } mapping)

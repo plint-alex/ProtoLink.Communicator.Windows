@@ -135,6 +135,37 @@ public class SyncMappedHideLocalConvergeTests
         }
     }
 
+    [Fact]
+    public void MappedFullSync_StartsFromShell_NotOnlyQuickStoreCloudViewLoaded()
+    {
+        var root = RepoRoot();
+        var main = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "MainWindow.xaml.cs"));
+        var mapping = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "ViewModels", "CloudViewModel.Mapping.cs"));
+        var cloudView = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "Views", "CloudView.xaml.cs"));
+        var xaml = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "MainWindow.xaml"));
+
+        Assert.Contains("PART_SelectedContentHost", xaml, StringComparison.Ordinal);
+        Assert.Contains("EnsureMappedSyncStarted", mapping, StringComparison.Ordinal);
+        Assert.Contains("Messenger is the signed-in default tab", main, StringComparison.Ordinal);
+        Assert.Contains("_cloudViewModel.EnsureMappedSyncStarted()", main, StringComparison.Ordinal);
+        Assert.Contains("_cloudViewModel?.EnsureMappedSyncStarted()", main, StringComparison.Ordinal);
+        Assert.Contains("_vm.EnsureMappedSyncStarted()", cloudView, StringComparison.Ordinal);
+        Assert.DoesNotContain("StartDeferredSyncAsync", cloudView, StringComparison.Ordinal);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            var view = Path.Combine(dir.FullName, "ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
+            if (File.Exists(view))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("Could not locate Communicator.Windows repo root from " + AppContext.BaseDirectory);
+    }
+
     private sealed class HideFixture
     {
         public required string Root { get; init; }

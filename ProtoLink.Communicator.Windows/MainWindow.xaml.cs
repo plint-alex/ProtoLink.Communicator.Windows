@@ -315,6 +315,8 @@ public partial class MainWindow : Window
         QuickStoreTabContent.Children.Add(cloudView);
         if (_notesView != null)
             cloudView.AttachQuickStoreNotesView(_notesView);
+        // Messenger is the signed-in default tab; Quick store CloudView may never Load.
+        _cloudViewModel.EnsureMappedSyncStarted();
         RefreshShellTabStatus();
     }
 
@@ -769,6 +771,7 @@ public partial class MainWindow : Window
             MainTabControl.SelectedIndex = AuthShellGate.SignedInDefaultTabIndex;
             CloseSettingsPanel();
             _ = EnsureRealtimeConnectedAsync();
+            _cloudViewModel?.EnsureMappedSyncStarted();
         };
         vm.OnCloseRequested += CloseSettingsPanel;
         vm.OnContactAdded += CloseSettingsPanel;
