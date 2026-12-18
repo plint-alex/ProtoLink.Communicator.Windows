@@ -56,8 +56,8 @@ public static class ChildrenProjector
                 Name = item.Name,
                 FullPath = item.FullPath,
                 IsDirectory = item.IsDirectory,
-                SizeDisplay = item.IsDirectory ? "—" : (item.SizeBytes?.ToString() ?? "—"),
-                HashDisplay = item.IsDirectory ? "—" : (string.IsNullOrEmpty(item.ContentHash) ? "—" : item.ContentHash),
+                SizeDisplay = SizeDisplayFor(item, look),
+                HashDisplay = HashDisplayFor(item, look),
                 StateUpdatedAt = item.StateUpdatedAt,
                 Chrome = LookFilter.DisplayChrome(item, look),
                 StatusDisplay = LookFilter.StatusDisplay(item, look),
@@ -66,6 +66,36 @@ public static class ChildrenProjector
             .OrderByDescending(r => r.IsDirectory)
             .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+    }
+
+    private static string SizeDisplayFor(LocalItemRecord item, LookMode look)
+    {
+        if (item.IsDirectory)
+        {
+            return "—";
+        }
+
+        if (look == LookMode.Cloud)
+        {
+            return item.CloudSizeBytes?.ToString() ?? "—";
+        }
+
+        return item.SizeBytes?.ToString() ?? "—";
+    }
+
+    private static string HashDisplayFor(LocalItemRecord item, LookMode look)
+    {
+        if (item.IsDirectory)
+        {
+            return "—";
+        }
+
+        if (look == LookMode.Cloud)
+        {
+            return string.IsNullOrEmpty(item.CloudContentHash) ? "—" : item.CloudContentHash;
+        }
+
+        return string.IsNullOrEmpty(item.ContentHash) ? "—" : item.ContentHash;
     }
 
     private static string NormalizePath(string path) =>

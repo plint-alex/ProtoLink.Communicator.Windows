@@ -9,8 +9,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>LocalFolderTreeSpike</RootNamespace>
     <AssemblyName>LocalFolderTreeSpike</AssemblyName>
-    <Version>0.6.0</Version>
-    <InformationalVersion>0.6.0-lbs1</InformationalVersion>
+    <Version>0.7.0</Version>
+    <InformationalVersion>0.7.0-tha1</InformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>

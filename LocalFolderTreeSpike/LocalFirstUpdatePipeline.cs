@@ -27,12 +27,13 @@ public sealed class LocalFirstUpdatePipeline
     public LocalSpikeStateDocument RunLocalScan(
         IEnumerable<string> rootPaths,
         LocalSpikeStateDocument previous,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        ICollection<string>? softFailures = null)
     {
         ArgumentNullException.ThrowIfNull(rootPaths);
         ArgumentNullException.ThrowIfNull(previous);
 
-        var scanned = LocalSpikeScanner.Scan(rootPaths, previous, now);
+        var scanned = LocalSpikeScanner.Scan(rootPaths, previous, now, softFailures);
         // Preserve phase log across scan clone.
         scanned.PhaseLog = previous.PhaseLog.ToList();
         scanned.LastPaintPhase = previous.LastPaintPhase;

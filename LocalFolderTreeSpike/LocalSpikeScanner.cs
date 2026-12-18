@@ -12,7 +12,8 @@ public static class LocalSpikeScanner
     public static LocalSpikeStateDocument Scan(
         IEnumerable<string> rootPaths,
         LocalSpikeStateDocument? previous = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        ICollection<string>? softFailures = null)
     {
         ArgumentNullException.ThrowIfNull(rootPaths);
 
@@ -38,14 +39,17 @@ public static class LocalSpikeScanner
                 continue;
             }
 
-            if (!Directory.Exists(fullRoot))
-            {
-                continue;
-            }
-
             if (!roots.Any(r => string.Equals(r, fullRoot, StringComparison.OrdinalIgnoreCase)))
             {
                 roots.Add(fullRoot);
+            }
+
+            if (!Directory.Exists(fullRoot))
+            {
+                // NFR-SYNC-1 spirit: missing mapped/local root soft-fails and stays in the store.
+                softFailures?.Add($"Missing local root {fullRoot}");
+                UpsertMissingRoot(fullRoot, previousItems, nextItems, stamp);
+                continue;
             }
 
             UpsertDirectoryTree(fullRoot, previousItems, nextItems, stamp);
@@ -61,6 +65,33 @@ public static class LocalSpikeScanner
         };
         SpikeStatusChrome.ApplyAll(doc);
         return doc;
+    }
+
+    private static void UpsertMissingRoot(
+        string fullRoot,
+        IReadOnlyDictionary<string, LocalItemRecord> previous,
+        Dictionary<string, LocalItemRecord> next,
+        DateTimeOffset stamp)
+    {
+        var name = Path.GetFileName(fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrEmpty(name))
+        {
+            name = fullRoot;
+        }
+
+        next[fullRoot] = Merge(
+            previous,
+            new LocalItemRecord
+            {
+                FullPath = fullRoot,
+                Name = name,
+                IsDirectory = true,
+                ChildrenMetaKnown = false,
+                CloudMetaKnown = false,
+                Chrome = SpikeChromeKind.Incomplete,
+                StateUpdatedAt = stamp
+            },
+            stamp);
     }
 
     private static void UpsertDirectoryTree(

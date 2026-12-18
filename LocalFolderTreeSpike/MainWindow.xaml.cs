@@ -37,7 +37,7 @@ public partial class MainWindow : Window
         var version = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion ?? "dev";
-        Title = $"Local Folder Tree Spike (LBS1) {version} — PID {Environment.ProcessId}";
+        Title = $"Local Folder Tree Spike (THA1) {version} — PID {Environment.ProcessId}";
         AutomationProperties.SetName(this, "Local Folder Tree Spike");
 
         // Local-first: paint saved metadata from SQLite before any cloud fetch (LFS1 held).
@@ -190,16 +190,43 @@ public partial class MainWindow : Window
         try
         {
             var softFails = new List<string>();
+            var cloudKinds = new List<string>();
             var next = await Task.Run(() =>
             {
-                var scanned = _pipeline.RunLocalScan(rootsSnapshot, previous);
+                var scanned = _pipeline.RunLocalScan(rootsSnapshot, previous, softFailures: softFails);
+                var session = CommunicatorCloudSession.TryLoad();
                 foreach (var root in scanned.RootPaths.ToArray())
                 {
-                    // Soft Ready disposable fixture: match local + intentional Update/Add/Remove marks,
-                    // then LBS1 apply those plans as local byte ops (same serial update).
-                    var fixture = BuildSoftReadyFixture(scanned, root);
-                    scanned = _pipeline.RunCloudReconcile(scanned, root, fixture);
-                    scanned = _pipeline.RunBytePlanApply(scanned, root, fixture, softFailures: softFails);
+                    CloudSyncMapping? mapping = null;
+                    var prefix = "";
+                    var mapped = session is not null
+                                 && CloudMappingResolver.TryResolve(session.Mappings, root, out mapping, out prefix);
+                    var kind = CloudInventorySelector.Choose(session is not null, mapped);
+                    IReadOnlyList<CloudFileSnapshot> cloudFiles;
+                    if (kind == CloudInventoryKind.Live && session is not null && mapping is not null)
+                    {
+                        using var live = new LiveCloudInventoryClient(session);
+                        cloudFiles = live.ListFilesAsync(mapping.CloudFolderId, prefix).GetAwaiter().GetResult();
+                        foreach (var fail in live.SoftFailures)
+                        {
+                            softFails.Add(fail);
+                        }
+
+                        cloudKinds.Add($"{Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}=live:{cloudFiles.Count}");
+                    }
+                    else
+                    {
+                        // Soft Ready disposable fixture: match local + intentional Update/Add/Remove marks,
+                        // then LBS1 apply those plans as local byte ops (same serial update).
+                        cloudFiles = BuildSoftReadyFixture(scanned, root);
+                        cloudKinds.Add($"{Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}=fixture");
+                    }
+
+                    scanned = _pipeline.RunCloudReconcile(scanned, root, cloudFiles);
+                    if (CloudInventorySelector.ShouldApplyBytePlans(kind))
+                    {
+                        scanned = _pipeline.RunBytePlanApply(scanned, root, cloudFiles, softFailures: softFails);
+                    }
                 }
 
                 return scanned;
@@ -211,8 +238,9 @@ public partial class MainWindow : Window
             PaintChildrenPanel();
             var plans = _state.Items.Values.Count(i => i.BytePlan != BytePlanKind.None);
             var softNote = softFails.Count == 0 ? "" : $" · softFails={softFails.Count}";
+            var cloudNote = cloudKinds.Count == 0 ? "" : " · cloud " + string.Join(",", cloudKinds);
             StatusText.Text =
-                $"Updated {_state.Items.Count} items · look={_lookMode} · phase={_state.LastPaintPhase} · bytePlans={plans}{softNote} · {_store.DatabaseFilePath}";
+                $"Updated {_state.Items.Count} items · look={_lookMode} · phase={_state.LastPaintPhase} · bytePlans={plans}{cloudNote}{softNote} · {_store.DatabaseFilePath}";
         }
         catch (Exception ex)
         {
