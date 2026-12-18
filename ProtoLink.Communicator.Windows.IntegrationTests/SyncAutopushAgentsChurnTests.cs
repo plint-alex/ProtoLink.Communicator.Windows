@@ -112,13 +112,14 @@ public class SyncAutopushAgentsChurnTests
     }
 
     [Fact]
-    public async Task PushLocal_BudgetCancel_StillStampsLastSync()
+    public async Task PushLocal_BudgetCancel_DoesNotStampLastSync_WhenUnsetRemain()
     {
         var root = Path.Combine(Path.GetTempPath(), "pl-push-budget-" + Guid.NewGuid().ToString("N"));
         var metaDir = Path.Combine(Path.GetTempPath(), "pl-push-budget-meta-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         Directory.CreateDirectory(metaDir);
         File.WriteAllText(Path.Combine(root, "dirty.txt"), "dirty-v2-longer");
+        File.WriteAllText(Path.Combine(root, "unset-msc3-test.txt"), "unset-local-only");
 
         var mappingId = Guid.NewGuid().ToString("N");
         var cloudFolderId = Guid.NewGuid();
@@ -156,9 +157,10 @@ public class SyncAutopushAgentsChurnTests
                 cts.Token));
 
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(metaDir, "cloud-sync-metadata.json")));
-        Assert.True(
-            doc.RootElement.GetProperty("LastSync").TryGetProperty(mappingId, out _),
-            "Budget cancel must still stamp LastSync for the mapping that started push");
+        var lastSync = doc.RootElement.GetProperty("LastSync");
+        Assert.False(
+            lastSync.TryGetProperty(mappingId, out _),
+            "Budget cancel must not stamp LastSync while mapped files stay unset");
 
         try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
         try { Directory.Delete(metaDir, recursive: true); } catch { /* ignore */ }

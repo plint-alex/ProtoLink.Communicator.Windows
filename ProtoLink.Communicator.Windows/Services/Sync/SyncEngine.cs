@@ -71,7 +71,7 @@ public sealed partial class SyncEngine
                 skipSizeUpdates: true,
                 remoteForMapping,
                 ct);
-            _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+            StampLastSyncIfSettled(mapping);
         }
     }
 
@@ -117,21 +117,22 @@ public sealed partial class SyncEngine
                     started = true;
                     var dirty = new HashSet<string>(StringComparer.Ordinal);
                     // MSC3: AutoPush uploads every mapped path including Agents queue churn.
-                    // LastSync still stamps on budget/preempt (SFC1 settle).
+                    // Size-only snapshot: hashing ~15k / 1.2GB Protolink.ru files exceeds the 60s
+                    // AutoPush budget and used to stamp LastSync while roles files stayed unset.
                     applied += await ApplyLocalUntilSettledAsync(
                         mapping,
                         dirty,
                         skipSizeUpdates: false,
                         remoteInMapping: new List<RemoteLocated>(),
                         ct);
-                    _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+                    StampLastSyncIfSettled(mapping);
                 }
                 catch (OperationCanceledException)
                 {
-                    // Budget/preempt: still stamp LastSync once this mapping's push started so
-                    // a 60s AutoPush cancel cannot leave the live map without a LastSync key.
+                    // Budget/preempt: stamp LastSync only when mapped local paths are settled.
+                    // Unset leftover must not look finished (MSC3 AT leftover-after-LastSync).
                     if (started)
-                        _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+                        StampLastSyncIfSettled(mapping);
                     throw;
                 }
             }
@@ -487,12 +488,13 @@ public sealed partial class SyncEngine
     {
         var applied = 0;
         var retriableSkips = 0;
-        // Reconcile: ApplyCompare already hash-verified content — size/structure snapshot only.
-        // Push: need ContentHash so same-size local edits still classify as Updated.
+        // Size/structure snapshot. ApplyCompare owns content hashes on full Sync.
+        // AutoPush must not SHA-256 the whole Protolink.ru tree (~71s) inside a 60s budget.
+        // Same-size local edits still classify on the next full Sync hash compare.
         // MSC3: snapshot every mapped path (Agents queues included).
         var snap = SnapshotFs(
             mapping.LocalRootPath,
-            computeContentHashes: !skipSizeUpdates);
+            computeContentHashes: false);
         var meta = _store.GetAll(mapping.Id);
 
         var changes = _localClassifier.Classify(snap, meta);
@@ -1705,7 +1707,7 @@ public sealed partial class SyncEngine
                 break;
         }
 
-        _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+        StampLastSyncIfSettled(mapping);
     }
 
     private async Task ForcePushFsPassAsync(
@@ -1988,4 +1990,18 @@ public sealed partial class SyncEngine
 
     private static string ToFull(string root, string relative) =>
         Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>
+    /// MSC3: LastSync means mapped local paths are in meta. AutoPush 60s budget / incomplete
+    /// settle must not stamp while roles files stay unset.
+    /// </summary>
+    private void StampLastSyncIfSettled(SyncMappingInfo mapping)
+    {
+        var snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
+        var unset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
+            snap.Select(e => e.RelativePath),
+            _store.GetAll(mapping.Id).Select(m => m.RelativePath));
+        if (unset == 0)
+            _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+    }
 }
