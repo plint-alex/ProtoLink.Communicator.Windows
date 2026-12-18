@@ -166,6 +166,68 @@ public class SyncAutopushAgentsChurnTests
         try { Directory.Delete(metaDir, recursive: true); } catch { /* ignore */ }
     }
 
+    [Fact]
+    public async Task PushLocal_LockedFile_DoesNotAbortSiblingUpload()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pl-push-lock-" + Guid.NewGuid().ToString("N"));
+        var metaDir = Path.Combine(Path.GetTempPath(), "pl-push-lock-meta-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(metaDir);
+        var lockedPath = Path.Combine(root, "locked-msc3-test.bin");
+        var siblingPath = Path.Combine(root, "sibling-msc3-test.txt");
+        File.WriteAllBytes(lockedPath, new byte[] { 1, 2, 3, 4 });
+        File.WriteAllText(siblingPath, "sibling-ok");
+
+        var mappingId = Guid.NewGuid().ToString("N");
+        var cloudFolderId = Guid.NewGuid();
+        var store = new JsonSyncMetadataStore(metaDir);
+        store.Upsert(new SyncItemMeta
+        {
+            MappingId = mappingId,
+            RemoteId = Guid.NewGuid(),
+            ParentRemoteId = cloudFolderId,
+            RelativePath = "keep-folder",
+            IsFolder = true,
+            SizeBytes = 0
+        });
+        store.Upsert(new SyncItemMeta
+        {
+            MappingId = mappingId,
+            RemoteId = Guid.NewGuid(),
+            ParentRemoteId = cloudFolderId,
+            RelativePath = "keep-folder/keep.txt",
+            IsFolder = false,
+            SizeBytes = 1,
+            ContentHash = "aa"
+        });
+        Directory.CreateDirectory(Path.Combine(root, "keep-folder"));
+        File.WriteAllText(Path.Combine(root, "keep-folder", "keep.txt"), "k");
+
+        var creates = new List<string>();
+        using var http = new HttpClient(new CaptureCreateHandler(creates))
+        {
+            BaseAddress = new Uri("http://sync-test.local/")
+        };
+        var engine = new SyncEngine(store, new CloudApiService(http));
+        var mapping = new SyncMappingInfo
+        {
+            Id = mappingId,
+            CloudFolderId = cloudFolderId,
+            LocalRootPath = root
+        };
+
+        using (new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var applied = await engine.PushLocalChangesAsync(new[] { mapping });
+            Assert.True(applied > 0, "Locked leftover file must not abort sibling AutoPush uploads");
+            Assert.Contains(store.GetAll(mappingId), m =>
+                m.RelativePath.Replace('\\', '/').Equals("sibling-msc3-test.txt", StringComparison.OrdinalIgnoreCase));
+        }
+
+        try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        try { Directory.Delete(metaDir, recursive: true); } catch { /* ignore */ }
+    }
+
     private sealed class CaptureCreateHandler : HttpMessageHandler
     {
         private readonly List<string> _names;

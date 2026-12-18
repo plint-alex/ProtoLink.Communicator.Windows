@@ -876,7 +876,7 @@ public sealed partial class SyncEngine
                 pendingCreateIds.Add(tempId);
                 RememberSibling(siblingCache, parentId.Value, tempId, addName, isFolder: a.Entry.IsFolder);
             }
-            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
+            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
             {
                 SyncMissingLocalPath.Log("ApplyLocalPhase.Added", path, addFullProbe, ex);
             }
@@ -943,7 +943,7 @@ public sealed partial class SyncEngine
             {
                 // CDC1 mid-upload abort — soft-skip this id only.
             }
-            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
+            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
             {
                 SyncMissingLocalPath.Log("ApplyLocalPhase.Updated", updatedPath, full, ex);
             }
@@ -1652,7 +1652,7 @@ public sealed partial class SyncEngine
                 });
                 applied++;
             }
-            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
+            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
             {
                 SyncMissingLocalPath.Log("ApplyLocalPhase.Added", p.RelativePath, p.FullPath, ex);
             }
@@ -1881,7 +1881,7 @@ public sealed partial class SyncEngine
                 if (wasUnset)
                     onApplied();
             }
-            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
+            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
             {
                 SyncMissingLocalPath.Log("ForcePush", path, full, ex);
             }
