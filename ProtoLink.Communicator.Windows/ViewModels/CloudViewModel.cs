@@ -1730,6 +1730,7 @@ public partial class CloudViewModel : ViewModelBase
         if (fresh is not { Count: > 0 })
             return false;
         ApplyCheapItemSizes(fresh);
+        CoalesceCombinedListingRows(folderId, fresh);
         PaintListingThroughLook(fresh, selectedId, reset: reset);
         return true;
     }

@@ -298,6 +298,84 @@ public partial class CloudViewModel
     }
 
     /// <summary>
+    /// FTD2: QSL1 Notes root whose SyncMapping CloudFolderId is already in the sibling set.
+    /// ASAP keep-prior must drop the Local twin after mapped Cloud arrives.
+    /// </summary>
+    private bool ShouldDropMappedLocalBrowseId(Guid id, ISet<Guid> presentIds)
+    {
+        if (!QuickStoreLocalRoot.IsLocalRootId(id) || presentIds == null)
+            return false;
+        if (!TryFindLocalOnlyRootPathById(id, out var path) || string.IsNullOrWhiteSpace(path))
+            return false;
+        return NotesRootAlreadyRepresentedByMapping(path, presentIds);
+    }
+
+    private bool IsCombinedHubParent(Guid folderId) =>
+        QuickStoreLocalRoot.IsBrowseHubId(folderId)
+        || (_myCloudRootId != Guid.Empty
+            ? folderId == _myCloudRootId
+            : ShouldOmitFolderTreeBrowseParent(folderId) || _knownCloudRootIds.Contains(folderId));
+
+    private IReadOnlyList<CloudFolderTree.Node> CoalesceCombinedFolderTreeKids(
+        Guid parentId,
+        IReadOnlyList<CloudFolderTree.Node> kids)
+    {
+        if (kids == null || kids.Count == 0)
+            return kids ?? Array.Empty<CloudFolderTree.Node>();
+
+        var present = new HashSet<Guid>(kids.Select(n => n.Id));
+        var hub = IsCombinedHubParent(parentId);
+        var coalesced = CombinedFolderDedupe.CoalesceCombinedFolderKids(
+            kids,
+            hub ? id => ShouldDropMappedLocalBrowseId(id, present) : null,
+            coalesceLocalTwinSameLeaf: !hub);
+        if (hub)
+        {
+            foreach (var n in coalesced)
+            {
+                if (!IsFolderSynced(n.Id))
+                    continue;
+                _folderTreePresence[n.Id] = CloudInteractiveListing.CloudPresenceKind.Both;
+                _folderTreeUnderMap.Add(n.Id);
+            }
+        }
+
+        return coalesced;
+    }
+
+    private void CoalesceCombinedListingRows(Guid folderId, List<CloudItemViewModel> fresh)
+    {
+        if (fresh == null || fresh.Count == 0)
+            return;
+
+        var hub = IsCombinedHubParent(folderId);
+        var present = new HashSet<Guid>(fresh.Select(i => i.Id));
+        var coalesced = CombinedFolderDedupe.CoalesceCombinedSiblings(
+            fresh,
+            i => i.Id,
+            i => i.Name,
+            i => i.IsFolder,
+            hub ? id => ShouldDropMappedLocalBrowseId(id, present) : null,
+            coalesceLocalTwinSameLeaf: !hub);
+        if (coalesced.Count != fresh.Count)
+        {
+            fresh.Clear();
+            fresh.AddRange(coalesced);
+        }
+
+        if (!hub)
+            return;
+
+        foreach (var item in fresh)
+        {
+            if (!item.IsFolder || !IsFolderSynced(item.Id))
+                continue;
+            item.Presence = CloudInteractiveListing.CloudPresenceKind.Both;
+            item.UnderSyncMap = true;
+        }
+    }
+
+    /// <summary>
     /// AT-QSL1-2 / QSN1 / QSR1: surface all configured NotesRootPaths on My Cloud / browse hub listing.
     /// Hub match uses canonical My Cloud when known; else CFL1 omit / BrowseHub / known CloudRoot.
     /// </summary>
@@ -306,16 +384,19 @@ public partial class CloudViewModel
         if (fresh == null)
             return;
 
-        var isHub = QuickStoreLocalRoot.IsBrowseHubId(folderId)
-            || (_myCloudRootId != Guid.Empty
-                ? folderId == _myCloudRootId
-                : ShouldOmitFolderTreeBrowseParent(folderId) || _knownCloudRootIds.Contains(folderId));
+        var isHub = IsCombinedHubParent(folderId);
         if (!isHub)
+        {
+            CoalesceCombinedListingRows(folderId, fresh);
             return;
+        }
 
         var localRows = BuildConfiguredLocalRootRows(fresh.Select(i => i.Id).ToList()).ToList();
         if (localRows.Count == 0)
+        {
+            CoalesceCombinedListingRows(folderId, fresh);
             return;
+        }
 
         var existing = new HashSet<Guid>(fresh.Select(i => i.Id));
         foreach (var row in localRows)
@@ -323,6 +404,8 @@ public partial class CloudViewModel
             if (existing.Add(row.Id))
                 fresh.Add(row);
         }
+
+        CoalesceCombinedListingRows(folderId, fresh);
     }
 
     /// <summary>
@@ -338,12 +421,12 @@ public partial class CloudViewModel
             return folderKids;
 
         var localRows = BuildConfiguredLocalRootRows(folderKids.Select(n => n.Id).ToList()).ToList();
-        if (localRows.Count == 0)
-            return folderKids;
-
-        return CloudFolderTree.MergeAdditionalFolderRoots(
-            folderKids,
-            localRows.Select(r => (r.Id, r.Name)));
+        var merged = localRows.Count == 0
+            ? folderKids
+            : CloudFolderTree.MergeAdditionalFolderRoots(
+                folderKids,
+                localRows.Select(r => (r.Id, r.Name)));
+        return CoalesceCombinedFolderTreeKids(parentId, merged);
     }
 
     /// <summary>Resolve NotesRootPaths entry for a QSL1 LastOpen id (root marker only).</summary>

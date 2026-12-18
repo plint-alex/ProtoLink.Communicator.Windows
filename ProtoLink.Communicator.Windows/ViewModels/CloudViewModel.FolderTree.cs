@@ -706,11 +706,13 @@ public partial class CloudViewModel
         if (missingCloud.Count == 0 && missingLocal.Count == 0)
             return;
 
-        var merged = CloudFolderTree.MergeStackedFolderRoots(
-            prior,
-            missingLocal.Concat(missingCloud).ToList(),
+        var merged = CoalesceCombinedFolderTreeKids(
             root,
-            _knownCloudRootIds);
+            CloudFolderTree.MergeStackedFolderRoots(
+                prior,
+                missingLocal.Concat(missingCloud).ToList(),
+                root,
+                _knownCloudRootIds));
         foreach (var n in merged)
         {
             _folderTreeNames[n.Id] = n.Name;
@@ -1049,6 +1051,7 @@ public partial class CloudViewModel
             preferred = CloudFolderTree.DedupeFolderKidsPreferNonProvisionalByLeaf(
                 preferred,
                 CloudInteractiveListing.IsProvisionalLocalId);
+            preferred = CoalesceCombinedFolderTreeKids(id, preferred);
             RehomeSoftReadyExpandKidsFromProvisionalTwins(prior, preferred, enqueued, queue);
             _folderTreeChildren[id] = preferred;
             // Soft Ready Soft Only: do not mark Loaded — Ensure* still owns Api kids.
@@ -1197,6 +1200,7 @@ public partial class CloudViewModel
                 CloudInteractiveListing.IsProvisionalLocalId)
             .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        merged = CoalesceCombinedFolderTreeKids(parentId, merged).ToList();
 
         // Soft Ready Soft Only live UT1: listing merge did not stamp local mirror paths —
         // TryStamp / nested SoftReady BFS then skipped Mapped Guids (no local-dir / under-map).
@@ -1373,11 +1377,13 @@ public partial class CloudViewModel
         }
 
         // Soft Ready must not shrink a prior stacked seed (twin orphan already painted).
-        var folderKids = CloudFolderTree.MergeStackedFolderRoots(
-            fromItems,
-            priorKids,
+        var folderKids = CoalesceCombinedFolderTreeKids(
             root,
-            _knownCloudRootIds);
+            CloudFolderTree.MergeStackedFolderRoots(
+                fromItems,
+                priorKids,
+                root,
+                _knownCloudRootIds));
         if (folderKids.Count == 0)
             return;
 
@@ -1534,6 +1540,7 @@ public partial class CloudViewModel
                 .Select(r => new CloudFolderTree.Node(r.Id, r.Name))
                 .ToList();
             hubKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, hubKids).ToList();
+            hubKids = CoalesceCombinedFolderTreeKids(parentId, hubKids).ToList();
             foreach (var n in hubKids)
             {
                 _folderTreeNames[n.Id] = n.Name;
@@ -1705,6 +1712,10 @@ public partial class CloudViewModel
             ForceStampSoftReadyExpandKidsOntoMappedSiblings(
                 parentId, folderKids, new HashSet<Guid>(), new Queue<Guid>());
         }
+
+        // FTD2: Soft Ready keep-prior is Guid-only — drop mapped QSL1 twins and leftover
+        // LocalOnly+cloud same-leaf rows after PreferIncoming / under-map union.
+        folderKids = CoalesceCombinedFolderTreeKids(parentId, folderKids);
 
         _folderTreeFolderCount += folderKids.Count(
             n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
