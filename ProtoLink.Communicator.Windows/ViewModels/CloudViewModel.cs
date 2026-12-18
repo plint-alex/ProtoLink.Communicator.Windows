@@ -1775,6 +1775,10 @@ public partial class CloudViewModel : ViewModelBase
             .ThenByDescending(x => x.UpdateTime)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        // Soft Only Soft Ready FIC1: cache paint skipped CML1 union — disk-present mapped
+        // kids (at_fic1_*) never reached Soft Ready contents a11y on LastOpen UT1.
+        if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId))
+            fresh = ApplyMappedLocalUnion(folderId, fresh);
         AppendUnmappedLocalRootRows(folderId, fresh);
         if (fresh.Count == 0) return false;
         ApplyCheapItemSizes(fresh);
@@ -1909,6 +1913,8 @@ public partial class CloudViewModel : ViewModelBase
             cloud.Presence = m.Presence;
             cloud.UnderSyncMap = true;
             cloud.IsLocalProvisional = false;
+            if (m.Local is { } disk)
+                cloud.UpdateTime = disk.LastWriteUtc;
             if (m.Presence == CloudInteractiveListing.CloudPresenceKind.Both
                 && string.IsNullOrEmpty(cloud.SyncPhase))
                 cloud.SyncPhase = CloudItemSyncStatus.PhaseSynced;

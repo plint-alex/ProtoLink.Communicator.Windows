@@ -953,9 +953,12 @@ public static class CloudInteractiveListing
                 local));
         }
 
+        // Soft Only Soft Ready live UT1 FIC1: mapped contents LastWrite-desc left disk-present
+        // at_fic1_* below the ~24-row viewport (tester dump starts at_fnu1) while the Folders
+        // tree stayed name-sorted. Folders-first + leaf name matches the tree and keeps
+        // human fixtures in the first contents a11y page.
         return result
             .OrderByDescending(r => r.IsFolder)
-            .ThenByDescending(r => r.Local?.LastWriteUtc ?? DateTime.MinValue)
             .ThenBy(r => r.LeafName, comparer)
             .ToList();
     }
