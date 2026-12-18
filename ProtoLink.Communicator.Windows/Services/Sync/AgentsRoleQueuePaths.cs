@@ -3,14 +3,10 @@ using System.IO;
 namespace ProtoLink.Communicator.Windows.Services.Sync;
 
 /// <summary>
-/// Force/Sync must not thrash AgentTeam role queues or mailbox queues when MyNotesFolder
-/// maps over <c>Protolink.ru/Agents</c> (ops/agents-queue-cloud-map · NFR-SYNC-1 ·
-/// ADR inbox-outbox-todo-done-only).
-/// Live 1.0.77 FORCE_MID_INVENTORY: open-queue shell skip cleared wave16 stall, but Force still
-/// BFS-listed every <c>done/&lt;taskShell&gt;</c> (+ evidence) past 15m — Force also skips done
-/// task shells; local done content stays prune-protected.
-/// Incident 2026-11-21: role-only exclude left <c>Agents/inbox</c> wipeable — mailbox queues
-/// are the same Force class as role queues.
+/// MSC3 (2026-12-18): mapped Sync / AutoPush / Force Upload upload every local path
+/// including Agents <c>roles/**</c> and inbox/outbox. Upload skip is not a lasting rule.
+/// Force-prune wipe protect stays: empty/stub inventory must not delete local Agents.
+/// Force Download may still skip mkdir of task/ask shells (throughput).
 /// Incident 2026-12-04: empty Soft Ready / stub inventory wiped AgentsRoot — Force prune and
 /// Sync ApplyRemote.Removed protect the <strong>entire</strong> Agents tree (docs/output too),
 /// not only role/mailbox queues (Android <c>isUnderAgentsTree</c> parity).
@@ -101,12 +97,14 @@ internal static class AgentsRoleQueuePaths
     }
 
     /// <summary>
-    /// AutoPush must not upload AgentTeam queue churn under a mapped MyNotesFolder
-    /// (1.0.118: continuous Uploading… + LastSync missing while roles/inbox rewrite).
-    /// Same path class as Force prune protection.
+    /// MSC3: ordinary Sync / AutoPush / Force Upload do not skip mapped paths.
+    /// Matcher kept so tests and leftover callers can assert upload-skip is off.
     /// </summary>
-    public static bool ShouldSkipLocalPush(string relativePath) =>
-        MatchesOpenQueueOrAgentsRolesAncestor(relativePath);
+    public static bool ShouldSkipLocalPush(string relativePath)
+    {
+        _ = relativePath;
+        return false;
+    }
 
     /// <summary>
     /// True for Agents ancestors, the entire <c>…/Agents/roles/**</c> tree (queues +

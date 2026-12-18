@@ -301,6 +301,14 @@ public class SyncMissingLocalPathTests
                 };
             }
 
+            if (OfflineAddEntitiesStub.IsAddEntitiesPath(path))
+            {
+                var body = request.Content == null
+                    ? ""
+                    : await request.Content.ReadAsStringAsync(cancellationToken);
+                return OfflineAddEntitiesStub.Respond(body);
+            }
+
             if (path.Contains("AddEntity", StringComparison.OrdinalIgnoreCase))
             {
                 var id = Guid.NewGuid();

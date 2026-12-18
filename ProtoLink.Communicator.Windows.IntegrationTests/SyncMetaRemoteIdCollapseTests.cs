@@ -177,16 +177,18 @@ public class SyncMetaRemoteIdCollapseTests
     }
 
     [Fact]
-    public void AgentsRoleQueuePaths_SkipsRoleInstructions_NotOnlyQueues()
+    public void AgentsRoleQueuePaths_UploadsRoleInstructions_NotOnlyQueues()
     {
-        Assert.True(AgentsRoleQueuePaths.ShouldSkipLocalPush(
+        Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush(
             "Protolink.ru/Agents/roles/frontend-developer/instructions"));
-        Assert.True(AgentsRoleQueuePaths.ShouldSkipLocalPush(
+        Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush(
             "Protolink.ru/Agents/roles/owner/instructions/index.html"));
-        Assert.True(AgentsRoleQueuePaths.ShouldSkipLocalPush(
+        Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush(
             "Protolink.ru/Agents/roles/_shared/agent-bootstrap/index.html"));
         Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush(
             "Protolink.ru/Agents/docs/ops/index.html"));
+        Assert.True(AgentsRoleQueuePaths.IsForcePruneProtected(
+            "Protolink.ru/Agents/roles/frontend-developer/instructions/index.html"));
     }
 
     [Fact]
@@ -251,8 +253,10 @@ public class SyncMetaRemoteIdCollapseTests
 
         var meta = store.GetAll(mappingId);
         Assert.False(SyncMetaRemoteIdUniqueness.HasCollapsedRemoteIds(meta));
-        Assert.DoesNotContain(meta, m => m.RelativePath.Contains("instructions", StringComparison.Ordinal));
-        Assert.DoesNotContain(creates, n => n.Equals("instructions", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(meta, m => m.RelativePath.Replace('\\', '/').Contains(
+            "frontend-developer/instructions", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(meta, m => m.RelativePath.Replace('\\', '/').Contains(
+            "owner/instructions", StringComparison.OrdinalIgnoreCase));
 
         try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
         try { Directory.Delete(metaDir, recursive: true); } catch { /* ignore */ }
@@ -268,28 +272,32 @@ public class SyncMetaRemoteIdCollapseTests
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? "";
-            if (path.Contains("AddEntity", StringComparison.OrdinalIgnoreCase)
-                || path.Contains("AddEntities", StringComparison.OrdinalIgnoreCase))
+            if (path.Contains("AddEntities", StringComparison.OrdinalIgnoreCase))
             {
                 var body = request.Content == null
                     ? ""
                     : await request.Content.ReadAsStringAsync(cancellationToken);
                 _creates.Add(body);
-                if (path.Contains("AddEntities", StringComparison.OrdinalIgnoreCase))
-                {
-                    return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-                    {
-                        Content = new StringContent(
-                            """{"ids":["11111111-1111-1111-1111-111111111111"]}""",
-                            System.Text.Encoding.UTF8,
-                            "application/json")
-                    };
-                }
-
+                var ids = EchoTempIds(body);
                 return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
                 {
                     Content = new StringContent(
-                        """{"id":"11111111-1111-1111-1111-111111111111"}""",
+                        "{\"ids\":[" + string.Join(",", ids.Select(id => $"\"{id}\"")) + "]}",
+                        System.Text.Encoding.UTF8,
+                        "application/json")
+                };
+            }
+
+            if (path.Contains("AddEntity", StringComparison.OrdinalIgnoreCase))
+            {
+                var body = request.Content == null
+                    ? ""
+                    : await request.Content.ReadAsStringAsync(cancellationToken);
+                _creates.Add(body);
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        $"{{\"id\":\"{Guid.NewGuid()}\"}}",
                         System.Text.Encoding.UTF8,
                         "application/json")
                 };
@@ -299,7 +307,7 @@ public class SyncMetaRemoteIdCollapseTests
             {
                 return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
                 {
-                    Content = new StringContent("""{"entities":[]}""", System.Text.Encoding.UTF8, "application/json")
+                    Content = new StringContent("[]", System.Text.Encoding.UTF8, "application/json")
                 };
             }
 
@@ -307,6 +315,29 @@ public class SyncMetaRemoteIdCollapseTests
             {
                 Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
             };
+        }
+
+        private static List<Guid> EchoTempIds(string body)
+        {
+            var ids = new List<Guid>();
+            using var doc = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+            if (doc.RootElement.TryGetProperty("items", out var items)
+                && items.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (item.TryGetProperty("tempId", out var t) && t.TryGetGuid(out var g))
+                        ids.Add(g);
+                    else if (item.TryGetProperty("TempId", out var t2) && t2.TryGetGuid(out var g2))
+                        ids.Add(g2);
+                    else
+                        ids.Add(Guid.NewGuid());
+                }
+            }
+
+            if (ids.Count == 0)
+                ids.Add(Guid.NewGuid());
+            return ids;
         }
     }
 }

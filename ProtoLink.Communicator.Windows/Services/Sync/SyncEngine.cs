@@ -63,16 +63,14 @@ public sealed partial class SyncEngine
             // CMS1: Transferring meta (seeded before getFile) still needs background bytes.
             await MaterializeTransferringFilesAsync(mapping, ct);
             var remoteForMapping = remoteLocated.Where(x => x.MappingId == mapping.Id).ToList();
-            // Same Agents exclude as AutoPush so full Sync settles under mapped MyNotesFolder
-            // churn (1.0.119 sticky Syncing… after Autopush release + collapsed meta).
+            // MSC3: ordinary Sync uploads every mapped path including Agents queues.
             // SFC1: bounded multi-pass settle-to-Both (missing-parent / listing-fail unlock).
             await ApplyLocalUntilSettledAsync(
                 mapping,
                 dirty,
                 skipSizeUpdates: true,
                 remoteForMapping,
-                ct,
-                excludeAgentsQueues: true);
+                ct);
             _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
         }
     }
@@ -118,16 +116,14 @@ public sealed partial class SyncEngine
                     ct.ThrowIfCancellationRequested();
                     started = true;
                     var dirty = new HashSet<string>(StringComparer.Ordinal);
-                    // Exclude Agents role/mailbox queues so Autopush settles under mapped
-                    // MyNotesFolder while AgentTeam rewrites task HTML (1.0.118 churn class).
-                    // SFC1: bounded multi-pass so nested Adds settle without Force.
+                    // MSC3: AutoPush uploads every mapped path including Agents queue churn.
+                    // LastSync still stamps on budget/preempt (SFC1 settle).
                     applied += await ApplyLocalUntilSettledAsync(
                         mapping,
                         dirty,
                         skipSizeUpdates: false,
                         remoteInMapping: new List<RemoteLocated>(),
-                        ct,
-                        excludeAgentsQueues: true);
+                        ct);
                     _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
                 }
                 catch (OperationCanceledException)
@@ -466,15 +462,14 @@ public sealed partial class SyncEngine
         HashSet<string> dirty,
         bool skipSizeUpdates,
         List<RemoteLocated> remoteInMapping,
-        CancellationToken ct,
-        bool excludeAgentsQueues = false)
+        CancellationToken ct)
     {
         var totalApplied = 0;
         for (var pass = 0; pass < SyncFolderCompleteSettle.MaxLocalSettlePasses; pass++)
         {
             ct.ThrowIfCancellationRequested();
             var last = await ApplyLocalPhaseAsync(
-                mapping, dirty, skipSizeUpdates, remoteInMapping, ct, excludeAgentsQueues);
+                mapping, dirty, skipSizeUpdates, remoteInMapping, ct);
             totalApplied += last.Applied;
             if (!SyncFolderCompleteSettle.ShouldRunAnotherPass(pass + 1, last))
                 break;
@@ -488,28 +483,17 @@ public sealed partial class SyncEngine
         HashSet<string> dirty,
         bool skipSizeUpdates,
         List<RemoteLocated> remoteInMapping,
-        CancellationToken ct,
-        bool excludeAgentsQueues = false)
+        CancellationToken ct)
     {
         var applied = 0;
         var retriableSkips = 0;
         // Reconcile: ApplyCompare already hash-verified content — size/structure snapshot only.
         // Push: need ContentHash so same-size local edits still classify as Updated.
-        Func<string, bool>? skipPath = excludeAgentsQueues
-            ? AgentsRoleQueuePaths.ShouldSkipLocalPush
-            : null;
+        // MSC3: snapshot every mapped path (Agents queues included).
         var snap = SnapshotFs(
             mapping.LocalRootPath,
-            computeContentHashes: !skipSizeUpdates,
-            skipRelativePath: skipPath);
+            computeContentHashes: !skipSizeUpdates);
         var meta = _store.GetAll(mapping.Id);
-        if (excludeAgentsQueues)
-        {
-            // Pair snap+meta filters so skipped Agents paths do not classify as Removed.
-            meta = meta
-                .Where(m => !AgentsRoleQueuePaths.ShouldSkipLocalPush(m.RelativePath))
-                .ToList();
-        }
 
         var changes = _localClassifier.Classify(snap, meta);
         // Cloud can list the same display name twice (or multi-parent graphs); keep newest.
@@ -971,8 +955,9 @@ public sealed partial class SyncEngine
                 continue;
             if (!alreadyDeleted.Add(rm.Meta.RemoteId))
             {
-                _store.Delete(mapping.Id, rm.Meta.RelativePath);
-                dirty.Add(SyncPathUtil.Normalize(rm.Meta.RelativePath));
+                var alreadyPath = rm.Meta.RelativePath ?? "";
+                _store.Delete(mapping.Id, alreadyPath);
+                dirty.Add(SyncPathUtil.Normalize(alreadyPath));
                 continue;
             }
 
@@ -1005,20 +990,14 @@ public sealed partial class SyncEngine
                 await _api.DeleteEntityAsync(rm.Meta.RemoteId).ConfigureAwait(false);
             }
 
-            _store.Delete(mapping.Id, rm.Meta.RelativePath);
-            dirty.Add(SyncPathUtil.Normalize(rm.Meta.RelativePath));
+            var removedPath = rm.Meta.RelativePath ?? "";
+            _store.Delete(mapping.Id, removedPath);
+            dirty.Add(SyncPathUtil.Normalize(removedPath));
             applied++;
         }
 
         // SFC1: unset local paths after this pass (LocalOnly candidates for UAM1 honesty).
         var metaAfter = _store.GetAll(mapping.Id);
-        if (excludeAgentsQueues)
-        {
-            metaAfter = metaAfter
-                .Where(m => !AgentsRoleQueuePaths.ShouldSkipLocalPush(m.RelativePath))
-                .ToList();
-        }
-
         var remainingUnset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
             snap.Select(e => e.RelativePath),
             metaAfter.Select(m => m.RelativePath));
@@ -1888,7 +1867,7 @@ public sealed partial class SyncEngine
     /// Legacy per-directory recursive GetFiles was O(dirs×files) and starved Sync on large trees.
     /// When <paramref name="computeContentHashes"/> is false (reconcile local phase), skip SHA-256 —
     /// content convergence already ran in ApplyCompare; hashing ~675MB MyNotesFolder again starved LastSync.
-    /// <paramref name="skipRelativePath"/> omits matching paths (AutoPush Agents queue exclude).
+    /// <paramref name="skipRelativePath"/> omits matching paths when a caller still needs it.
     /// </summary>
     public static List<FsEntry> SnapshotFs(
         string rootPath,

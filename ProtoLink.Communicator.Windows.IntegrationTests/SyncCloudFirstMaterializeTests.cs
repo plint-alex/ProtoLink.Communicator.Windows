@@ -218,6 +218,13 @@ public class SyncCloudFirstMaterializeTests
                 }
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             }
+            if (OfflineAddEntitiesStub.IsAddEntitiesPath(path))
+            {
+                if (_failAddEntity)
+                    throw new HttpRequestException("simulated upload starvation");
+                var body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "";
+                return Task.FromResult(OfflineAddEntitiesStub.Respond(body));
+            }
             if (path.Contains("AddEntity", StringComparison.OrdinalIgnoreCase))
             {
                 if (_failAddEntity)

@@ -9,27 +9,29 @@ using Xunit;
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
 /// <summary>
-/// AutoPush under mapped MyNotesFolder must settle while Agents role queues churn
-/// (1.0.118: continuous Uploading… + LastSync missing for live map).
+/// MSC3: AutoPush under a mapped folder uploads Agents queue paths and still stamps LastSync.
 /// </summary>
 [Trait("Category", "Offline")]
 public class SyncAutopushAgentsChurnTests
 {
     [Fact]
-    public void ShouldSkipLocalPush_MatchesAgentsQueues_NotDocs()
+    public void ShouldSkipLocalPush_IsFalse_ForMappedAgentsPaths()
     {
-        Assert.True(AgentsRoleQueuePaths.ShouldSkipLocalPush(
+        Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush(
             "Protolink.ru/Agents/roles/frontend-developer/todo/P0-x/index.html"));
-        Assert.True(AgentsRoleQueuePaths.ShouldSkipLocalPush("Protolink.ru/Agents"));
-        Assert.True(AgentsRoleQueuePaths.ShouldSkipLocalPush(
+        Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush("Protolink.ru/Agents"));
+        Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush(
             "Protolink.ru/Agents/inbox/todo/ask/index.html"));
         Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush("notes/keep.txt"));
         Assert.False(AgentsRoleQueuePaths.ShouldSkipLocalPush(
             "Protolink.ru/Agents/docs/ops/index.html"));
+        Assert.True(AgentsRoleQueuePaths.IsForcePruneProtected(
+            "Protolink.ru/Agents/roles/frontend-developer/todo/P0-x/index.html"));
+        Assert.True(AgentsRoleQueuePaths.IsUnderAgentsTree("Protolink.ru/Agents"));
     }
 
     [Fact]
-    public async Task PushLocal_AgentsQueueChurn_DoesNotUpload_AndStampsLastSync()
+    public async Task PushLocal_AgentsQueueChurn_Uploads_AndStampsLastSync()
     {
         var root = Path.Combine(Path.GetTempPath(), "pl-agents-churn-" + Guid.NewGuid().ToString("N"));
         var metaDir = Path.Combine(Path.GetTempPath(), "pl-agents-churn-meta-" + Guid.NewGuid().ToString("N"));
@@ -85,26 +87,25 @@ public class SyncAutopushAgentsChurnTests
             LocalRootPath = root
         };
 
-        // Continuous Agents dirty between Autopush ticks.
-        for (var i = 0; i < 3; i++)
+        File.WriteAllText(agentsTask, "agents-v2");
+        var applied = await engine.PushLocalChangesAsync(new[] { mapping });
+        Assert.True(applied > 0, "MSC3 AutoPush must upload mapped Agents queue paths");
+        Assert.Contains(store.GetAll(mappingId), m =>
+            m.RelativePath.Replace('\\', '/').Contains("P0-churn-task", StringComparison.OrdinalIgnoreCase));
+
+        // Subsequent churn still stamps LastSync (budget class stays in the cancel test).
+        for (var i = 0; i < 2; i++)
         {
-            File.WriteAllText(agentsTask, "agents-v" + (i + 2));
-            var applied = await engine.PushLocalChangesAsync(new[] { mapping });
-            Assert.Equal(0, applied);
-            Assert.DoesNotContain(creates, n => n.Contains("P0-churn-task", StringComparison.OrdinalIgnoreCase)
-                || n.Contains("index.html", StringComparison.OrdinalIgnoreCase));
+            File.WriteAllText(agentsTask, "agents-v" + (i + 3));
+            await engine.PushLocalChangesAsync(new[] { mapping });
         }
 
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(metaDir, "cloud-sync-metadata.json")));
         Assert.True(doc.RootElement.GetProperty("LastSync").TryGetProperty(mappingId, out _));
 
-        // Snapshot with skip must omit Agents queue files (hash budget).
-        var snap = SyncEngine.SnapshotFs(
-            root,
-            computeContentHashes: true,
-            skipRelativePath: AgentsRoleQueuePaths.ShouldSkipLocalPush);
+        var snap = SyncEngine.SnapshotFs(root, computeContentHashes: true);
         Assert.Contains(snap, e => !e.IsFolder && e.RelativePath.Replace('\\', '/') == "notes/keep.txt");
-        Assert.DoesNotContain(snap, e => e.RelativePath.Contains("P0-churn-task", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(snap, e => e.RelativePath.Contains("P0-churn-task", StringComparison.OrdinalIgnoreCase));
 
         try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
         try { Directory.Delete(metaDir, recursive: true); } catch { /* ignore */ }
@@ -174,6 +175,37 @@ public class SyncAutopushAgentsChurnTests
             CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? "";
+            if (path.Contains("AddEntities", StringComparison.OrdinalIgnoreCase))
+            {
+                var body = request.Content == null
+                    ? ""
+                    : await request.Content.ReadAsStringAsync(cancellationToken);
+                _names.Add(body);
+                var ids = new List<string>();
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+                if (doc.RootElement.TryGetProperty("items", out var items)
+                    && items.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in items.EnumerateArray())
+                    {
+                        if (item.TryGetProperty("tempId", out var t) && t.TryGetGuid(out var g))
+                            ids.Add(g.ToString());
+                        else
+                            ids.Add(Guid.NewGuid().ToString());
+                    }
+                }
+
+                if (ids.Count == 0)
+                    ids.Add(Guid.NewGuid().ToString());
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"ids\":[" + string.Join(",", ids.Select(id => $"\"{id}\"")) + "]}",
+                        Encoding.UTF8,
+                        "application/json")
+                };
+            }
+
             if (path.Contains("AddEntity", StringComparison.OrdinalIgnoreCase)
                 || path.Contains("addValue", StringComparison.OrdinalIgnoreCase)
                 || path.Contains("AddValue", StringComparison.OrdinalIgnoreCase))
@@ -194,6 +226,14 @@ public class SyncAutopushAgentsChurnTests
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (path.Contains("GetEntities", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("[]", Encoding.UTF8, "application/json")
                 };
             }
 

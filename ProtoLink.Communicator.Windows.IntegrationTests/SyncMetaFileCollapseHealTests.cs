@@ -111,7 +111,7 @@ public class SyncMetaFileCollapseHealTests
     }
 
     [Fact]
-    public async Task Reconcile_NearEmptyFileMeta_HealsBootstrap_AndStampsLastSync_WithoutAgentsUpload()
+    public async Task Reconcile_NearEmptyFileMeta_HealsBootstrap_AndStampsLastSync_WithAgentsUpload()
     {
         var root = Path.Combine(Path.GetTempPath(), "pl-meta-collapse-rec-" + Guid.NewGuid().ToString("N"));
         var metaDir = Path.Combine(Path.GetTempPath(), "pl-meta-collapse-rec-meta-" + Guid.NewGuid().ToString("N"));
@@ -119,7 +119,7 @@ public class SyncMetaFileCollapseHealTests
         Directory.CreateDirectory(metaDir);
         Directory.CreateDirectory(Path.Combine(root, "films"));
 
-        // Local Agents churn that must not block Sync settle (ApplyLocal exclude).
+        // Local Agents churn is ordinary mapped content (MSC3) and must still settle LastSync.
         var agentsTodo = Path.Combine(
             root, "Protolink.ru", "Agents", "roles", "frontend-developer", "todo");
         for (var i = 0; i < 24; i++)
@@ -213,8 +213,10 @@ public class SyncMetaFileCollapseHealTests
         Assert.True(
             doc.RootElement.GetProperty("LastSync").TryGetProperty(mappingId, out _),
             "Reconcile must stamp LastSync (leave Syncing…) after near-empty heal");
-        Assert.DoesNotContain(creates, n => n.Contains("P0-churn-", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(creates, n => n.Contains("Agents", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(creates, n => n.Contains("P0-churn-", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("Agents", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(store.GetAll(mappingId), m =>
+            m.RelativePath.Replace('\\', '/').Contains("P0-churn-", StringComparison.OrdinalIgnoreCase));
 
         try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
         try { Directory.Delete(metaDir, recursive: true); } catch { /* ignore */ }
@@ -481,6 +483,12 @@ public class SyncMetaFileCollapseHealTests
                     });
                 }
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+            if (OfflineAddEntitiesStub.IsAddEntitiesPath(path))
+            {
+                var body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "";
+                _creates.Add(body);
+                return Task.FromResult(OfflineAddEntitiesStub.Respond(body));
             }
             if (path.Contains("AddEntity", StringComparison.OrdinalIgnoreCase)
                 || path.Contains("AddValue", StringComparison.OrdinalIgnoreCase)
