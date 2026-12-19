@@ -46,6 +46,8 @@ public class CloudFolderSynchronizer
                 CloudFolderId = cloudFolderId,
                 LocalRootPath = Path.GetFullPath(localPath)
             };
+            // AT-MHC: hide prune must not wait for leftover upload / sibling walk.
+            await _engine.PruneHiddenMappedCloudFilesAsync(new[] { mapping }, cancellationToken);
             // MSC3: leftover mapped files must upload before Walk/Compare can hold the
             // exclusive lane (live PLRU LastSync froze while AutoPush never ran).
             try
@@ -103,6 +105,8 @@ public class CloudFolderSynchronizer
                     CloudFolderName = m.CloudFolderName ?? ""
                 })
                 .ToList();
+            // AT-MHC: prune hidden mapped CloudFiles before leftover Protolink.ru Push.
+            await _engine.PruneHiddenMappedCloudFilesAsync(list, cancellationToken);
             // MSC3: upload unset leftover (Agents churn) before the unlimited Walk batch.
             try
             {

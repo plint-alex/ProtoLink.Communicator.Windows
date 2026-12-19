@@ -176,6 +176,38 @@ public class SyncMappedHideLocalConvergeTests
     }
 
     [Fact]
+    public async Task PruneHiddenById_DoesNotWaitForWalkOrSiblingPush()
+    {
+        var fx = HideFixture.Create(writeHiddenLocal: true, writeMissingSiblingLocal: false);
+        try
+        {
+            await fx.Engine.PruneHiddenMappedCloudFilesAsync(new[] { fx.Mapping });
+
+            Assert.False(File.Exists(fx.HiddenFullPath), "AT-MHC-1: by-id hide prune must not wait for walk or leftover Push");
+            Assert.DoesNotContain(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.HiddenFileId);
+            Assert.True(File.Exists(fx.KeepFullPath), "Cloud-visible sibling file must stay local");
+            Assert.True(Directory.Exists(fx.ParentFullPath), "Cloud-visible parent folder must stay local");
+            Assert.Contains(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.ParentFolderId && m.IsFolder);
+        }
+        finally
+        {
+            fx.Dispose();
+        }
+    }
+
+    [Fact]
+    public void MappedFullSync_PrunesHiddenBeforeLeftoverSiblingPush()
+    {
+        var root = RepoRoot();
+        var sync = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "Services", "Cloud", "CloudFolderSynchronizer.cs"));
+        var pruneAt = sync.IndexOf("PruneHiddenMappedCloudFilesAsync", StringComparison.Ordinal);
+        var pushAt = sync.IndexOf("PushLocalChangesAsync(list", StringComparison.Ordinal);
+        Assert.True(pruneAt >= 0, "SynchronizeAll must prune hidden mapped CloudFiles");
+        Assert.True(pushAt >= 0, "SynchronizeAll must leftover-Push mappings");
+        Assert.True(pruneAt < pushAt, "AT-MHC: hide prune must run before leftover sibling Push");
+    }
+
+    [Fact]
     public async Task Reconcile_HidePrune_DoesNotWaitForSiblingMappingWalk()
     {
         var fx = HideFixture.Create(writeHiddenLocal: true, writeMissingSiblingLocal: false);

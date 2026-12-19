@@ -25,25 +25,58 @@ internal static class SyncMappedHidePrune
         var omitted = store.GetAll(mapping.Id)
             .Where(m => m.RemoteId != Guid.Empty && !listed.Contains(m.RemoteId))
             .ToList();
-        if (omitted.Count == 0) return;
+        await PruneUnconfirmedAsync(
+            store, api, mapping, omitted, toFull, "PruneHiddenAfterWalk.VisibleConfirm", ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// AT-MHC: GetEntities-by-id omit is hide proof. Run before leftover sibling Push so
+    /// User_Test_1 leftovers do not wait for Protolink.ru upload/walk.
+    /// </summary>
+    public static async Task PruneHiddenMappedByIdAsync(
+        JsonSyncMetadataStore store,
+        CloudApiService api,
+        SyncMappingInfo mapping,
+        Func<string, string, string> toFull,
+        CancellationToken ct)
+    {
+        var bound = store.GetAll(mapping.Id)
+            .Where(m => m.RemoteId != Guid.Empty)
+            .ToList();
+        await PruneUnconfirmedAsync(
+            store, api, mapping, bound, toFull, "PruneHiddenById.VisibleConfirm", ct)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task PruneUnconfirmedAsync(
+        JsonSyncMetadataStore store,
+        CloudApiService api,
+        SyncMappingInfo mapping,
+        List<SyncItemMeta> candidates,
+        Func<string, string, string> toFull,
+        string confirmPhase,
+        CancellationToken ct)
+    {
+        if (candidates.Count == 0) return;
 
         HashSet<Guid> stillVisible;
         try
         {
             stillVisible = await SyncMappedVisibleConfirm.LoadVisibleIdsAsync(
-                api, omitted.Select(m => m.RemoteId), ct).ConfigureAwait(false);
+                api, candidates.Select(m => m.RemoteId), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             SyncRemoteDownload.LogMaterializeFailed(
-                "PruneHiddenAfterWalk.VisibleConfirm",
+                confirmPhase,
                 mapping.LocalRootPath,
                 mapping.CloudFolderId.ToString("D"),
                 ex.Message);
             return;
         }
 
-        foreach (var meta in omitted)
+        foreach (var meta in candidates)
         {
             ct.ThrowIfCancellationRequested();
             if (stillVisible.Contains(meta.RemoteId)) continue;

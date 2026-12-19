@@ -24,6 +24,23 @@ public sealed partial class SyncEngine
         CancellationToken ct = default) =>
         _store.RunInBatchAsync(() => ReconcileAllCoreAsync(mappings, ct));
 
+    /// <summary>
+    /// AT-MHC: prune hidden mapped CloudFiles by GetEntities-by-id before leftover sibling Push.
+    /// AutoPush LastSync is not hide-prune proof; this pass does not stamp LastSync.
+    /// </summary>
+    public async Task PruneHiddenMappedCloudFilesAsync(
+        IReadOnlyList<SyncMappingInfo> mappings,
+        CancellationToken ct = default)
+    {
+        foreach (var mapping in mappings)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Directory.Exists(mapping.LocalRootPath)) continue;
+            await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
+                _store, _api, mapping, ToFull, ct).ConfigureAwait(false);
+        }
+    }
+
     private async Task ReconcileAllCoreAsync(
         IReadOnlyList<SyncMappingInfo> mappings,
         CancellationToken ct)
@@ -42,10 +59,11 @@ public sealed partial class SyncEngine
 
         var remoteLocated = new List<RemoteLocated>();
         // Walk all mappings first so ApplyRemote can see cross-mapping renames.
-        // AT-MHC: prune hidden omitted CloudFiles after each mapping walk so a sibling
-        // Protolink.ru walk cannot delay User_Test_1 leftover local files.
+        // AT-MHC: by-id hide prune first, then listing-omit prune after each mapping walk.
         foreach (var mapping in mappings)
         {
+            await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
+                _store, _api, mapping, ToFull, ct);
             await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
             await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
                 _store, _api, mapping, remoteLocated, ToFull, ct);
