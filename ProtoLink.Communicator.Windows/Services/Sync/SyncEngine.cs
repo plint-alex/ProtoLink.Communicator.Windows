@@ -281,7 +281,19 @@ public sealed partial class SyncEngine
             var remoteBytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
             if (remoteBytes == null)
             {
-                SyncRemoteDownload.LogFailed("ApplyComparePhase", path, meta.RemoteId);
+                // Listed CloudFile with no blob (live MSC3 leftover: AddEntity without AddFile).
+                // Local bytes are the source of truth — upload, bind hash, keep LastSync honest.
+                if (await TryUploadLocalBytesAsync(meta.RemoteId, full, SyncPathUtil.NameOf(meta.RelativePath), ct))
+                {
+                    meta.SizeBytes = localSize.Value;
+                    meta.ContentHash = localHash;
+                    meta.RemoteUpdateTime = DateTime.UtcNow;
+                    meta.SyncPhase = CloudItemSyncStatus.PhaseSynced;
+                    _store.Upsert(meta);
+                    dirty.Add(path);
+                }
+                else
+                    SyncRemoteDownload.LogFailed("ApplyComparePhase", path, meta.RemoteId);
                 continue;
             }
 
@@ -688,12 +700,38 @@ public sealed partial class SyncEngine
                             continue;
                         }
                         // Adopt existing remote id: converge by content hash (never upload solely because size is unknown).
-                        // null = failed/not-found → soft-fail this item; Length==0 is legitimate empty content.
+                        // null = failed/not-found. Live MSC3 leftover CloudFiles list without a blob
+                        // (getFile 404) — upload local bytes and bind RemoteId so AutoPush can settle.
                         var remoteBytes = await DownloadBytesOrNullAsync(existingRemote.Entry.Id, ct);
                         if (remoteBytes == null)
                         {
-                            SyncRemoteDownload.LogFailed(
-                                "ApplyLocalPhase.Added", path, existingRemote.Entry.Id);
+                            var uploaded = await TryUploadLocalBytesAsync(
+                                existingRemote.Entry.Id, full, name, ct);
+                            if (!uploaded)
+                            {
+                                SyncRemoteDownload.LogFailed(
+                                    "ApplyLocalPhase.Added", path, existingRemote.Entry.Id);
+                                continue;
+                            }
+                            var missingBlobHash = ContentHashUtil.TrySha256HexFile(full);
+                            if (missingBlobHash == null)
+                            {
+                                SyncMissingLocalPath.Log("ApplyLocalPhase.Added", path, full);
+                                continue;
+                            }
+                            _store.Upsert(new SyncItemMeta
+                            {
+                                MappingId = mapping.Id,
+                                RemoteId = existingRemote.Entry.Id,
+                                ParentRemoteId = existingRemote.Entry.ParentId,
+                                RelativePath = path,
+                                IsFolder = false,
+                                SizeBytes = len,
+                                ContentHash = missingBlobHash,
+                                RemoteUpdateTime = DateTime.UtcNow
+                            });
+                            applied++;
+                            dirty.Add(path);
                             continue;
                         }
                         var localHash = ContentHashUtil.TrySha256HexFile(full);
@@ -1345,6 +1383,20 @@ public sealed partial class SyncEngine
                 var hashed = ContentHashUtil.TrySha256HexFile(full);
                 if (hashed != null)
                 {
+                    // Walk bind writes Transferring before getFile. Local leftover files whose
+                    // CloudFile has no blob must AddFile here or Compare skip-hash leaves Cloud empty.
+                    var remoteBytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+                    if (remoteBytes == null)
+                    {
+                        var uploaded = await TryUploadLocalBytesAsync(
+                            meta.RemoteId, full, SyncPathUtil.NameOf(meta.RelativePath), ct);
+                        if (!uploaded)
+                        {
+                            meta.SyncPhase = CloudItemSyncStatus.PhaseFailed;
+                            _store.Upsert(meta);
+                            continue;
+                        }
+                    }
                     meta.SizeBytes = new FileInfo(full).Length;
                     meta.ContentHash = hashed;
                     meta.SyncPhase = CloudItemSyncStatus.PhaseSynced;
@@ -2087,6 +2139,40 @@ public sealed partial class SyncEngine
             result.Add(new FsEntry { RelativePath = rel, IsFolder = true, SizeBytes = size });
 
         return result;
+    }
+
+    /// <summary>
+    /// Upload local file bytes onto an existing CloudFile id. Used when listing proves the
+    /// entity exists but getFile is 404 (no blob) and the mapped local file is present.
+    /// </summary>
+    private async Task<bool> TryUploadLocalBytesAsync(
+        Guid remoteId,
+        string full,
+        string name,
+        CancellationToken ct)
+    {
+        if (CloudTransferAbortGate.IsAborted(remoteId))
+            return false;
+        if (!File.Exists(full))
+        {
+            SyncMissingLocalPath.Log("TryUploadLocalBytes", name, full);
+            return false;
+        }
+        try
+        {
+            using var lease = CloudTransferAbortGate.BeginItem(remoteId, ct);
+            await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(full, lease.Token);
+            await _api.AddFileAsync(
+                remoteId, name, content, MimeTypes.GetMimeType(name),
+                progress: null, cancellationToken: lease.Token);
+            return !CloudTransferAbortGate.IsAborted(remoteId);
+        }
+        catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
+                                  || ex is IOException or UnauthorizedAccessException)
+        {
+            SyncMissingLocalPath.Log("TryUploadLocalBytes", name, full, ex);
+            return false;
+        }
     }
 
     private static string ToFull(string root, string relative) =>
