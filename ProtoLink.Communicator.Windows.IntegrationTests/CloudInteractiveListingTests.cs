@@ -1240,4 +1240,46 @@ public class CloudInteractiveListingTests
             CloudInteractiveListing.ResolveFolderTreeChrome(
                 CloudInteractiveListing.CloudPresenceKind.LocalOnly, underSyncMap: false));
     }
+
+    [Fact]
+    public void FillMissingCloudInventoryRows_Ftd2_EmptyLiveListingKeepsCacheCloudGuids()
+    {
+        var cache = new[]
+        {
+            (Id: Guid.Parse("ba38ca2c-47e4-477a-9b94-21a6edf5e768"), Name: "at_fic1_leaf_files_only_test", IsFolder: true),
+            (Id: Guid.Parse("f2ec9b84-a044-4e31-86e8-f0d7141ba9cd"), Name: "child_user_test_1", IsFolder: true)
+        };
+
+        var filled = CloudInteractiveListing.FillMissingCloudInventoryRows(
+            Array.Empty<(Guid Id, string Name, bool IsFolder)>(),
+            cache,
+            r => r.Name,
+            r => r.IsFolder);
+
+        Assert.Equal(2, filled.Count);
+        Assert.Contains(filled, r => r.Name == "at_fic1_leaf_files_only_test");
+        Assert.DoesNotContain(filled, r => CloudInteractiveListing.IsProvisionalLocalId(r.Id));
+    }
+
+    [Fact]
+    public void FillMissingCloudInventoryRows_Ftd2_DoesNotDuplicateLiveLeaf()
+    {
+        var liveId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var live = new[] { (Id: liveId, Name: "roles", IsFolder: true) };
+        var cache = new[]
+        {
+            (Id: Guid.Parse("bbbbbbbb-cccc-dddd-eeee-ffffffffffff"), Name: "roles", IsFolder: true),
+            (Id: Guid.Parse("cccccccc-dddd-eeee-ffff-000000000000"), Name: "docs", IsFolder: true)
+        };
+
+        var filled = CloudInteractiveListing.FillMissingCloudInventoryRows(
+            live,
+            cache,
+            r => r.Name,
+            r => r.IsFolder);
+
+        Assert.Equal(2, filled.Count);
+        Assert.Equal(liveId, filled.Single(r => r.Name == "roles").Id);
+        Assert.Contains(filled, r => r.Name == "docs");
+    }
 }

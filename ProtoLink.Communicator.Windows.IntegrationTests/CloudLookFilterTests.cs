@@ -174,4 +174,23 @@ public class CloudLookFilterTests
             i => CloudLookFilter.ResolveMappedLookPresence(i.Listing, i.Tree, i.CloudId));
         Assert.Equal(2, local.Count);
     }
+
+    [Fact]
+    public void CloudLook_FilledCacheCloudGuid_KeepsMappedKidsAfterLocalOnlyStamp()
+    {
+        var cacheId = Guid.Parse("ba38ca2c-47e4-477a-9b94-21a6edf5e768");
+        var filled = CloudInteractiveListing.FillMissingCloudInventoryRows(
+            Array.Empty<(Guid Id, string Name, bool IsFolder)>(),
+            new[] { (Id: cacheId, Name: "at_fic1_leaf_files_only_test", IsFolder: true) },
+            r => r.Name,
+            r => r.IsFolder);
+        Assert.Single(filled);
+
+        var presence = CloudLookFilter.ResolveMappedLookPresence(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            cloudInventoryId: !CloudInteractiveListing.IsProvisionalLocalId(filled[0].Id));
+        Assert.True(CloudLookFilter.IsVisible(presence, FolderLookMode.Cloud));
+        Assert.False(CloudInteractiveListing.IsProvisionalLocalId(filled[0].Id));
+    }
 }

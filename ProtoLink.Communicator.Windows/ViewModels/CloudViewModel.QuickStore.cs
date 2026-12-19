@@ -81,6 +81,25 @@ public partial class CloudViewModel
         var cloudInventoryId = item.Id != Guid.Empty
             && !CloudInteractiveListing.IsProvisionalLocalId(item.Id)
             && !QuickStoreLocalRoot.IsLocalBrowseId(item.Id);
+        if ((!cloudInventoryId || treePresence is null)
+            && ListedFolderId is { } listed
+            && _folderTreeChildren.TryGetValue(listed, out var kids)
+            && kids != null)
+        {
+            var match = kids.FirstOrDefault(k =>
+                string.Equals(k.Name, item.Name, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                if (treePresence is null && _folderTreePresence.TryGetValue(match.Id, out var byLeaf))
+                    treePresence = byLeaf;
+                if (!cloudInventoryId
+                    && match.Id != Guid.Empty
+                    && !CloudInteractiveListing.IsProvisionalLocalId(match.Id)
+                    && !QuickStoreLocalRoot.IsLocalBrowseId(match.Id))
+                    cloudInventoryId = true;
+            }
+        }
+
         return CloudLookFilter.ResolveMappedLookPresence(
             item.Presence,
             treePresence,

@@ -1757,6 +1757,33 @@ public partial class CloudViewModel : ViewModelBase
         return true;
     }
 
+    /// <summary>
+    /// FTD2: recover Cloud Guids from listing-cache + Soft Ready when the live listing is
+    /// empty or disk-only so Cloud look contents agree with the Folders tree.
+    /// </summary>
+    private List<CloudItemViewModel> FillMappedCloudInventoryRows(
+        Guid folderId,
+        List<CloudItemViewModel> cloudRows)
+    {
+        cloudRows ??= new List<CloudItemViewModel>();
+        cloudRows = CloudInteractiveListing.FillMissingCloudInventoryRows(
+            cloudRows,
+            BuildListingCacheItems(folderId),
+            r => r.Name,
+            r => r.IsFolder);
+        var soft = TryBuildSoftReadyItems(folderId);
+        if (soft is { Count: > 0 })
+        {
+            cloudRows = CloudInteractiveListing.FillMissingCloudInventoryRows(
+                cloudRows,
+                soft,
+                r => r.Name,
+                r => r.IsFolder);
+        }
+
+        return cloudRows;
+    }
+
     private List<CloudItemViewModel> BuildListingCacheItems(Guid folderId)
     {
         var cached = _listingDiskCache.TryLoad(folderId);
@@ -1885,6 +1912,7 @@ public partial class CloudViewModel : ViewModelBase
         }
 
         var localKids = CloudInteractiveListing.TryListLocalChildren(localDirectory);
+        cloudRows = FillMappedCloudInventoryRows(folderId, cloudRows);
         if (localKids.Count == 0 && cloudRows.Count == 0)
             return cloudRows;
 

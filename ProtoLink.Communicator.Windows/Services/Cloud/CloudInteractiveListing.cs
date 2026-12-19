@@ -1188,4 +1188,42 @@ public static class CloudInteractiveListing
             .Take(maxRows)
             .ToList();
     }
+
+    /// <summary>
+    /// FTD2: mapped listing must keep Cloud inventory Guids when Api/Soft Ready is empty
+    /// or disk-first. Append inventory rows whose leaf is missing so CML1 union stamps Both
+    /// and Cloud look does not hide LocalOnly provisional twins.
+    /// </summary>
+    public static List<T> FillMissingCloudInventoryRows<T>(
+        IReadOnlyList<T>? current,
+        IEnumerable<T>? inventory,
+        Func<T, string> nameOf,
+        Func<T, bool> isFolderOf)
+    {
+        ArgumentNullException.ThrowIfNull(nameOf);
+        ArgumentNullException.ThrowIfNull(isFolderOf);
+
+        var merged = current == null ? new List<T>() : current.ToList();
+        if (inventory == null)
+            return merged;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in merged)
+        {
+            var leaf = (nameOf(row) ?? "").Trim();
+            if (leaf.Length == 0) continue;
+            seen.Add((isFolderOf(row) ? "d:" : "f:") + leaf);
+        }
+
+        foreach (var row in inventory)
+        {
+            var leaf = (nameOf(row) ?? "").Trim();
+            if (leaf.Length == 0) continue;
+            var key = (isFolderOf(row) ? "d:" : "f:") + leaf;
+            if (!seen.Add(key)) continue;
+            merged.Add(row);
+        }
+
+        return merged;
+    }
 }
