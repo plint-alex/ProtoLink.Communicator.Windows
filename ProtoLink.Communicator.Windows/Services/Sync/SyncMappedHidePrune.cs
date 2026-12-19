@@ -7,6 +7,7 @@ namespace ProtoLink.Communicator.Windows.Services.Sync;
 /// AT-MHC: after a mapping walk, parent listing omit + GetEntities-by-id omit means the CloudFile is hidden.
 /// Prune that local mirror without waiting for sibling mapping walks (Protolink.ru can take minutes).
 /// Listing-miss kids that GetEntities-by-id still returns stay for later rematerialize.
+/// Mapping-root listing still-visible kids stay even if by-id omits them.
 /// </summary>
 internal static class SyncMappedHidePrune
 {
@@ -39,6 +40,7 @@ internal static class SyncMappedHidePrune
     /// <summary>
     /// AT-MHC: GetEntities-by-id omit is hide proof. Run before leftover sibling Push so
     /// User_Test_1 leftovers do not wait for Protolink.ru upload/walk.
+    /// Parent listing still-visible kids stay even if by-id omits them (live UT1 over-wipe).
     /// </summary>
     public static async Task PruneHiddenMappedByIdAsync(
         JsonSyncMetadataStore store,
@@ -50,8 +52,28 @@ internal static class SyncMappedHidePrune
         var bound = store.GetAll(mapping.Id)
             .Where(m => m.RemoteId != Guid.Empty)
             .ToList();
+        HashSet<Guid> listedAtRoot;
+        try
+        {
+            var kids = await api.GetEntitiesAsync(new[] { mapping.CloudFolderId }, includeValues: false)
+                .ConfigureAwait(false);
+            listedAtRoot = kids.Select(k => k.Id).ToHashSet();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SyncRemoteDownload.LogMaterializeFailed(
+                "PruneHiddenById.ParentListing",
+                mapping.LocalRootPath,
+                mapping.CloudFolderId.ToString("D"),
+                ex.Message);
+            listedAtRoot = new HashSet<Guid>();
+        }
+
+        var candidates = bound
+            .Where(m => !listedAtRoot.Contains(m.RemoteId))
+            .ToList();
         await PruneUnconfirmedAsync(
-            store, api, mapping, bound, toFull, "PruneHiddenById.VisibleConfirm", ct)
+            store, api, mapping, candidates, toFull, "PruneHiddenById.VisibleConfirm", ct)
             .ConfigureAwait(false);
     }
 

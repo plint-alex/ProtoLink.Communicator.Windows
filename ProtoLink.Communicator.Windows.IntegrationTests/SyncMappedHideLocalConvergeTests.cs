@@ -177,6 +177,53 @@ public class SyncMappedHideLocalConvergeTests
     }
 
     [Fact]
+    public async Task Reconcile_CollapsedMetaAfterVisibleWipe_RematerializesCloudKids()
+    {
+        var fx = HideFixture.Create(writeHiddenLocal: false, writeMissingSiblingLocal: false);
+        try
+        {
+            Directory.Delete(fx.ParentFullPath, recursive: true);
+            File.Delete(fx.KeepFullPath);
+            fx.Store.Delete(fx.Mapping.Id, "at_fic1_leaf_files_only_test");
+            fx.Store.Delete(fx.Mapping.Id, "keep.txt");
+            Assert.Single(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.StayFolderId);
+
+            await fx.Engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.True(Directory.Exists(fx.ParentFullPath), "ordinary Sync rematerializes Cloud-visible folder after meta collapse");
+            Assert.True(File.Exists(fx.KeepFullPath), "ordinary Sync rematerializes Cloud-visible file after meta collapse");
+            Assert.True(Directory.Exists(fx.StayFullPath), "surviving sibling folder stays");
+            Assert.Equal(0, fx.Handler.DeleteEntityCalls);
+        }
+        finally
+        {
+            fx.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task AutoPush_ByIdOmitsCloudVisibleFolder_DoesNotPruneListedSibling()
+    {
+        var fx = HideFixture.Create(writeHiddenLocal: true, writeMissingSiblingLocal: false);
+        try
+        {
+            fx.Handler.ByIdOmitIds.Add(fx.ParentFolderId);
+            fx.Handler.ByIdOmitIds.Add(fx.KeepFileId);
+            await fx.Engine.PushLocalChangesAsync(new[] { fx.Mapping });
+
+            Assert.True(Directory.Exists(fx.ParentFullPath), "parent listing still shows Cloud-visible folder");
+            Assert.True(File.Exists(fx.KeepFullPath), "parent listing still shows Cloud-visible file");
+            Assert.True(Directory.Exists(fx.StayFullPath));
+            Assert.False(File.Exists(fx.HiddenFullPath), "hidden CloudFile omitted from listing still prunes");
+            Assert.Contains(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.ParentFolderId && m.IsFolder);
+        }
+        finally
+        {
+            fx.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task PruneHiddenById_DoesNotWaitForWalkOrSiblingPush()
     {
         var fx = HideFixture.Create(writeHiddenLocal: true, writeMissingSiblingLocal: false);
@@ -320,9 +367,12 @@ public class SyncMappedHideLocalConvergeTests
         public required HttpClient Http { get; init; }
         public required Guid ParentFolderId { get; init; }
         public required Guid HiddenFileId { get; init; }
+        public required Guid StayFolderId { get; init; }
+        public required Guid KeepFileId { get; init; }
         public string ParentFullPath => Path.Combine(Root, "at_fic1_leaf_files_only_test");
         public string HiddenFullPath => Path.Combine(ParentFullPath, "readme_test.txt");
         public string KeepFullPath => Path.Combine(Root, "keep.txt");
+        public string StayFullPath => Path.Combine(Root, "child_user_test_1");
 
         public static HideFixture Create(bool writeHiddenLocal, bool writeMissingSiblingLocal)
         {
@@ -331,6 +381,7 @@ public class SyncMappedHideLocalConvergeTests
             Directory.CreateDirectory(root);
             Directory.CreateDirectory(metaDir);
             Directory.CreateDirectory(Path.Combine(root, "at_fic1_leaf_files_only_test"));
+            Directory.CreateDirectory(Path.Combine(root, "child_user_test_1"));
             File.WriteAllText(Path.Combine(root, "keep.txt"), "keep");
             if (writeHiddenLocal)
                 File.WriteAllText(Path.Combine(root, "at_fic1_leaf_files_only_test", "readme_test.txt"), "fic1-hidden-body");
@@ -342,6 +393,7 @@ public class SyncMappedHideLocalConvergeTests
             var parentFolderId = Guid.NewGuid();
             var hiddenFileId = Guid.NewGuid();
             var keepFileId = Guid.NewGuid();
+            var stayFolderId = Guid.NewGuid();
             var store = new JsonSyncMetadataStore(metaDir);
             store.Upsert(new SyncItemMeta
             {
@@ -376,8 +428,19 @@ public class SyncMappedHideLocalConvergeTests
                 ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("keep")),
                 RemoteUpdateTime = DateTime.UtcNow.AddHours(-1)
             });
+            store.Upsert(new SyncItemMeta
+            {
+                MappingId = mappingId,
+                RemoteId = stayFolderId,
+                ParentRemoteId = cloudFolderId,
+                RelativePath = "child_user_test_1",
+                IsFolder = true,
+                SizeBytes = 0,
+                RemoteUpdateTime = DateTime.UtcNow.AddHours(-1),
+                SyncPhase = CloudItemSyncStatus.PhaseSynced
+            });
 
-            var handler = new HideHttpHandler(cloudFolderId, parentFolderId, keepFileId)
+            var handler = new HideHttpHandler(cloudFolderId, parentFolderId, keepFileId, stayFolderId)
             {
                 HiddenFileId = hiddenFileId
             };
@@ -397,7 +460,9 @@ public class SyncMappedHideLocalConvergeTests
                 Handler = handler,
                 Http = http,
                 ParentFolderId = parentFolderId,
-                HiddenFileId = hiddenFileId
+                HiddenFileId = hiddenFileId,
+                StayFolderId = stayFolderId,
+                KeepFileId = keepFileId
             };
         }
 
@@ -415,23 +480,26 @@ public class SyncMappedHideLocalConvergeTests
         private readonly Guid _rootFolderId;
         private readonly Guid _parentFolderId;
         private readonly Guid _keepFileId;
+        private readonly Guid _stayFolderId;
 
         public int AddEntityCalls { get; private set; }
         public int AddEntitiesCalls { get; private set; }
         public int DeleteEntityCalls { get; private set; }
         public bool EmptyRootListing { get; set; }
         public bool ReturnHiddenRowsOnById { get; set; }
+        public HashSet<Guid> ByIdOmitIds { get; } = new();
         public Guid HiddenFileId { get; set; }
         public Guid? SiblingRootFolderId { get; set; }
         public Guid? SiblingFileId { get; set; }
         public Action? OnSiblingWalk { get; set; }
         public bool SiblingWalkSeen { get; private set; }
 
-        public HideHttpHandler(Guid rootFolderId, Guid parentFolderId, Guid keepFileId)
+        public HideHttpHandler(Guid rootFolderId, Guid parentFolderId, Guid keepFileId, Guid stayFolderId)
         {
             _rootFolderId = rootFolderId;
             _parentFolderId = parentFolderId;
             _keepFileId = keepFileId;
+            _stayFolderId = stayFolderId;
         }
 
         protected override Task<HttpResponseMessage> SendAsync(
@@ -506,10 +574,14 @@ public class SyncMappedHideLocalConvergeTests
                 foreach (var idEl in ids.EnumerateArray())
                 {
                     var id = idEl.GetGuid();
+                    if (ByIdOmitIds.Contains(id))
+                        continue;
                     if (id == _parentFolderId)
                         list.Add(EntityJson(_parentFolderId, CloudEntityCodes.CloudFolder, "at_fic1_leaf_files_only_test"));
                     else if (id == _keepFileId)
                         list.Add(EntityJson(_keepFileId, CloudEntityCodes.CloudFile, "keep.txt"));
+                    else if (id == _stayFolderId)
+                        list.Add(EntityJson(_stayFolderId, CloudEntityCodes.CloudFolder, "child_user_test_1"));
                     else if (id == _rootFolderId)
                         list.Add(EntityJson(_rootFolderId, CloudEntityCodes.CloudFolder, "User_Test_1"));
                     else if (SiblingRootFolderId is Guid sibling && id == sibling)
@@ -524,6 +596,7 @@ public class SyncMappedHideLocalConvergeTests
             {
                 list.Add(EntityJson(_parentFolderId, CloudEntityCodes.CloudFolder, "at_fic1_leaf_files_only_test"));
                 list.Add(EntityJson(_keepFileId, CloudEntityCodes.CloudFile, "keep.txt"));
+                list.Add(EntityJson(_stayFolderId, CloudEntityCodes.CloudFolder, "child_user_test_1"));
             }
             else if (SiblingRootFolderId is Guid sibling && parentId == sibling)
             {
