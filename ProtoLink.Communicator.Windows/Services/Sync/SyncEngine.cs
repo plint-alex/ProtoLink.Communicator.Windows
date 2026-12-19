@@ -603,7 +603,7 @@ public sealed partial class SyncEngine
         var pendingCreatesByPath = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var pendingCreateIds = new HashSet<Guid>();
 
-        foreach (var a in changes.OfType<LocalChange.Added>().OrderBy(x => x.Entry.RelativePath.Count(c => c == '/')))
+        foreach (var a in OrderLocalAddsForSettle(changes.OfType<LocalChange.Added>()))
         {
             ct.ThrowIfCancellationRequested();
             var path = SyncPathUtil.Normalize(a.Entry.RelativePath);
@@ -1633,6 +1633,43 @@ public sealed partial class SyncEngine
         return _store.GetAll(mapping.Id)
             .FirstOrDefault(i => SyncPathUtil.Normalize(i.RelativePath) == SyncPathUtil.Normalize(parentPath))
             ?.RemoteId;
+    }
+
+    /// <summary>
+    /// Nested leftovers under already-bound task folders upload before new queue-task
+    /// shells so AutoPush 60s cannot starve evidence after the folder and index.html bind.
+    /// Children of a task folder created in the same pass stay after that folder.
+    /// Depth stays parents-before-children inside each band.
+    /// </summary>
+    internal static IEnumerable<LocalChange.Added> OrderLocalAddsForSettle(
+        IEnumerable<LocalChange.Added> added)
+    {
+        var list = added as IList<LocalChange.Added> ?? added.ToList();
+        var newTaskPrefixes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var a in list)
+        {
+            var path = SyncPathUtil.Normalize(a.Entry.RelativePath);
+            if (AgentsRoleQueuePaths.TryParseQueueTaskFolder(path, out _, out _, out _))
+                newTaskPrefixes.Add(path);
+        }
+
+        return list
+            .OrderBy(a => IsLeftoverNestedQueueAdd(a.Entry.RelativePath, newTaskPrefixes) ? 0 : 1)
+            .ThenBy(a => a.Entry.RelativePath.Count(c => c == '/'))
+            .ThenBy(a => SyncPathUtil.Normalize(a.Entry.RelativePath), StringComparer.Ordinal);
+    }
+
+    private static bool IsLeftoverNestedQueueAdd(string relativePath, HashSet<string> newTaskPrefixes)
+    {
+        if (!AgentsRoleQueuePaths.IsNestedUnderQueueTask(relativePath))
+            return false;
+        var path = SyncPathUtil.Normalize(relativePath);
+        foreach (var prefix in newTaskPrefixes)
+        {
+            if (path.StartsWith(prefix + "/", StringComparison.Ordinal))
+                return false;
+        }
+        return true;
     }
 
     /// <summary>

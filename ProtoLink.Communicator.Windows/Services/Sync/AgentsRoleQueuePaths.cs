@@ -143,6 +143,18 @@ internal static class AgentsRoleQueuePaths
         return false;
     }
 
+    /// <summary>
+    /// True for paths inside a queue task/ask folder (evidence, live-api, extra files),
+    /// not the task folder itself. AutoPush must upload these before planting new queue children.
+    /// </summary>
+    public static bool IsNestedUnderQueueTask(string relativePath)
+    {
+        if (!TryGetQueueTaskPrefix(relativePath, out var prefix, out _, out _))
+            return false;
+        var path = SyncPathUtil.Normalize(relativePath);
+        return path.Length > prefix.Length;
+    }
+
     /// <summary>Same role/mailbox + leaf under a (possibly different) queue.</summary>
     public static bool SameQueueTaskLeaf(string leftPath, string rightPath)
     {

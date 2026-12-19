@@ -134,17 +134,24 @@ public sealed class LocalChangeClassifier
         string oldPrefix,
         string newPrefix)
     {
+        var storeSuffixes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in unpairedStore)
         {
             var path = SyncPathUtil.Normalize(row.RelativePath);
-            if (path.StartsWith(oldPrefix + "/", StringComparison.Ordinal))
-                usedStore.Add(path);
+            if (!path.StartsWith(oldPrefix + "/", StringComparison.Ordinal))
+                continue;
+            usedStore.Add(path);
+            storeSuffixes.Add(path[oldPrefix.Length..]);
         }
 
+        // Only descendants that already had meta move with the folder. New nested
+        // files (evidence written after the task folder bound) must stay Added.
         foreach (var entry in unpairedFs)
         {
             var path = SyncPathUtil.Normalize(entry.RelativePath);
-            if (path.StartsWith(newPrefix + "/", StringComparison.Ordinal))
+            if (!path.StartsWith(newPrefix + "/", StringComparison.Ordinal))
+                continue;
+            if (storeSuffixes.Contains(path[newPrefix.Length..]))
                 usedFs.Add(path);
         }
     }
