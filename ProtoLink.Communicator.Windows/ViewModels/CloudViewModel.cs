@@ -1729,6 +1729,8 @@ public partial class CloudViewModel : ViewModelBase
         var fresh = TryBuildSoftReadyItems(folderId);
         if (fresh is not { Count: > 0 })
             return false;
+        if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId))
+            fresh = ApplyMappedLocalUnion(folderId, fresh);
         ApplyCheapItemSizes(fresh);
         CoalesceCombinedListingRows(folderId, fresh);
         PaintListingThroughLook(fresh, selectedId, reset: reset);
@@ -2052,8 +2054,9 @@ public partial class CloudViewModel : ViewModelBase
         Guid? selectedId,
         bool reset)
     {
+        StampListingPresenceForLook(fullUnion);
         _lookSourceListing = fullUnion;
-        var projected = CloudLookFilter.ProjectItems(fullUnion, FolderLookMode, i => i.Presence);
+        var projected = CloudLookFilter.ProjectItems(fullUnion, FolderLookMode, LookPresenceOf);
         var keepSelected = selectedId is { } sid && projected.Any(i => i.Id == sid)
             ? selectedId
             : null;

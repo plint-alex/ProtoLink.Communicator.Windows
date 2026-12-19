@@ -2,6 +2,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Input;
 using ProtoLink.Communicator.Windows.Navigation;
+using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Services.Cloud;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
@@ -58,13 +59,51 @@ public partial class CloudViewModel
         if (_lookSourceListing is { } source)
         {
             var keepId = SelectedItem is { } sel
-                && CloudLookFilter.IsVisible(sel.Presence, _folderLookMode)
+                && CloudLookFilter.IsVisible(LookPresenceOf(sel), _folderLookMode)
                     ? sel.Id
                     : (Guid?)null;
             PaintListingThroughLook(source, keepId, reset: false);
         }
 
         RebuildFolderTreeRows();
+    }
+
+    /// <summary>
+    /// FTD2/LCO2: listing Unknown falls back to Folders-tree presence so Local/Cloud
+    /// contents agree with the tree after Combined coalesce.
+    /// </summary>
+    private CloudInteractiveListing.CloudPresenceKind LookPresenceOf(CloudItemViewModel item)
+    {
+        _folderTreePresence.TryGetValue(item.Id, out var tree);
+        return CloudLookFilter.ResolveLookPresence(
+            item.Presence,
+            _folderTreePresence.ContainsKey(item.Id) ? tree : null);
+    }
+
+    private void StampListingPresenceForLook(List<CloudItemViewModel> items)
+    {
+        if (items == null || items.Count == 0)
+            return;
+        foreach (var item in items)
+        {
+            if (item.Presence != CloudInteractiveListing.CloudPresenceKind.Unknown)
+                continue;
+            var resolved = LookPresenceOf(item);
+            if (resolved == CloudInteractiveListing.CloudPresenceKind.Unknown)
+            {
+                if (item.IsFolder && IsFolderSynced(item.Id))
+                {
+                    item.Presence = CloudInteractiveListing.CloudPresenceKind.Both;
+                    item.UnderSyncMap = true;
+                }
+
+                continue;
+            }
+
+            item.Presence = resolved;
+            if (_folderTreeUnderMap.Contains(item.Id) || IsFolderSynced(item.Id))
+                item.UnderSyncMap = true;
+        }
     }
 
     /// <summary>QS1: local folder whose index.html drives the Notes pane (null when hidden).</summary>

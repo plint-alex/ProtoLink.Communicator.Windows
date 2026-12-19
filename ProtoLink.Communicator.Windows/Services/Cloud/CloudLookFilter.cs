@@ -35,6 +35,23 @@ public static class CloudLookFilter
         presence is CloudInteractiveListing.CloudPresenceKind.CloudOnly
             or CloudInteractiveListing.CloudPresenceKind.Both;
 
+    /// <summary>
+    /// LCO2/FTD2: contents look must agree with the Folders tree. Listing Unknown
+    /// (disk/Soft Ready before CML1 stamp) falls back to tree presence so Local/Cloud
+    /// looks do not empty a mapped folder the tree still paints.
+    /// </summary>
+    public static CloudInteractiveListing.CloudPresenceKind ResolveLookPresence(
+        CloudInteractiveListing.CloudPresenceKind listingPresence,
+        CloudInteractiveListing.CloudPresenceKind? treePresence)
+    {
+        if (listingPresence != CloudInteractiveListing.CloudPresenceKind.Unknown)
+            return listingPresence;
+        if (treePresence is { } tree
+            && tree != CloudInteractiveListing.CloudPresenceKind.Unknown)
+            return tree;
+        return listingPresence;
+    }
+
     public static List<T> ProjectItems<T>(
         IEnumerable<T> items,
         FolderLookMode mode,

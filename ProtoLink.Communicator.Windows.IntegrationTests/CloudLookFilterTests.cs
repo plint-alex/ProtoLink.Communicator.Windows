@@ -78,4 +78,54 @@ public class CloudLookFilterTests
         var combined = CloudLookFilter.ProjectItems(items, FolderLookMode.Combined, i => i.Presence);
         Assert.Equal(4, combined.Count);
     }
+
+    [Fact]
+    public void ResolveLookPresence_UnknownListing_FallsBackToTreePresence()
+    {
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.Both,
+            CloudLookFilter.ResolveLookPresence(
+                CloudInteractiveListing.CloudPresenceKind.Unknown,
+                CloudInteractiveListing.CloudPresenceKind.Both));
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            CloudLookFilter.ResolveLookPresence(
+                CloudInteractiveListing.CloudPresenceKind.Unknown,
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly));
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.CloudOnly,
+            CloudLookFilter.ResolveLookPresence(
+                CloudInteractiveListing.CloudPresenceKind.CloudOnly,
+                CloudInteractiveListing.CloudPresenceKind.Both));
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.Unknown,
+            CloudLookFilter.ResolveLookPresence(
+                CloudInteractiveListing.CloudPresenceKind.Unknown,
+                null));
+    }
+
+    [Fact]
+    public void LocalLook_UnknownListing_KeepsTreeBothKids()
+    {
+        var items = new[]
+        {
+            (Name: "child_user_test_1", Listing: CloudInteractiveListing.CloudPresenceKind.Unknown,
+                Tree: (CloudInteractiveListing.CloudPresenceKind?)CloudInteractiveListing.CloudPresenceKind.Both),
+            (Name: "cloud-only", Listing: CloudInteractiveListing.CloudPresenceKind.Unknown,
+                Tree: (CloudInteractiveListing.CloudPresenceKind?)CloudInteractiveListing.CloudPresenceKind.CloudOnly)
+        };
+
+        var local = CloudLookFilter.ProjectItems(
+            items,
+            FolderLookMode.Local,
+            i => CloudLookFilter.ResolveLookPresence(i.Listing, i.Tree));
+        Assert.Single(local);
+        Assert.Equal("child_user_test_1", local[0].Name);
+
+        var cloud = CloudLookFilter.ProjectItems(
+            items,
+            FolderLookMode.Cloud,
+            i => CloudLookFilter.ResolveLookPresence(i.Listing, i.Tree));
+        Assert.Equal(2, cloud.Count);
+    }
 }
