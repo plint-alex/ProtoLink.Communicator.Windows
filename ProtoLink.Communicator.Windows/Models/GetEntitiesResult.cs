@@ -36,4 +36,8 @@ public class GetEntitiesResult
     /// <summary>Populated for Shared with me rows — effective CanWrite from the caller's direct grant(s).</summary>
     [JsonPropertyName("canWrite")]
     public bool? CanWrite { get; set; }
+
+    /// <summary>DeleteEntity hide. Default GetEntities-by-id omits these rows.</summary>
+    [JsonPropertyName("hidden")]
+    public bool Hidden { get; set; }
 }

@@ -10,6 +10,12 @@ namespace ProtoLink.Communicator.Windows.Services.Sync;
 /// </summary>
 internal static class SyncMappedHidePrune
 {
+    /// <summary>
+    /// AutoPush by-id hide prune stays on mappings whose bound inventory fits the 60s
+    /// budget. User_Test_1 is tens of rows; Protolink.ru is ~20k and is pruned on full Sync.
+    /// </summary>
+    internal const int AutoPushMaxBoundItems = 500;
+
     public static async Task PruneOmittedHiddenAfterWalkAsync(
         JsonSyncMetadataStore store,
         CloudApiService api,

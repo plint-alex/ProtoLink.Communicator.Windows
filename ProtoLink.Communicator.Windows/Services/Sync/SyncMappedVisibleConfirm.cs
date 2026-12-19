@@ -4,7 +4,7 @@ namespace ProtoLink.Communicator.Windows.Services.Sync;
 
 /// <summary>
 /// Ordinary Sync listing-miss guard: parent GetEntities can omit a still-visible Cloud kid.
-/// Default GetEntities by id hides DeleteEntity rows, so a returned id is still Cloud-visible.
+/// Default GetEntities by id omits DeleteEntity rows. A returned id is Cloud-visible unless Hidden=true.
 /// </summary>
 internal static class SyncMappedVisibleConfirm
 {
@@ -22,7 +22,10 @@ internal static class SyncMappedVisibleConfirm
             if (chunk.Length == 0) continue;
             var rows = await api.GetEntitiesByIdsAsync(chunk, includeValues: false).ConfigureAwait(false);
             foreach (var row in rows)
-                visible.Add(row.Id);
+            {
+                if (!row.Hidden)
+                    visible.Add(row.Id);
+            }
         }
 
         return visible;

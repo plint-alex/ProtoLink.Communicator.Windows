@@ -26,16 +26,20 @@ public sealed partial class SyncEngine
 
     /// <summary>
     /// AT-MHC: prune hidden mapped CloudFiles by GetEntities-by-id before leftover sibling Push.
-    /// AutoPush LastSync is not hide-prune proof; this pass does not stamp LastSync.
+    /// This pass does not stamp LastSync. AutoPush uses <paramref name="maxBoundItems"/> so a
+    /// 20k-row Protolink.ru by-id confirm cannot consume the 60s upload budget.
     /// </summary>
     public async Task PruneHiddenMappedCloudFilesAsync(
         IReadOnlyList<SyncMappingInfo> mappings,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int? maxBoundItems = null)
     {
         foreach (var mapping in mappings)
         {
             ct.ThrowIfCancellationRequested();
             if (!Directory.Exists(mapping.LocalRootPath)) continue;
+            if (maxBoundItems is int max && _store.GetAll(mapping.Id).Count > max)
+                continue;
             await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
                 _store, _api, mapping, ToFull, ct).ConfigureAwait(false);
         }
@@ -131,6 +135,11 @@ public sealed partial class SyncEngine
 
         if (needFull.Count > 0)
             await ReconcileAllAsync(needFull, ct);
+
+        // AT-MHC: live Win ordinary hide often only sees AutoPush LastSync while PLRU
+        // full walk stays unfinished. Prune small maps (User_Test_1) before upload.
+        await PruneHiddenMappedCloudFilesAsync(
+            ready, ct, SyncMappedHidePrune.AutoPushMaxBoundItems).ConfigureAwait(false);
 
         await _store.RunInBatchAsync(async () =>
         {

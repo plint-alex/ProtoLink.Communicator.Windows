@@ -104,8 +104,9 @@ public class SyncMappedHideLocalConvergeTests
 
             Assert.Equal(0, fx.Handler.AddEntityCalls);
             Assert.Equal(0, fx.Handler.AddEntitiesCalls);
-            Assert.True(File.Exists(fx.HiddenFullPath), "AutoPush has no remote walk — leftover disk stays until full Sync");
-            Assert.Contains(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.HiddenFileId);
+            Assert.False(File.Exists(fx.HiddenFullPath), "AT-MHC-1: AutoPush must prune hidden mapped CloudFiles when full Sync walk is unfinished");
+            Assert.DoesNotContain(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.HiddenFileId);
+            Assert.True(File.Exists(fx.KeepFullPath), "Cloud-visible sibling file must stay local");
         }
         finally
         {
@@ -205,6 +206,27 @@ public class SyncMappedHideLocalConvergeTests
         Assert.True(pruneAt >= 0, "SynchronizeAll must prune hidden mapped CloudFiles");
         Assert.True(pushAt >= 0, "SynchronizeAll must leftover-Push mappings");
         Assert.True(pruneAt < pushAt, "AT-MHC: hide prune must run before leftover sibling Push");
+        var pushBody = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.cs"));
+        var autoPushPrune = pushBody.IndexOf("AutoPushMaxBoundItems", StringComparison.Ordinal);
+        Assert.True(autoPushPrune >= 0, "AutoPush must by-id prune small mapped inventories after hide");
+    }
+
+    [Fact]
+    public async Task VisibleConfirm_HiddenTrueRow_IsNotCloudVisible()
+    {
+        var fx = HideFixture.Create(writeHiddenLocal: true, writeMissingSiblingLocal: false);
+        try
+        {
+            fx.Handler.ReturnHiddenRowsOnById = true;
+            await fx.Engine.PushLocalChangesAsync(new[] { fx.Mapping });
+
+            Assert.False(File.Exists(fx.HiddenFullPath), "by-id hidden=true must not count as Cloud-visible");
+            Assert.True(File.Exists(fx.KeepFullPath));
+        }
+        finally
+        {
+            fx.Dispose();
+        }
     }
 
     [Fact]
@@ -355,7 +377,10 @@ public class SyncMappedHideLocalConvergeTests
                 RemoteUpdateTime = DateTime.UtcNow.AddHours(-1)
             });
 
-            var handler = new HideHttpHandler(cloudFolderId, parentFolderId, keepFileId);
+            var handler = new HideHttpHandler(cloudFolderId, parentFolderId, keepFileId)
+            {
+                HiddenFileId = hiddenFileId
+            };
             var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-mhc.local/") };
             return new HideFixture
             {
@@ -395,6 +420,8 @@ public class SyncMappedHideLocalConvergeTests
         public int AddEntitiesCalls { get; private set; }
         public int DeleteEntityCalls { get; private set; }
         public bool EmptyRootListing { get; set; }
+        public bool ReturnHiddenRowsOnById { get; set; }
+        public Guid HiddenFileId { get; set; }
         public Guid? SiblingRootFolderId { get; set; }
         public Guid? SiblingFileId { get; set; }
         public Action? OnSiblingWalk { get; set; }
@@ -489,6 +516,8 @@ public class SyncMappedHideLocalConvergeTests
                         list.Add(EntityJson(sibling, CloudEntityCodes.CloudFolder, "Protolink.ru"));
                     else if (SiblingFileId is Guid siblingFile && id == siblingFile)
                         list.Add(EntityJson(siblingFile, CloudEntityCodes.CloudFile, "keep-sib.txt"));
+                    else if (ReturnHiddenRowsOnById && id == HiddenFileId)
+                        list.Add(EntityJson(HiddenFileId, CloudEntityCodes.CloudFile, "readme_test.txt", hidden: true));
                 }
             }
             else if (parentId == _rootFolderId && !EmptyRootListing)
@@ -510,10 +539,11 @@ public class SyncMappedHideLocalConvergeTests
             };
         }
 
-        private static object EntityJson(Guid id, string code, string name) => new
+        private static object EntityJson(Guid id, string code, string name, bool hidden = false) => new
         {
             id,
             code,
+            hidden,
             version = 1,
             creationTime = DateTime.UtcNow,
             updateTime = DateTime.UtcNow,
