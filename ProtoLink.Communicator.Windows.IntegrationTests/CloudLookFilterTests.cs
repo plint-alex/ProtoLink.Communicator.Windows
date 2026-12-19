@@ -128,4 +128,50 @@ public class CloudLookFilterTests
             i => CloudLookFilter.ResolveLookPresence(i.Listing, i.Tree));
         Assert.Equal(2, cloud.Count);
     }
+
+    [Fact]
+    public void CloudLook_CloudGuidLocalOnlyStamp_KeepsMappedKids()
+    {
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.Both,
+            CloudLookFilter.ResolveMappedLookPresence(
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                cloudInventoryId: true));
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+            CloudLookFilter.ResolveMappedLookPresence(
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                cloudInventoryId: false));
+        Assert.Equal(
+            CloudInteractiveListing.CloudPresenceKind.CloudOnly,
+            CloudLookFilter.ResolveMappedLookPresence(
+                CloudInteractiveListing.CloudPresenceKind.Unknown,
+                null,
+                cloudInventoryId: true));
+
+        var items = new[]
+        {
+            (Name: "at_fic1_leaf", Listing: CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                Tree: (CloudInteractiveListing.CloudPresenceKind?)CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                CloudId: true),
+            (Name: "at_ftd2_localonly", Listing: CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                Tree: (CloudInteractiveListing.CloudPresenceKind?)CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                CloudId: false)
+        };
+
+        var cloud = CloudLookFilter.ProjectItems(
+            items,
+            FolderLookMode.Cloud,
+            i => CloudLookFilter.ResolveMappedLookPresence(i.Listing, i.Tree, i.CloudId));
+        Assert.Single(cloud);
+        Assert.Equal("at_fic1_leaf", cloud[0].Name);
+
+        var local = CloudLookFilter.ProjectItems(
+            items,
+            FolderLookMode.Local,
+            i => CloudLookFilter.ResolveMappedLookPresence(i.Listing, i.Tree, i.CloudId));
+        Assert.Equal(2, local.Count);
+    }
 }

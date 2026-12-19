@@ -1744,6 +1744,10 @@ public partial class CloudViewModel : ViewModelBase
     private bool TryApplyMappedSoftReadyOrLocalUnion(Guid folderId, Guid? selectedId, bool reset)
     {
         var soft = TryBuildSoftReadyItems(folderId) ?? new List<CloudItemViewModel>();
+        // Timeout/Soft Ready must keep listing-cache Cloud Guids so Cloud look is not
+        // overwritten by disk-only LocalOnly rows (AT-FTD2-4).
+        if (soft.Count == 0)
+            soft = BuildListingCacheItems(folderId);
         var fresh = ApplyMappedLocalUnion(folderId, soft);
         AppendUnmappedLocalRootRows(folderId, fresh);
         if (fresh.Count == 0)
@@ -1753,14 +1757,12 @@ public partial class CloudViewModel : ViewModelBase
         return true;
     }
 
-    private bool TryPaintListingFromDisk(Guid folderId, Guid? selectedId, bool reset)
+    private List<CloudItemViewModel> BuildListingCacheItems(Guid folderId)
     {
-        if (CloudVirtualNodes.IsVirtual(folderId)) return false;
         var cached = _listingDiskCache.TryLoad(folderId);
-        if (!PreferOnlineUiCache.ShouldPaintCacheBeforeOnline(cached.Count > 0))
-            return false;
-
-        var fresh = cached
+        if (cached.Count == 0)
+            return new List<CloudItemViewModel>();
+        return cached
             .Where(c => !_deletedRemoteIds.Contains(c.Id))
             .Select(c =>
             {
@@ -1779,6 +1781,16 @@ public partial class CloudViewModel : ViewModelBase
             .ThenByDescending(x => x.UpdateTime)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private bool TryPaintListingFromDisk(Guid folderId, Guid? selectedId, bool reset)
+    {
+        if (CloudVirtualNodes.IsVirtual(folderId)) return false;
+        var cached = _listingDiskCache.TryLoad(folderId);
+        if (!PreferOnlineUiCache.ShouldPaintCacheBeforeOnline(cached.Count > 0))
+            return false;
+
+        var fresh = BuildListingCacheItems(folderId);
         // Soft Only Soft Ready FIC1: cache paint skipped CML1 union — disk-present mapped
         // kids (at_fic1_*) never reached Soft Ready contents a11y on LastOpen UT1.
         if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId))
@@ -1826,7 +1838,7 @@ public partial class CloudViewModel : ViewModelBase
                 folderId, breadcrumb, mappings, out rootMapping, out localDirectory))
         {
             // MLC1: tree-stamped mirror when breadcrumb lacks map ancestry (deep expand / provisional).
-            if (_folderTreeLocalDirectory.TryGetValue(folderId, out var cachedDir)
+            if (TryGetFolderTreeLocalDirectory(folderId, out var cachedDir)
                 && !string.IsNullOrWhiteSpace(cachedDir)
                 && (IsFolderTreeParentUnderMap(folderId)
                     || CloudInteractiveListing.IsProvisionalLocalId(folderId)

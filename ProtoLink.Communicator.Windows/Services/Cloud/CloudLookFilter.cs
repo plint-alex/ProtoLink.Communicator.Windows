@@ -52,6 +52,32 @@ public static class CloudLookFilter
         return listingPresence;
     }
 
+    /// <summary>
+    /// FTD2: a Cloud inventory Guid is cloud-present. Listing/tree LocalOnly or
+    /// Unknown on that id is a disk-first stamp, not a true local-only twin
+    /// (those use CML1 provisional / QSL1 ids). Upgrade so Cloud look keeps mapped kids.
+    /// </summary>
+    public static CloudInteractiveListing.CloudPresenceKind ResolveMappedLookPresence(
+        CloudInteractiveListing.CloudPresenceKind listingPresence,
+        CloudInteractiveListing.CloudPresenceKind? treePresence,
+        bool cloudInventoryId)
+    {
+        var resolved = ResolveLookPresence(listingPresence, treePresence);
+        if (!cloudInventoryId)
+            return resolved;
+        if (resolved is CloudInteractiveListing.CloudPresenceKind.LocalOnly
+            or CloudInteractiveListing.CloudPresenceKind.Unknown)
+        {
+            if (treePresence is CloudInteractiveListing.CloudPresenceKind.Both
+                    or CloudInteractiveListing.CloudPresenceKind.LocalOnly
+                || listingPresence == CloudInteractiveListing.CloudPresenceKind.Both)
+                return CloudInteractiveListing.CloudPresenceKind.Both;
+            return CloudInteractiveListing.CloudPresenceKind.CloudOnly;
+        }
+
+        return resolved;
+    }
+
     public static List<T> ProjectItems<T>(
         IEnumerable<T> items,
         FolderLookMode mode,

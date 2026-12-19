@@ -2428,9 +2428,14 @@ public partial class CloudViewModel
                 var kid = kids[i];
                 if (CloudFolderTree.IsStartupLoadingPlaceholder(kid.Id)
                     || CloudLookFilter.IsVisible(
-                        _folderTreePresence.TryGetValue(kid.Id, out var presence)
-                            ? presence
-                            : CloudInteractiveListing.CloudPresenceKind.Unknown,
+                        CloudLookFilter.ResolveMappedLookPresence(
+                            _folderTreePresence.TryGetValue(kid.Id, out var presence)
+                                ? presence
+                                : CloudInteractiveListing.CloudPresenceKind.Unknown,
+                            _folderTreePresence.ContainsKey(kid.Id) ? presence : null,
+                            kid.Id != Guid.Empty
+                                && !CloudInteractiveListing.IsProvisionalLocalId(kid.Id)
+                                && !QuickStoreLocalRoot.IsLocalBrowseId(kid.Id)),
                         FolderLookMode))
                 {
                     filtered.Add(kid);

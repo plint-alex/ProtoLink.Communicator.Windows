@@ -8,7 +8,7 @@ namespace ProtoLink.Communicator.Windows.ViewModels;
 
 public static class CloudMappingMirrorPaths
 {
-    /// <summary>True if <paramref name="cloudFolderId"/> appears in the breadcrumb and lies under a mapped root; outputs that root and the local directory for the cloud folder.</summary>
+    /// <summary>True if <paramref name="cloudFolderId"/> is a mapped root, or appears in the breadcrumb under a mapped root; outputs that root and the local directory for the cloud folder.</summary>
     public static bool TryGetSyncedMirror(
         Guid cloudFolderId,
         IReadOnlyList<CloudBreadcrumbEntry> breadcrumbPath,
@@ -18,6 +18,16 @@ public static class CloudMappingMirrorPaths
     {
         rootMapping = null!;
         localDirectory = null!;
+        // Mapped root: resolve LocalPath by folder id even when breadcrumb lags (Android parity).
+        var selfMap = syncMappings.FirstOrDefault(
+            x => x.CloudFolderId == cloudFolderId && !string.IsNullOrWhiteSpace(x.LocalPath));
+        if (selfMap != null)
+        {
+            rootMapping = selfMap;
+            localDirectory = selfMap.LocalPath;
+            return true;
+        }
+
         var idx = -1;
         for (var i = 0; i < breadcrumbPath.Count; i++)
         {

@@ -75,9 +75,16 @@ public partial class CloudViewModel
     private CloudInteractiveListing.CloudPresenceKind LookPresenceOf(CloudItemViewModel item)
     {
         _folderTreePresence.TryGetValue(item.Id, out var tree);
-        return CloudLookFilter.ResolveLookPresence(
+        var treePresence = _folderTreePresence.ContainsKey(item.Id)
+            ? tree
+            : (CloudInteractiveListing.CloudPresenceKind?)null;
+        var cloudInventoryId = item.Id != Guid.Empty
+            && !CloudInteractiveListing.IsProvisionalLocalId(item.Id)
+            && !QuickStoreLocalRoot.IsLocalBrowseId(item.Id);
+        return CloudLookFilter.ResolveMappedLookPresence(
             item.Presence,
-            _folderTreePresence.ContainsKey(item.Id) ? tree : null);
+            treePresence,
+            cloudInventoryId);
     }
 
     private void StampListingPresenceForLook(List<CloudItemViewModel> items)
