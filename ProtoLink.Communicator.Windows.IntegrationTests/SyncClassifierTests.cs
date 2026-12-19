@@ -43,6 +43,71 @@ public class SyncClassifierTests
     }
 
     [Fact]
+    public void LocalRename_QueueTaskFolder_SameLeaf_DetectedDespiteAmbiguousSize()
+    {
+        var parentTodo = Guid.NewGuid();
+        var parentProgress = Guid.NewGuid();
+        var movedId = Guid.NewGuid();
+        var siblingId = Guid.NewGuid();
+        var store = new List<SyncItemMeta>
+        {
+            new()
+            {
+                MappingId = "m",
+                RemoteId = movedId,
+                ParentRemoteId = parentTodo,
+                RelativePath = "Agents/roles/frontend-developer/todo/P1-move-test",
+                IsFolder = true,
+                SizeBytes = 12
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = siblingId,
+                ParentRemoteId = parentTodo,
+                RelativePath = "Agents/roles/frontend-developer/todo/P1-other-test",
+                IsFolder = true,
+                SizeBytes = 12
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = Guid.NewGuid(),
+                ParentRemoteId = movedId,
+                RelativePath = "Agents/roles/frontend-developer/todo/P1-move-test/index.html",
+                IsFolder = false,
+                SizeBytes = 12
+            }
+        };
+        var fs = new List<FsEntry>
+        {
+            new()
+            {
+                RelativePath = "Agents/roles/frontend-developer/progress/P1-move-test",
+                IsFolder = true,
+                SizeBytes = 12
+            },
+            new()
+            {
+                RelativePath = "Agents/roles/frontend-developer/todo/P1-other-test",
+                IsFolder = true,
+                SizeBytes = 12
+            },
+            new()
+            {
+                RelativePath = "Agents/roles/frontend-developer/progress/P1-move-test/index.html",
+                IsFolder = false,
+                SizeBytes = 12
+            }
+        };
+        var changes = new LocalChangeClassifier().Classify(fs, store);
+        var renamed = Assert.Single(changes.OfType<LocalChange.Renamed>());
+        Assert.Equal("agents/roles/frontend-developer/progress/p1-move-test", renamed.NewRelativePath);
+        Assert.Empty(changes.OfType<LocalChange.Added>());
+        Assert.Empty(changes.OfType<LocalChange.Removed>());
+    }
+
+    [Fact]
     public void LocalAddRemoveUpdate()
     {
         var parent = Guid.NewGuid();

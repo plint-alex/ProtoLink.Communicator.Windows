@@ -97,6 +97,91 @@ internal static class AgentsRoleQueuePaths
     }
 
     /// <summary>
+    /// Task/ask shell under a role queue or mailbox queue
+    /// (<c>…/roles/&lt;role&gt;/todo|progress|hold|done/&lt;leaf&gt;</c>,
+    /// <c>…/inbox|outbox/todo|done/&lt;leaf&gt;</c>). Descendants return false.
+    /// </summary>
+    public static bool TryParseQueueTaskFolder(
+        string relativePath,
+        out string scopeKey,
+        out string queue,
+        out string leaf)
+    {
+        scopeKey = "";
+        queue = "";
+        leaf = "";
+        var parts = SyncPathUtil.Normalize(relativePath)
+            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!parts[i].Equals("Agents", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (i + 4 < parts.Length
+                && parts[i + 1].Equals("roles", StringComparison.OrdinalIgnoreCase)
+                && IsForceExcludedQueue(parts[i + 3])
+                && parts.Length == i + 5)
+            {
+                scopeKey = "roles/" + parts[i + 2];
+                queue = parts[i + 3];
+                leaf = parts[i + 4];
+                return true;
+            }
+
+            if (i + 3 < parts.Length
+                && IsMailboxRoot(parts[i + 1])
+                && IsMailboxExcludedQueue(parts[i + 2])
+                && parts.Length == i + 4)
+            {
+                scopeKey = parts[i + 1];
+                queue = parts[i + 2];
+                leaf = parts[i + 3];
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Same role/mailbox + leaf under a (possibly different) queue.</summary>
+    public static bool SameQueueTaskLeaf(string leftPath, string rightPath)
+    {
+        if (!TryParseQueueTaskFolder(leftPath, out var leftScope, out _, out var leftLeaf))
+            return false;
+        if (!TryParseQueueTaskFolder(rightPath, out var rightScope, out _, out var rightLeaf))
+            return false;
+        return leftScope.Equals(rightScope, StringComparison.Ordinal)
+               && leftLeaf.Equals(rightLeaf, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Local queue move: the same task/ask leaf already exists under a sibling queue.
+    /// Ordinary Sync must not rematerialize the old Cloud queue path.
+    /// </summary>
+    public static bool LocalSiblingQueueLeafExists(string localRootFullPath, string relativePath)
+    {
+        if (string.IsNullOrEmpty(localRootFullPath))
+            return false;
+        if (!TryGetQueueTaskPrefix(relativePath, out var prefix, out var scopeKey, out var leaf))
+            return false;
+
+        var queues = scopeKey.StartsWith("roles/", StringComparison.Ordinal)
+            ? ForceExcludedQueues
+            : MailboxExcludedQueues;
+        foreach (var queue in queues)
+        {
+            var sibling = ReplaceQueueInPrefix(prefix, queue);
+            if (sibling.Equals(prefix, StringComparison.Ordinal))
+                continue;
+            var full = ToFull(localRootFullPath, sibling);
+            if (Directory.Exists(full))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// MSC3: ordinary Sync / AutoPush / Force Upload do not skip mapped paths.
     /// Matcher kept so tests and leftover callers can assert upload-skip is off.
     /// </summary>
@@ -188,6 +273,55 @@ internal static class AgentsRoleQueuePaths
         }
 
         return false;
+    }
+
+    private static bool TryGetQueueTaskPrefix(
+        string relativePath,
+        out string prefix,
+        out string scopeKey,
+        out string leaf)
+    {
+        prefix = "";
+        scopeKey = "";
+        leaf = "";
+        var parts = SyncPathUtil.Normalize(relativePath)
+            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!parts[i].Equals("Agents", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (i + 4 < parts.Length
+                && parts[i + 1].Equals("roles", StringComparison.OrdinalIgnoreCase)
+                && IsForceExcludedQueue(parts[i + 3]))
+            {
+                prefix = string.Join('/', parts.Take(i + 5));
+                scopeKey = "roles/" + parts[i + 2];
+                leaf = parts[i + 4];
+                return true;
+            }
+
+            if (i + 3 < parts.Length
+                && IsMailboxRoot(parts[i + 1])
+                && IsMailboxExcludedQueue(parts[i + 2]))
+            {
+                prefix = string.Join('/', parts.Take(i + 4));
+                scopeKey = parts[i + 1];
+                leaf = parts[i + 3];
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string ReplaceQueueInPrefix(string prefix, string newQueue)
+    {
+        var parts = prefix.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2)
+            return prefix;
+        parts[^2] = newQueue;
+        return string.Join('/', parts);
     }
 
     private static string ToFull(string localRoot, string relativePath)

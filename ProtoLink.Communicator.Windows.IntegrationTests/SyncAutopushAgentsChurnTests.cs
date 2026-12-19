@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Services.Sync;
@@ -360,6 +361,34 @@ public class SyncAutopushAgentsChurnTests
 
             if (path.Contains("GetEntities", StringComparison.OrdinalIgnoreCase))
             {
+                var body = request.Content == null
+                    ? "{}"
+                    : await request.Content.ReadAsStringAsync(cancellationToken);
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+                // AT-MHC AutoPush by-id confirm: echo requested ids so a listing-miss fake
+                // does not prune warm keep files as hidden.
+                if (doc.RootElement.TryGetProperty("ids", out var ids)
+                    && ids.ValueKind == JsonValueKind.Array
+                    && ids.GetArrayLength() > 0)
+                {
+                    var list = new List<object>();
+                    foreach (var idEl in ids.EnumerateArray())
+                    {
+                        if (!idEl.TryGetGuid(out var id)) continue;
+                        list.Add(new
+                        {
+                            id,
+                            code = "keep.txt",
+                            typeEntityId = CloudEntityCodes.TypeCloudFileId,
+                            version = 1
+                        });
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(list), Encoding.UTF8, "application/json")
+                    };
+                }
+
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("[]", Encoding.UTF8, "application/json")

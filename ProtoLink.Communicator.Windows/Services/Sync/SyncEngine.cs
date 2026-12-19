@@ -591,6 +591,8 @@ public sealed partial class SyncEngine
                 ContentHash = r.Meta.ContentHash,
                 RemoteUpdateTime = r.Meta.RemoteUpdateTime
             });
+            if (r.Meta.IsFolder)
+                RewriteDescendantMetaPaths(mapping, r.Meta.RelativePath, r.NewRelativePath, dirty);
             dirty.Add(r.NewRelativePath);
             dirty.Add(SyncPathUtil.Normalize(r.Meta.RelativePath));
             applied++;
@@ -1325,6 +1327,11 @@ public sealed partial class SyncEngine
         CancellationToken ct)
     {
         var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
+        // MSC3: AgentTeam queue move already placed the leaf under a sibling queue.
+        // Rematerializing the old Cloud path recreates a local ghost and leaves the
+        // new queue path unset, so leftover Cloud folders never bind.
+        if (AgentsRoleQueuePaths.LocalSiblingQueueLeafExists(mapping.LocalRootPath, meta.RelativePath))
+            return;
         try
         {
             if (meta.IsFolder)
@@ -1626,6 +1633,35 @@ public sealed partial class SyncEngine
         return _store.GetAll(mapping.Id)
             .FirstOrDefault(i => SyncPathUtil.Normalize(i.RelativePath) == SyncPathUtil.Normalize(parentPath))
             ?.RemoteId;
+    }
+
+    /// <summary>
+    /// Folder queue-move keeps child RemoteIds; rewrite descendant meta paths so leftover
+    /// files are not treated as Added under the new queue and Removed under the old one.
+    /// </summary>
+    private void RewriteDescendantMetaPaths(
+        SyncMappingInfo mapping,
+        string oldRelativePath,
+        string newRelativePath,
+        HashSet<string> dirty)
+    {
+        var oldPrefix = SyncPathUtil.Normalize(oldRelativePath);
+        var newPrefix = SyncPathUtil.Normalize(newRelativePath);
+        if (oldPrefix.Length == 0 || newPrefix.Length == 0 || oldPrefix == newPrefix)
+            return;
+
+        foreach (var row in _store.GetAll(mapping.Id))
+        {
+            var path = SyncPathUtil.Normalize(row.RelativePath ?? "");
+            if (!path.StartsWith(oldPrefix + "/", StringComparison.Ordinal))
+                continue;
+            var rewritten = newPrefix + path[oldPrefix.Length..];
+            _store.Delete(mapping.Id, path);
+            row.RelativePath = rewritten;
+            _store.Upsert(row);
+            dirty.Add(path);
+            dirty.Add(rewritten);
+        }
     }
 
     /// <summary>

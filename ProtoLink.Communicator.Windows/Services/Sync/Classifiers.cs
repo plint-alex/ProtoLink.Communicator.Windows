@@ -59,6 +59,10 @@ public sealed class LocalChangeClassifier
             changes.Add(new LocalChange.Renamed(missing, SyncPathUtil.Normalize(neu.RelativePath), SyncPathUtil.NameOf(neu.RelativePath)));
         }
 
+        // MSC3 live PLRU: AgentTeam queue moves keep the same leaf name. Size uniqueness
+        // fails when many task folders share index.html-sized trees, so pair by role+leaf.
+        PairQueueTaskFolderMoves(unpairedStore, unpairedFs, usedStore, usedFs, changes);
+
         foreach (var path in onlyFs)
         {
             if (usedFs.Contains(path)) continue;
@@ -81,6 +85,68 @@ public sealed class LocalChangeClassifier
                 changes.Add(new LocalChange.Updated(s, f.SizeBytes));
         }
         return changes;
+    }
+
+    private static void PairQueueTaskFolderMoves(
+        List<SyncItemMeta> unpairedStore,
+        List<FsEntry> unpairedFs,
+        HashSet<string> usedStore,
+        HashSet<string> usedFs,
+        List<LocalChange> changes)
+    {
+        foreach (var missing in unpairedStore)
+        {
+            if (!missing.IsFolder) continue;
+            var oldPath = SyncPathUtil.Normalize(missing.RelativePath);
+            if (usedStore.Contains(oldPath)) continue;
+            if (!AgentsRoleQueuePaths.TryParseQueueTaskFolder(oldPath, out var scope, out _, out var leaf))
+                continue;
+
+            var storePeers = unpairedStore.Count(m =>
+                m.IsFolder
+                && !usedStore.Contains(SyncPathUtil.Normalize(m.RelativePath))
+                && AgentsRoleQueuePaths.TryParseQueueTaskFolder(m.RelativePath, out var s, out _, out var l)
+                && s.Equals(scope, StringComparison.Ordinal)
+                && l.Equals(leaf, StringComparison.Ordinal));
+            if (storePeers != 1) continue;
+
+            var fsMatches = unpairedFs
+                .Where(e => e.IsFolder
+                            && !usedFs.Contains(SyncPathUtil.Normalize(e.RelativePath))
+                            && AgentsRoleQueuePaths.SameQueueTaskLeaf(oldPath, e.RelativePath))
+                .ToList();
+            if (fsMatches.Count != 1) continue;
+
+            var neu = fsMatches[0];
+            var newPath = SyncPathUtil.Normalize(neu.RelativePath);
+            usedStore.Add(oldPath);
+            usedFs.Add(newPath);
+            MarkDescendantsUsed(unpairedStore, unpairedFs, usedStore, usedFs, oldPath, newPath);
+            changes.Add(new LocalChange.Renamed(missing, newPath, SyncPathUtil.NameOf(newPath)));
+        }
+    }
+
+    private static void MarkDescendantsUsed(
+        List<SyncItemMeta> unpairedStore,
+        List<FsEntry> unpairedFs,
+        HashSet<string> usedStore,
+        HashSet<string> usedFs,
+        string oldPrefix,
+        string newPrefix)
+    {
+        foreach (var row in unpairedStore)
+        {
+            var path = SyncPathUtil.Normalize(row.RelativePath);
+            if (path.StartsWith(oldPrefix + "/", StringComparison.Ordinal))
+                usedStore.Add(path);
+        }
+
+        foreach (var entry in unpairedFs)
+        {
+            var path = SyncPathUtil.Normalize(entry.RelativePath);
+            if (path.StartsWith(newPrefix + "/", StringComparison.Ordinal))
+                usedFs.Add(path);
+        }
     }
 }
 
