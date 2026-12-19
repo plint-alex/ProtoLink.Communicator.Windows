@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using ProtoLink.Communicator.Windows.Models;
+using ProtoLink.Communicator.Windows.Navigation;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -60,6 +61,44 @@ public static class CloudMappingMirrorPaths
         for (var j = mapIndex + 1; j <= idx; j++)
             segments.Add(breadcrumbPath[j].Name);
         localDirectory = Path.Combine(segments.ToArray());
+        return true;
+    }
+
+    /// <summary>
+    /// FTD2: Notes path covered by a SyncMapping LocalPath opens as that mapped Cloud folder
+    /// so Combined/Local/Cloud looks union disk + listing-cache kids.
+    /// Prefers the longest matching LocalPath (deepest map wins).
+    /// </summary>
+    public static bool TryFindMappingCoveringLocalPath(
+        string? localPath,
+        IEnumerable<CloudSyncMapping>? syncMappings,
+        out CloudSyncMapping mapping)
+    {
+        mapping = null!;
+        var full = LocalPathCoverage.TryNormalizeFull(localPath);
+        if (full == null || syncMappings == null)
+            return false;
+
+        CloudSyncMapping? best = null;
+        var bestLen = -1;
+        foreach (var candidate in syncMappings)
+        {
+            if (candidate == null
+                || candidate.CloudFolderId == Guid.Empty
+                || string.IsNullOrWhiteSpace(candidate.LocalPath))
+                continue;
+            var root = LocalPathCoverage.TryNormalizeFull(candidate.LocalPath);
+            if (root == null || !LocalPathCoverage.IsUnderOrEqual(full, root))
+                continue;
+            if (root.Length <= bestLen)
+                continue;
+            best = candidate;
+            bestLen = root.Length;
+        }
+
+        if (best == null)
+            return false;
+        mapping = best;
         return true;
     }
 

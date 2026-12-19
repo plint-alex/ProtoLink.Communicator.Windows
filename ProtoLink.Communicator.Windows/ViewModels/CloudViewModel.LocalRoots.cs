@@ -49,6 +49,11 @@ public partial class CloudViewModel
         if (!NotesRootSettings.TryNormalize(fullPath, out var full))
             return;
 
+        // FTD2: mapped Notes path (User_Test_1) must list as the SyncMapping Cloud folder
+        // so looks union disk + listing-cache kids. QSL1 browse skips that union.
+        if (await TryOpenMappedFolderForLocalPathAsync(full).ConfigureAwait(true))
+            return;
+
         var id = QuickStoreLocalRoot.RootId(full);
         _folderTreeLocalDirectory[id] = full;
         _folderTreeNames[id] = Path.GetFileName(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -114,6 +119,30 @@ public partial class CloudViewModel
 
         if (CurrentEntity?.Id == removedId || BreadcrumbPath.Any(b => b.Id == removedId))
             _ = TryInitializeLocalOnlyRootsAsync();
+    }
+
+    /// <summary>
+    /// FTD2: LastOpen / tree click on a QSL1 id whose path is a SyncMapping LocalPath
+    /// opens the mapped Cloud folder.
+    /// </summary>
+    private async Task<bool> TryOpenMappedFolderForLocalPathAsync(string fullPath)
+    {
+        if (!CloudMappingMirrorPaths.TryFindMappingCoveringLocalPath(
+                fullPath, SyncMappings, out var mapping))
+            return false;
+
+        var name = string.IsNullOrWhiteSpace(mapping.CloudFolderName)
+            ? Path.GetFileName(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            : mapping.CloudFolderName;
+        if (string.IsNullOrWhiteSpace(name))
+            name = mapping.CloudFolderId.ToString("D");
+
+        var parentId = _myCloudRootId;
+        await OpenAsync(
+            new CloudEntityRef(mapping.CloudFolderId, CloudEntityKind.Folder, name, parentId),
+            BuildBreadcrumbForMappedFolder(parentId, mapping.CloudFolderId, name),
+            pushHistory: true).ConfigureAwait(true);
+        return true;
     }
 
     public bool IsLocalOnlyBrowseFolder(Guid folderId) =>

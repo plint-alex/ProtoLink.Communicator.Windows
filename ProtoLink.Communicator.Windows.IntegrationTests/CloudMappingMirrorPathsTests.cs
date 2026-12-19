@@ -201,6 +201,33 @@ public class CloudMappingMirrorPathsTests
     }
 
     [Fact]
+    public void TryFindMappingCoveringLocalPath_Ftd2_MappedNotesRootReturnsCloudFolder()
+    {
+        var ut1 = Guid.Parse("61d332d2-8bbb-4ee0-a2da-e5ddb667e153");
+        var maps = new[]
+        {
+            new CloudSyncMapping
+            {
+                CloudFolderId = ut1,
+                LocalPath = @"D:\Cloud\User_Test_1",
+                CloudFolderName = "User_Test_1"
+            },
+            new CloudSyncMapping
+            {
+                CloudFolderId = Guid.Parse("ae7c01a2-f94d-4c49-a146-5ae355534c08"),
+                LocalPath = @"D:\- Projects\Protolink.ru",
+                CloudFolderName = "Protolink.ru"
+            }
+        };
+
+        Assert.True(CloudMappingMirrorPaths.TryFindMappingCoveringLocalPath(
+            @"D:\Cloud\User_Test_1", maps, out var mapped));
+        Assert.Equal(ut1, mapped.CloudFolderId);
+        Assert.False(CloudMappingMirrorPaths.TryFindMappingCoveringLocalPath(
+            @"D:\tmp\MyNotesFolder", maps, out _));
+    }
+
+    [Fact]
     public void DeletedLocalMirrorTombstones_BlocksDescendantPaths()
     {
         var root = Path.Combine(Path.GetTempPath(), "pl-cfd-tomb-" + Guid.NewGuid().ToString("N"));

@@ -1109,6 +1109,16 @@ public partial class CloudViewModel : ViewModelBase
     public async Task LoadCurrentAsync(bool quiet = true, Guid? restoreSelectionId = null)
     {
         if (ListedFolderId is not { } folderId) return;
+        // FTD2: Refresh / LastOpen stuck on QSL1 User_Test_1 must reopen the mapped Cloud folder.
+        if (QuickStoreLocalRoot.IsLocalRootId(folderId)
+            && TryFindLocalOnlyRootPathById(folderId, out var mappedLocal)
+            && CloudMappingMirrorPaths.TryFindMappingCoveringLocalPath(
+                mappedLocal, SyncMappings, out _))
+        {
+            if (await TryOpenMappedFolderForLocalPathAsync(mappedLocal).ConfigureAwait(true))
+                return;
+        }
+
         var folderChanged = _listedFolderId != folderId;
         if (folderChanged)
             SelectedItem = null;
