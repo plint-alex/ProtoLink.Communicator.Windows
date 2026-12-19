@@ -152,13 +152,17 @@ public sealed partial class SyncEngine
                         remoteInMapping: new List<RemoteLocated>(),
                         ct);
                     StampLastSyncIfSettled(mapping);
+                    _store.FlushBatchCheckpoint();
                 }
                 catch (OperationCanceledException)
                 {
                     // Budget/preempt: stamp LastSync only when mapped local paths are settled.
                     // Unset leftover must not look finished (MSC3 AT leftover-after-LastSync).
                     if (started)
+                    {
                         StampLastSyncIfSettled(mapping);
+                        _store.FlushBatchCheckpoint();
+                    }
                     throw;
                 }
             }
@@ -508,6 +512,8 @@ public sealed partial class SyncEngine
             var last = await ApplyLocalPhaseAsync(
                 mapping, dirty, skipSizeUpdates, remoteInMapping, ct);
             totalApplied += last.Applied;
+            // Persist leftover uploads so AutoPush budget cancel cannot drop file RemoteIds.
+            _store.FlushBatchCheckpoint();
             if (!SyncFolderCompleteSettle.ShouldRunAnotherPass(pass + 1, last))
                 break;
         }
@@ -949,6 +955,7 @@ public sealed partial class SyncEngine
             applied += await FlushPendingLocalCreatesAsync(mapping, pendingCreates, ct);
             foreach (var p in pendingCreates)
                 dirty.Add(p.RelativePath);
+            _store.FlushBatchCheckpoint();
         }
 
         foreach (var u in changes.OfType<LocalChange.Updated>())
@@ -1665,7 +1672,8 @@ public sealed partial class SyncEngine
             ct.ThrowIfCancellationRequested();
             try
             {
-                var entities = await _api.GetEntitiesAsync(new[] { parentId }, includeValues: true);
+                var entities = await ListParentChildrenForSiblingMatchAsync(parentId, ct)
+                    .ConfigureAwait(false);
                 kids = new List<RemoteEntryInfo>();
                 foreach (var e in entities)
                 {
@@ -1675,6 +1683,8 @@ public sealed partial class SyncEngine
                     var name = CloudApiService.GetDisplayName(e);
                     if (string.IsNullOrEmpty(name)) continue;
                     if (isFileCode && CloudApiService.IsSyntheticCloudFileDisplayName(e, name))
+                        continue;
+                    if (isFolderCode && CloudApiService.IsSyntheticCloudFolderDisplayName(e, name))
                         continue;
                     kids.Add(new RemoteEntryInfo
                     {
@@ -1696,6 +1706,44 @@ public sealed partial class SyncEngine
         }
 
         return (SameNamedCloudSibling.PreferExisting(parentId, displayName, isFolder, kids), true);
+    }
+
+    /// <summary>
+    /// MSC3 live PLRU leftover: match-before-create must not IncludeValues-list huge Agents
+    /// queue parents (devops/done ~657 kids). Code already carries the display name; re-list
+    /// with Values only when a child would otherwise be a synthetic folder-/file- label.
+    /// </summary>
+    private async Task<List<GetEntitiesResult>> ListParentChildrenForSiblingMatchAsync(
+        Guid parentId,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var children = await _api.GetEntitiesAsync(new[] { parentId }, includeValues: false)
+            .ConfigureAwait(false);
+        if (!NeedsValuesRelistForSiblingMatch(children))
+            return children;
+        ct.ThrowIfCancellationRequested();
+        return await _api.GetEntitiesAsync(new[] { parentId }, includeValues: true)
+            .ConfigureAwait(false);
+    }
+
+    private static bool NeedsValuesRelistForSiblingMatch(List<GetEntitiesResult> children)
+    {
+        foreach (var e in children)
+        {
+            var isFolder = CloudEntityClassify.IsFolder(e.TypeEntityId, e.Code);
+            var isFile = CloudEntityClassify.IsFile(e.TypeEntityId, e.Code);
+            if (!isFolder && !isFile) continue;
+            var name = CloudApiService.GetDisplayName(e);
+            if (string.IsNullOrEmpty(name))
+                return true;
+            if (isFile && CloudApiService.IsSyntheticCloudFileDisplayName(e, name))
+                return true;
+            if (isFolder && CloudApiService.IsSyntheticCloudFolderDisplayName(e, name))
+                return true;
+        }
+
+        return false;
     }
 
     private static void RememberSibling(
