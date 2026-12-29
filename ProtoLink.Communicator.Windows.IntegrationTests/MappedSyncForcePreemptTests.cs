@@ -466,6 +466,9 @@ public class MappedSyncForcePreemptTests
         public bool HangPushLocal { get; set; }
         public bool HangForcePull { get; set; }
 
+        public override bool AnyMappingNeedsRemoteBootstrap(IEnumerable<CloudSyncMapping> mappings) =>
+            false;
+
         public override async Task<bool> SynchronizeAllAsync(
             IEnumerable<CloudSyncMapping> mappings,
             Action<string> reportStatus,

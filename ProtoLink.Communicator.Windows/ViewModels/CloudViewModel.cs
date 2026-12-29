@@ -102,6 +102,7 @@ public partial class CloudViewModel : ViewModelBase
         // One meta store for Soft Ready + SyncEngine — dual instances let AutoPush rewrite
         // purged rows after E10 delete (Win Cloud folder delete silent no-op class).
         _listingMetaStore = new JsonSyncMetadataStore();
+        _ = Task.Run(() => _listingMetaStore.WarmLoad());
         var folderSynchronizer = new CloudFolderSynchronizer(syncApi, _listingMetaStore);
         _syncStore = syncStore;
         _syncFullErrorReporter = syncFullErrorReporter;
@@ -1126,6 +1127,15 @@ public partial class CloudViewModel : ViewModelBase
         var loadGen = ++_listingLoadGeneration;
         // Supersede any in-flight values hydrate so Refresh cannot stack IncludeValues Take with listing.
         _listingHydrateGeneration++;
+
+        // LFB1: paint listing-cache / Soft Ready / mapped disk before GetEntities so nav stays usable.
+        if (!CloudVirtualNodes.IsVirtual(folderId))
+        {
+            TryPaintListingFromDisk(folderId, selectedId, reset: folderChanged);
+            TryPaintFolderTreeAsap();
+            await YieldForChromePaintAsync();
+            if (loadGen != _listingLoadGeneration || ListedFolderId != folderId) return;
+        }
 
         if (!quiet && !IsForceProgressStatus(_statusText))
             StatusText = "Loading...";

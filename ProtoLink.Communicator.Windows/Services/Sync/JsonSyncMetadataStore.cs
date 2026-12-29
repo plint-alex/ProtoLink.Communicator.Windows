@@ -31,6 +31,22 @@ public sealed class JsonSyncMetadataStore
         // Defer Load() until first read/write — MainWindow ctor must not parse multi‑MB meta before Show (P0 visible window).
     }
 
+    /// <summary>LFB1: parse the JSON store off the UI thread so expand does not block on first 9.7MB load.</summary>
+    public void WarmLoad() => EnsureLoaded();
+
+    /// <summary>LFB1: parent is in the local store (row or any child).</summary>
+    public bool IsParentKnown(Guid parentRemoteId)
+    {
+        if (parentRemoteId == Guid.Empty) return false;
+        EnsureLoaded();
+        lock (_gate)
+        {
+            return _items.Values.Any(i =>
+                i.RemoteId == parentRemoteId
+                || i.ParentRemoteId == parentRemoteId);
+        }
+    }
+
     private static string Key(string mappingId, string path) =>
         $"{mappingId}|{SyncPathUtil.Normalize(path)}";
 

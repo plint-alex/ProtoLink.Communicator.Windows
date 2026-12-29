@@ -5,8 +5,9 @@ using ProtoLink.Communicator.Windows.Utilities;
 namespace ProtoLink.Communicator.Windows.Services.Cloud;
 
 /// <summary>
-/// LocalAppData last-good Cloud folder listings for sick-connection paint.
-/// Writes ASAP on successful listing; lazy deeper expand stays on live tree load.
+/// LocalAppData last-good Cloud folder listings for sick-connection paint
+/// and LFB1 local-first Folders-tree expand.
+/// Writes ASAP on successful listing.
 /// </summary>
 public sealed class CloudListingDiskCache
 {
@@ -32,6 +33,23 @@ public sealed class CloudListingDiskCache
     {
         _root = rootDir;
         Directory.CreateDirectory(_root);
+    }
+
+    /// <summary>LFB1: true when a listing file exists (empty listing is known-empty, not missing).</summary>
+    public bool HasSavedListing(Guid folderId)
+    {
+        if (folderId == Guid.Empty) return false;
+        lock (_io)
+        {
+            try
+            {
+                return File.Exists(PathFor(folderId));
+            }
+            catch
+            {
+                return false;
+            }
+        }
     }
 
     public IReadOnlyList<CachedListingItem> TryLoad(Guid folderId)

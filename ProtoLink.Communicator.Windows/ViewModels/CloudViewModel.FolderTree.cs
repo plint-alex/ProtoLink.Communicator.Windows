@@ -31,6 +31,7 @@ public partial class CloudViewModel
     private readonly HashSet<Guid> _folderTreeExpanded = new();
     private readonly HashSet<Guid> _folderTreeLoaded = new();
     private readonly HashSet<Guid> _folderTreeLoading = new();
+    // LFB1 content-kind cache lives in CloudViewModel.FolderTreeLocalFirst.cs
     private int _folderTreeFolderCount;
     private int _folderTreeRefreshGeneration;
     private bool _folderTreeRefreshRunning;
@@ -329,7 +330,7 @@ public partial class CloudViewModel
                 _folderTreeExpanded);
             if (sameRoot)
             {
-                _folderTreeLoaded.Clear();
+                // LFB1: keep Loaded kids so expand does not wait on GetEntities after Sync reload.
                 _folderTreeLoading.Clear();
                 _folderTreeExpanded.Add(treeRoot);
             }
@@ -350,6 +351,7 @@ public partial class CloudViewModel
             if (!sameRoot && FolderTreeRows.Count == 0)
                 PaintFolderTreeLoadingPlaceholder(treeRoot);
 
+            TryApplyFolderTreeChildrenFromLocalStore(treeRoot);
             if (!await TryEnsureFolderTreeChildrenLoadedAsync(treeRoot))
             {
                 if (refreshGen != _folderTreeRefreshGeneration) return;
@@ -404,6 +406,7 @@ public partial class CloudViewModel
             foreach (var id in _folderTreeExpanded.ToList())
             {
                 if (id == treeRoot) continue;
+                TryApplyFolderTreeChildrenFromLocalStore(id);
                 if (_folderTreeLoaded.Contains(id)) continue;
                 if (!await TryEnsureFolderTreeChildrenLoadedAsync(id))
                     continue; // soft-fail: leave unloaded; expand set stays for retry
@@ -431,6 +434,7 @@ public partial class CloudViewModel
             var id = queue.Dequeue();
             if (CloudFolderTree.IsStartupLoadingPlaceholder(id)) continue;
 
+            TryApplyFolderTreeChildrenFromLocalStore(id);
             if (!_folderTreeLoaded.Contains(id))
             {
                 if (!await TryEnsureFolderTreeChildrenLoadedAsync(id).ConfigureAwait(true))
@@ -438,6 +442,11 @@ public partial class CloudViewModel
                 visited++;
                 // Parent rows may already be visible — refresh chrome as soon as this node completes.
                 RebuildFolderTreeRows();
+                await YieldForChromePaintAsync();
+            }
+            else
+            {
+                visited++;
             }
 
             if (!_folderTreeChildren.TryGetValue(id, out var kids) || kids == null)
@@ -1401,9 +1410,8 @@ public partial class CloudViewModel
         }
 
         _folderTreeChildren[root] = folderKids;
-        // Soft Ready / disk seed is provisional — do not mark Loaded so RefreshFolderTree
-        // still fetches values-light kids (and replaces Loading).
-        _folderTreeLoaded.Remove(root);
+        // LFB1: local seed is enough for first expand paint; network refresh stays background.
+        _folderTreeLoaded.Add(root);
         _folderTreeLoading.Remove(root);
         _folderTreeExpanded.Add(root);
         _folderTreeFolderCount = Math.Max(
@@ -1516,6 +1524,7 @@ public partial class CloudViewModel
     private async Task EnsureFolderTreeChildrenLoadedAsync(Guid parentId)
     {
         if (CloudFolderTree.IsStartupLoadingPlaceholder(parentId)) return;
+        if (TryApplyFolderTreeChildrenFromLocalStore(parentId)) return;
         if (_folderTreeLoaded.Contains(parentId)) return;
         // MLC1: do not blank under-map expands solely for DefaultMaxFolders while disk may have kids.
         if (CloudFolderTree.ShouldBlankExpandForFolderCap(
@@ -2365,7 +2374,7 @@ public partial class CloudViewModel
                 Presence = presence,
                 UnderSyncMap = underPropagated[i],
                 ChromeRollup = painted != resolved ? painted : null,
-                FolderContentKind = ResolveFolderTreeContentKind(row.Id),
+                FolderContentKind = CachedFolderTreeContentKind(row.Id),
                 // LNA1: Local chrome ⇒ never bang (gate after debt/rollup).
                 ShowSyncAttention = CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
                     painted, attention[i])
@@ -2380,7 +2389,7 @@ public partial class CloudViewModel
     /// RSC1: QS1 Decide → content kind for lasting tree glyph. Missing/Cloud-only path → Plain
     /// (NFR-SYNC-1 soft continue).
     /// </summary>
-    private CloudInteractiveListing.FolderContentKind ResolveFolderTreeContentKind(Guid folderId)
+    private CloudInteractiveListing.FolderContentKind ResolveFolderTreeContentKindUncached(Guid folderId)
     {
         if (folderId == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(folderId))
             return CloudInteractiveListing.FolderContentKind.Plain;
@@ -2508,6 +2517,7 @@ public partial class CloudViewModel
         _folderTreeExpanded.Clear();
         _folderTreeLoaded.Clear();
         _folderTreeLoading.Clear();
+        _folderTreeContentKind.Clear();
         _folderTreeFolderCount = 0;
     }
 

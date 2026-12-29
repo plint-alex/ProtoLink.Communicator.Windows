@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Threading;
 using ProtoLink.Communicator.Windows.Models;
+using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services.Sync;
 
 namespace ProtoLink.Communicator.Windows.Services;
@@ -829,7 +830,8 @@ public sealed class CloudMappedSyncCoordinator
     {
         if (_dispatcher == null || _dispatcher.CheckAccess())
             return action();
-        return _dispatcher.InvokeAsync(action).Task;
+        // LFB1: Background so expand/nav Input runs while post-Sync listing reloads.
+        return _dispatcher.InvokeAsync(action, FolderTreeLocalStore.ReloadPriority).Task.Unwrap();
     }
 
     private Task MarshalFireAndForget(Action action)
@@ -839,7 +841,7 @@ public sealed class CloudMappedSyncCoordinator
             action();
             return Task.CompletedTask;
         }
-        return _dispatcher.InvokeAsync(action).Task;
+        return _dispatcher.InvokeAsync(action, FolderTreeLocalStore.ReloadPriority).Task;
     }
 
     /// <summary>Test observation: exclusive lane currently held.</summary>
