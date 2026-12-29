@@ -145,6 +145,33 @@ public class MappedSyncPipelineLfb1Tests
     }
 
     [Fact]
+    public async Task Reconcile_StaleMetaSize_DoesNotPruneOrSkipEmptyRemoteOverwrite()
+    {
+        var fx = CreateFixture("stale-size");
+        try
+        {
+            var localPath = Path.Combine(fx.Root, "local.txt");
+            File.WriteAllText(localPath, new string('x', 64));
+            var row = fx.Store.GetAll(fx.Mapping.Id).Single(m => m.RemoteId == fx.LocalFileId);
+            row.SizeBytes = 1;
+            row.ContentHash = "aa";
+            fx.Store.Upsert(row);
+
+            var handler = new CountingSyncHandler(fx) { EmptyLocalFileBytes = true };
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+            await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.True(File.Exists(localPath), "stale SizeBytes must not hide-prune a listed local file");
+            Assert.Empty(File.ReadAllBytes(localPath));
+        }
+        finally
+        {
+            fx.Cleanup();
+        }
+    }
+
+    [Fact]
     public async Task Reconcile_MissingLocalRoot_SoftFailsAndContinuesSibling()
     {
         var missing = CreateFixture("missing");
@@ -261,6 +288,7 @@ public class MappedSyncPipelineLfb1Tests
 
         public int GetFileCount { get; private set; }
         public List<string> Events { get; } = new();
+        public bool EmptyLocalFileBytes { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -303,7 +331,9 @@ public class MappedSyncPipelineLfb1Tests
                     }
                     if (root != null && id == root.LocalFileId)
                     {
-                        var local = File.ReadAllBytes(Path.Combine(root.Root, "local.txt"));
+                        var local = EmptyLocalFileBytes
+                            ? Array.Empty<byte>()
+                            : File.ReadAllBytes(Path.Combine(root.Root, "local.txt"));
                         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                         {
                             Content = new ByteArrayContent(local)

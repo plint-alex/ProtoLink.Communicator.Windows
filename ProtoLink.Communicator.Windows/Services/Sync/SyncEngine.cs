@@ -106,8 +106,9 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>
-    /// LFB1 step 1: local disk inventory into existing sync-meta rows (sizes/presence).
-    /// Does not upload bytes and does not insert unbound LocalOnly rows (those stay ApplyLocal Adds).
+    /// LFB1 step 1: local disk inventory (enumerate mapped tree). Does not upload bytes
+    /// and does not rewrite last-sync SizeBytes/ContentHash — those stay the Compare/prune
+    /// baseline until step 5. Unbound LocalOnly rows stay ApplyLocal Adds.
     /// Missing mapped path soft-fails and continues (NFR-SYNC-1).
     /// </summary>
     private void InventoryLocalIntoStore(SyncMappingInfo mapping)
@@ -118,30 +119,14 @@ public sealed partial class SyncEngine
             return;
         }
 
-        List<FsEntry> snap;
         try
         {
-            snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
+            _ = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
         }
         catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
                                    || ex is IOException or UnauthorizedAccessException)
         {
             SyncMissingLocalPath.Log("InventoryLocalIntoStore", "", mapping.LocalRootPath, ex);
-            return;
-        }
-
-        var byPath = snap
-            .GroupBy(e => SyncPathUtil.Normalize(e.RelativePath), StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        foreach (var item in _store.GetAll(mapping.Id))
-        {
-            var path = SyncPathUtil.Normalize(item.RelativePath);
-            if (!byPath.TryGetValue(path, out var fs))
-                continue;
-            if (fs.SizeBytes == item.SizeBytes)
-                continue;
-            item.SizeBytes = fs.SizeBytes;
-            _store.Upsert(item);
         }
     }
 

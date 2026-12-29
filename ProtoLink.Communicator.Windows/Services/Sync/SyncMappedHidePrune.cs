@@ -172,6 +172,13 @@ internal static class SyncMappedHidePrune
         if (meta.IsFolder) return false;
         var full = toFull(mapping.LocalRootPath, meta.RelativePath);
         if (!File.Exists(full)) return false;
-        return new FileInfo(full).Length != meta.SizeBytes;
+        if (new FileInfo(full).Length != meta.SizeBytes)
+            return true;
+        // LFB1 inventory stamps SizeBytes before hide-prune. Same-size local edits must
+        // still skip prune when the last-sync hash no longer matches disk.
+        if (string.IsNullOrEmpty(meta.ContentHash))
+            return false;
+        var hashed = ContentHashUtil.TrySha256HexFile(full);
+        return hashed != null && ContentHashUtil.IsLocalContentChanged(meta.ContentHash, hashed);
     }
 }
