@@ -287,6 +287,7 @@ public partial class CloudViewModel
 
     private async Task RefreshFolderTreeCoreAsync()
     {
+        TryRecoverMyCloudRootFromListingCache();
         if (ListedFolderId is not { } listed || CloudVirtualNodes.IsVirtual(listed))
         {
             ClearFolderTree();
@@ -514,6 +515,7 @@ public partial class CloudViewModel
         if (FolderTreeRows.Count > 0)
             return; // last-good chrome retained (no ClearFolderTree on catch)
 
+        TryRecoverMyCloudRootFromListingCache();
         if (ListedFolderId is not { } listed || CloudVirtualNodes.IsVirtual(listed))
             return;
 
@@ -566,6 +568,7 @@ public partial class CloudViewModel
     /// </summary>
     private void TryPaintFolderTreeAsap()
     {
+        TryRecoverMyCloudRootFromListingCache();
         if (ListedFolderId is not { } listed || CloudVirtualNodes.IsVirtual(listed))
             return;
 
@@ -1369,6 +1372,10 @@ public partial class CloudViewModel
                 soft.Where(i => !i.IsVirtualEntry).Select(i => (i.Id, i.Name, i.IsFolder)));
         }
         else
+            seed = Array.Empty<CloudFolderTree.Node>();
+
+        // LFB1: Soft Ready file-only / empty must not skip My Cloud listing-cache mapped roots.
+        if (seed.Count == 0)
         {
             var fromDisk = TryBuildFolderNodesFromListingDisk(treeRootId);
             if (fromDisk.Count > 0)
@@ -1378,8 +1385,6 @@ public partial class CloudViewModel
                 seed = CloudFolderTree.BuildFolderNodesFromListingRows(
                     Items.Where(i => !i.IsVirtualEntry).Select(i => (i.Id, i.Name, i.IsFolder)));
             }
-            else
-                seed = Array.Empty<CloudFolderTree.Node>();
         }
 
         // QSN1: NotesRootPaths (unmapped) join ASAP seed — never wait for GetEntities / status.

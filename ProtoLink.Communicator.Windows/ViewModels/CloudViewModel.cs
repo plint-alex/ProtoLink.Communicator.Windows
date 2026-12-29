@@ -1282,7 +1282,7 @@ public partial class CloudViewModel : ViewModelBase
                 // stranded ShowFolderTree=false while contents later recovered (1.0.90 Session-1).
                 // First paint: RefreshFolderTreeAsync only runs on success — paint stub when empty
                 // so Waiting for network still shows Folders column (1.0.91 Session-1 FAIL).
-                EnsureFolderTreeChromeOnListingSoftFail();
+                TryPaintFolderTreeAsap();
                 ReportCaughtException(ex, asNetworkFailure: true);
                 // Duplicate/bloated CloudRoot listing timeout → hub so Refresh can recover (not stuck on Drive).
                 // Never hub-fallback when last-good listing rows are painted (CACHE_PAINT_CLOUD wipe).
@@ -1841,6 +1841,8 @@ public partial class CloudViewModel : ViewModelBase
     private bool TryPaintListingFromDisk(Guid folderId, Guid? selectedId, bool reset)
     {
         if (CloudVirtualNodes.IsVirtual(folderId)) return false;
+        if (!_listingDiskCache.HasSavedListing(folderId))
+            return false;
         var cached = _listingDiskCache.TryLoad(folderId);
         if (!PreferOnlineUiCache.ShouldPaintCacheBeforeOnline(cached.Count > 0))
             return false;

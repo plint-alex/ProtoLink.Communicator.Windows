@@ -35,21 +35,15 @@ public sealed class CloudListingDiskCache
         Directory.CreateDirectory(_root);
     }
 
-    /// <summary>LFB1: true when a listing file exists (empty listing is known-empty, not missing).</summary>
+    /// <summary>
+    /// LFB1: true when a listing file parses as this folder (empty listing is known-empty).
+    /// Corrupt / NUL / mismatched files are missing, not known-empty.
+    /// </summary>
     public bool HasSavedListing(Guid folderId)
     {
         if (folderId == Guid.Empty) return false;
         lock (_io)
-        {
-            try
-            {
-                return File.Exists(PathFor(folderId));
-            }
-            catch
-            {
-                return false;
-            }
-        }
+            return TryReadUnlocked(folderId, quarantineCorrupt: true, out _);
     }
 
     public IReadOnlyList<CachedListingItem> TryLoad(Guid folderId)
@@ -57,28 +51,47 @@ public sealed class CloudListingDiskCache
         if (folderId == Guid.Empty) return Array.Empty<CachedListingItem>();
         lock (_io)
         {
+            if (!TryReadUnlocked(folderId, quarantineCorrupt: true, out var items))
+                return Array.Empty<CachedListingItem>();
+            return items;
+        }
+    }
+
+    /// <summary>
+    /// LFB1 cold start: recover the listing-cache folder that already lists a mapped Cloud id
+    /// so Folders tree can pin My Cloud before Api discovery.
+    /// </summary>
+    public bool TryFindParentFolderIdListingAny(IEnumerable<Guid> childIds, out Guid parentFolderId)
+    {
+        parentFolderId = Guid.Empty;
+        var want = childIds as HashSet<Guid> ?? childIds.Where(id => id != Guid.Empty).ToHashSet();
+        if (want.Count == 0) return false;
+        lock (_io)
+        {
             try
             {
-                var path = PathFor(folderId);
-                if (!File.Exists(path)) return Array.Empty<CachedListingItem>();
-                var dto = JsonSerializer.Deserialize<ListingFile>(File.ReadAllText(path), JsonOptions);
-                if (dto?.Items == null || dto.FolderId != folderId)
-                    return Array.Empty<CachedListingItem>();
-                return dto.Items
-                    .Where(i => i.Id != Guid.Empty)
-                    .Select(i => new CachedListingItem(
-                        i.Id,
-                        string.IsNullOrWhiteSpace(i.Name) ? i.Id.ToString("D") : i.Name,
-                        i.IsFolder,
-                        i.MimeType,
-                        i.UpdateTimeUtc.Kind == DateTimeKind.Utc
-                            ? i.UpdateTimeUtc
-                            : i.UpdateTimeUtc.ToUniversalTime()))
-                    .ToList();
+                if (!Directory.Exists(_root)) return false;
+                Guid best = Guid.Empty;
+                var bestHits = 0;
+                foreach (var file in Directory.EnumerateFiles(_root, "listing-*.json"))
+                {
+                    if (!TryParseFolderIdFromListingFileName(file, out var folderId))
+                        continue;
+                    if (!TryReadUnlocked(folderId, quarantineCorrupt: false, out var items))
+                        continue;
+                    var hits = items.Count(i => want.Contains(i.Id));
+                    if (hits <= bestHits) continue;
+                    bestHits = hits;
+                    best = folderId;
+                }
+
+                if (bestHits <= 0 || best == Guid.Empty) return false;
+                parentFolderId = best;
+                return true;
             }
             catch
             {
-                return Array.Empty<CachedListingItem>();
+                return false;
             }
         }
     }
@@ -173,6 +186,82 @@ public sealed class CloudListingDiskCache
             }
             return touched;
         }
+    }
+
+    private bool TryReadUnlocked(
+        Guid folderId,
+        bool quarantineCorrupt,
+        out IReadOnlyList<CachedListingItem> items)
+    {
+        items = Array.Empty<CachedListingItem>();
+        try
+        {
+            var path = PathFor(folderId);
+            if (!File.Exists(path)) return false;
+            var text = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(text) || text.IndexOf('\0') >= 0)
+            {
+                if (quarantineCorrupt) QuarantineCorruptUnlocked(path);
+                return false;
+            }
+
+            var dto = JsonSerializer.Deserialize<ListingFile>(text, JsonOptions);
+            if (dto?.Items == null || dto.FolderId != folderId)
+            {
+                if (quarantineCorrupt) QuarantineCorruptUnlocked(path);
+                return false;
+            }
+
+            items = dto.Items
+                .Where(i => i.Id != Guid.Empty)
+                .Select(i => new CachedListingItem(
+                    i.Id,
+                    string.IsNullOrWhiteSpace(i.Name) ? i.Id.ToString("D") : i.Name,
+                    i.IsFolder,
+                    i.MimeType,
+                    i.UpdateTimeUtc.Kind == DateTimeKind.Utc
+                        ? i.UpdateTimeUtc
+                        : i.UpdateTimeUtc.ToUniversalTime()))
+                .ToList();
+            return true;
+        }
+        catch
+        {
+            if (quarantineCorrupt)
+            {
+                try { QuarantineCorruptUnlocked(PathFor(folderId)); }
+                catch { /* best-effort NFR-SYNC-1 */ }
+            }
+
+            return false;
+        }
+    }
+
+    private static void QuarantineCorruptUnlocked(string path)
+    {
+        if (!File.Exists(path)) return;
+        var dest = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+        try
+        {
+            if (File.Exists(dest)) File.Delete(dest);
+            File.Move(path, dest);
+        }
+        catch
+        {
+            // Best-effort: leave the corrupt file; callers treat it as missing.
+        }
+    }
+
+    private static bool TryParseFolderIdFromListingFileName(string path, out Guid folderId)
+    {
+        folderId = Guid.Empty;
+        var name = Path.GetFileNameWithoutExtension(path);
+        const string prefix = "listing-";
+        if (name == null
+            || !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            || name.Length != prefix.Length + 32)
+            return false;
+        return Guid.TryParseExact(name[prefix.Length..], "N", out folderId);
     }
 
     private string PathFor(Guid folderId) =>

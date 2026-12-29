@@ -58,6 +58,38 @@ public class CloudListingDiskCacheTests : IDisposable
     }
 
     [Fact]
+    public void Listing_NulFile_IsMissingNotKnownEmpty()
+    {
+        var folder = Guid.Parse("901a0251-aca6-aad4-f250-682d55c4a771");
+        var path = Path.Combine(_dir, $"listing-{folder:N}.json");
+        File.WriteAllBytes(path, new byte[104]);
+
+        Assert.False(_cache.HasSavedListing(folder));
+        Assert.Empty(_cache.TryLoad(folder));
+        Assert.False(File.Exists(path));
+        Assert.False(PreferOnlineUiCache.ShouldOpenLastOpenFromListingDisk(hasListingDiskPayload: false));
+    }
+
+    [Fact]
+    public void TryFindParentFolderIdListingAny_FindsHubThatListsMappedRoot()
+    {
+        var myCloud = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");
+        var ut1 = Guid.Parse("61d332d2-8bbb-4ee0-a2da-e5ddb667e153");
+        var plru = Guid.Parse("ae7c01a2-f94d-4c49-a146-5ae355534c08");
+        _cache.SaveAsap(myCloud, new[]
+        {
+            new CloudListingDiskCache.CachedListingItem(
+                ut1, "User_Test_1", IsFolder: true, MimeType: null, UpdateTimeUtc: DateTime.UtcNow),
+            new CloudListingDiskCache.CachedListingItem(
+                plru, "Protolink.ru", IsFolder: true, MimeType: null, UpdateTimeUtc: DateTime.UtcNow)
+        });
+
+        Assert.True(_cache.TryFindParentFolderIdListingAny(new[] { ut1, plru }, out var parent));
+        Assert.Equal(myCloud, parent);
+        Assert.False(_cache.TryFindParentFolderIdListingAny(new[] { Guid.NewGuid() }, out _));
+    }
+
+    [Fact]
     public void SickPaint_Policy_OpensLastOpenWhenListingDiskPresent()
     {
         var myCloud = Guid.Parse("8aec679c-a389-46b9-8105-8a5b238ee979");

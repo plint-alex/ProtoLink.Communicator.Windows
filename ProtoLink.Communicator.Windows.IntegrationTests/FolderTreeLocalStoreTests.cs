@@ -97,6 +97,13 @@ public class FolderTreeLocalStoreTests
                 "{\"folderId\":\"" + folderId.ToString("D") + "\",\"savedUtc\":\"2026-12-29T00:00:00Z\",\"items\":[]}");
             Assert.True(cache.HasSavedListing(folderId));
             Assert.Empty(cache.TryLoad(folderId));
+
+            var corruptId = Guid.NewGuid();
+            var corruptPath = Path.Combine(root, $"listing-{corruptId:N}.json");
+            File.WriteAllBytes(corruptPath, new byte[104]);
+            Assert.False(cache.HasSavedListing(corruptId));
+            Assert.Empty(cache.TryLoad(corruptId));
+            Assert.False(File.Exists(corruptPath));
         }
         finally
         {

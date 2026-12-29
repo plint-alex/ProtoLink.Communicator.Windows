@@ -82,11 +82,18 @@ public partial class CloudViewModel
         // CTS1: paint LastOpen from listing disk BEFORE Api discovery / ancestry walks so
         // Folders tree + contents are not blank for multi-second Sync/Api waits.
         // Does not crown LastOpen as My Cloud (_myCloudRootId stays unset until ApplyCanonical).
+        // Corrupt/NUL LastOpen listing-cache is missing — recover My Cloud hub from mapped listings.
+        TryRecoverMyCloudRootFromListingCache();
         if (lastId is { } earlyId
             && PreferOnlineUiCache.ShouldOpenLastOpenFromListingDisk(
-                _listingDiskCache.TryLoad(earlyId).Count > 0))
+                _listingDiskCache.HasSavedListing(earlyId)
+                && _listingDiskCache.TryLoad(earlyId).Count > 0))
         {
             await TryOpenLastOpenFromListingDiskAsync(earlyId).ConfigureAwait(true);
+        }
+        else if (FolderTreeRows.Count == 0)
+        {
+            await TryOpenMyCloudFromListingDiskAsync().ConfigureAwait(true);
         }
 
         // Resolve canonical My Cloud before authoritative LastOpen so a Drive-style duplicate
@@ -143,6 +150,9 @@ public partial class CloudViewModel
                 return;
         }
 
+        if (await TryOpenMyCloudFromListingDiskAsync().ConfigureAwait(true))
+            return;
+
         await EnsureRootOrListingDiskAsync(lastId);
     }
 
@@ -161,6 +171,8 @@ public partial class CloudViewModel
             if (lastOpenId is { } id
                 && await TryOpenLastOpenFromListingDiskAsync(id).ConfigureAwait(true))
                 return;
+            if (await TryOpenMyCloudFromListingDiskAsync().ConfigureAwait(true))
+                return;
             throw;
         }
     }
@@ -172,7 +184,8 @@ public partial class CloudViewModel
     {
         if (lastOpenId == Guid.Empty) return false;
         var cached = _listingDiskCache.TryLoad(lastOpenId);
-        if (!PreferOnlineUiCache.ShouldOpenLastOpenFromListingDisk(cached.Count > 0))
+        if (!_listingDiskCache.HasSavedListing(lastOpenId)
+            || !PreferOnlineUiCache.ShouldOpenLastOpenFromListingDisk(cached.Count > 0))
             return false;
 
         var lang = _settingsService.LoadSettings().UiLanguage;
@@ -211,6 +224,47 @@ public partial class CloudViewModel
             lastOpenId,
             ShareSheetStrings.CloudHub(lang),
             myCloudName);
+        _history.Clear();
+        _locations.Clear();
+        await OpenAsync(open.Entity, open.Breadcrumb, pushHistory: false).ConfigureAwait(true);
+        return true;
+    }
+
+    /// <summary>
+    /// LFB1: recover canonical-looking My Cloud id from listing-cache parents of SyncMapping ids
+    /// when Api discovery has not finished. Does not mark roots as Api-proven.
+    /// </summary>
+    private void TryRecoverMyCloudRootFromListingCache()
+    {
+        if (_myCloudRootId != Guid.Empty) return;
+        var mapped = SyncMappings.Select(m => m.CloudFolderId).Where(id => id != Guid.Empty);
+        if (!_listingDiskCache.TryFindParentFolderIdListingAny(mapped, out var hub) || hub == Guid.Empty)
+            return;
+        _myCloudRootId = hub;
+        _folderTreeCodes[hub] = CloudEntityCodes.CloudRoot;
+        if (!_folderTreeNames.ContainsKey(hub))
+        {
+            _folderTreeNames[hub] = ShareSheetStrings.MyCloud(
+                _settingsService.LoadSettings().UiLanguage);
+        }
+    }
+
+    /// <summary>
+    /// LFB1: LastOpen unknown/corrupt — open My Cloud from listing-cache / mappings so Folders
+    /// tree + look tabs paint without waiting Sync/GetEntities.
+    /// </summary>
+    private async Task<bool> TryOpenMyCloudFromListingDiskAsync()
+    {
+        TryRecoverMyCloudRootFromListingCache();
+        if (_myCloudRootId == Guid.Empty) return false;
+        if (ListedFolderId == _myCloudRootId && FolderTreeRows.Count > 0)
+            return true;
+
+        var lang = _settingsService.LoadSettings().UiLanguage;
+        var open = CloudEntityRestore.BuildOfflineMyCloudOpen(
+            _myCloudRootId,
+            ShareSheetStrings.CloudHub(lang),
+            ShareSheetStrings.MyCloud(lang));
         _history.Clear();
         _locations.Clear();
         await OpenAsync(open.Entity, open.Breadcrumb, pushHistory: false).ConfigureAwait(true);
