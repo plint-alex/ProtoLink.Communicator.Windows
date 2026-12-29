@@ -23,6 +23,20 @@ public sealed class SyncFolderCompleteSettleTests
     }
 
     [Fact]
+    public void BoundMetaRelativePaths_IgnoresUnboundLocalOnlyRows()
+    {
+        var meta = new[]
+        {
+            new SyncItemMeta { RelativePath = "bound.txt", RemoteId = Guid.NewGuid() },
+            new SyncItemMeta { RelativePath = "unbound.txt", RemoteId = Guid.Empty }
+        };
+        var bound = SyncFolderCompleteSettle.BoundMetaRelativePaths(meta).ToList();
+        Assert.Equal(new[] { "bound.txt" }, bound);
+        Assert.Equal(1, SyncFolderCompleteSettle.CountUnsetLocalPaths(
+            new[] { "bound.txt", "unbound.txt" }, bound));
+    }
+
+    [Fact]
     public void ShouldRunAnotherPass_StopsWhenSettled()
     {
         var last = new SyncFolderCompleteSettle.PassResult(Applied: 3, RemainingUnsetLocal: 0, RetriableSkips: 0);

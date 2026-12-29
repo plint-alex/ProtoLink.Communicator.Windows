@@ -849,6 +849,22 @@ public sealed partial class SyncEngine
                             continue;
                         }
                         var len = new FileInfo(full).Length;
+                        // MSC3 leftover: Cloud evidence files can land while AutoPush getFile
+                        // (45s/file) starves the 60s budget before RemoteId meta write.
+                        // Bind first so leftover clears; bytes follow.
+                        BindLocalFileMeta(
+                            mapping, path, existingRemote.Entry.Id, existingRemote.Entry.ParentId,
+                            full, len, existingRemote.Entry.UpdateTime);
+                        dirty.Add(path);
+                        applied++;
+                        if (remoteInMapping.Count == 0)
+                        {
+                            // AutoPush has no Walk inventory. Listing already proved the CloudFile.
+                            // AddFile keeps a missing blob honest without a getFile per leftover.
+                            if (len > 0)
+                                await TryUploadLocalBytesAsync(existingRemote.Entry.Id, full, name, ct);
+                            continue;
+                        }
                         var remoteSize = existingRemote.Entry.SizeBytes;
                         var localLooksStub = len == 0 || (len < 64 && remoteSize is > 0 && remoteSize > len);
                         if (localLooksStub)
@@ -857,19 +873,10 @@ public sealed partial class SyncEngine
                             if (cloudBytes != null)
                             {
                                 await MappedFolderIoGate.WriteAllBytesAsync(full, cloudBytes, ct);
-                                _store.Upsert(new SyncItemMeta
-                                {
-                                    MappingId = mapping.Id,
-                                    RemoteId = existingRemote.Entry.Id,
-                                    ParentRemoteId = existingRemote.Entry.ParentId,
-                                    RelativePath = path,
-                                    IsFolder = false,
-                                    SizeBytes = cloudBytes.Length,
-                                    ContentHash = ContentHashUtil.Sha256Hex(cloudBytes),
-                                    RemoteUpdateTime = existingRemote.Entry.UpdateTime ?? DateTime.UtcNow
-                                });
-                                dirty.Add(path);
-                                applied++;
+                                BindLocalFileMeta(
+                                    mapping, path, existingRemote.Entry.Id, existingRemote.Entry.ParentId,
+                                    full, cloudBytes.Length, existingRemote.Entry.UpdateTime,
+                                    ContentHashUtil.Sha256Hex(cloudBytes));
                             }
                             continue;
                         }
@@ -885,27 +892,7 @@ public sealed partial class SyncEngine
                             {
                                 SyncRemoteDownload.LogFailed(
                                     "ApplyLocalPhase.Added", path, existingRemote.Entry.Id);
-                                continue;
                             }
-                            var missingBlobHash = ContentHashUtil.TrySha256HexFile(full);
-                            if (missingBlobHash == null)
-                            {
-                                SyncMissingLocalPath.Log("ApplyLocalPhase.Added", path, full);
-                                continue;
-                            }
-                            _store.Upsert(new SyncItemMeta
-                            {
-                                MappingId = mapping.Id,
-                                RemoteId = existingRemote.Entry.Id,
-                                ParentRemoteId = existingRemote.Entry.ParentId,
-                                RelativePath = path,
-                                IsFolder = false,
-                                SizeBytes = len,
-                                ContentHash = missingBlobHash,
-                                RemoteUpdateTime = DateTime.UtcNow
-                            });
-                            applied++;
-                            dirty.Add(path);
                             continue;
                         }
                         var localHash = ContentHashUtil.TrySha256HexFile(full);
@@ -1029,35 +1016,20 @@ public sealed partial class SyncEngine
                             SyncMissingLocalPath.Log("ApplyLocalPhase.Added", path, addFull);
                             continue;
                         }
+                        BindLocalFileMeta(
+                            mapping, path, id, parentId.Value, addFull,
+                            a.Entry.SizeBytes, DateTime.UtcNow, a.Entry.ContentHash);
+                        dirty.Add(path);
+                        applied++;
                         // Empty local: still adopt meta (honest Local-only→Both link); skip AddFile
                         // so we do not upload empty over a possibly non-empty sibling body.
                         if (new FileInfo(addFull).Length > 0)
                         {
-                            // CDC1: skip AddFile when Delete confirmed on this remote id.
                             if (CloudTransferAbortGate.IsAborted(id))
                                 continue;
-                            using var adoptLease = CloudTransferAbortGate.BeginItem(id, ct);
-                            ReportByteActivity(path, MappedSyncByteDirection.Upload);
-                            await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(
-                                addFull, adoptLease.Token);
-                            await _api.AddFileAsync(
-                                id, addName, content, MimeTypes.GetMimeType(addName),
-                                progress: null, cancellationToken: adoptLease.Token);
-                            if (CloudTransferAbortGate.IsAborted(id))
-                                continue;
+                            await TryUploadLocalBytesAsync(id, addFull, addName, ct);
                         }
-                    }
-                    string reuseHash = "";
-                    if (!a.Entry.IsFolder)
-                    {
-                        if (a.Entry.ContentHash.Length > 0)
-                            reuseHash = a.Entry.ContentHash;
-                        else
-                        {
-                            reuseHash = ContentHashUtil.TrySha256HexFile(addFull) ?? "";
-                            if (reuseHash.Length == 0)
-                                SyncMissingLocalPath.Log("ApplyLocalPhase.Added", path, addFull);
-                        }
+                        continue;
                     }
                     _store.Upsert(new SyncItemMeta
                     {
@@ -1065,9 +1037,8 @@ public sealed partial class SyncEngine
                         RemoteId = id,
                         ParentRemoteId = parentId.Value,
                         RelativePath = SyncPathUtil.Normalize(a.Entry.RelativePath),
-                        IsFolder = a.Entry.IsFolder,
+                        IsFolder = true,
                         SizeBytes = a.Entry.SizeBytes,
-                        ContentHash = reuseHash,
                         RemoteUpdateTime = DateTime.UtcNow
                     });
                     dirty.Add(SyncPathUtil.Normalize(a.Entry.RelativePath));
@@ -1240,7 +1211,7 @@ public sealed partial class SyncEngine
         var metaAfter = _store.GetAll(mapping.Id);
         var remainingUnset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
             snap.Select(e => e.RelativePath),
-            metaAfter.Select(m => m.RelativePath));
+            SyncFolderCompleteSettle.BoundMetaRelativePaths(metaAfter));
         return new SyncFolderCompleteSettle.PassResult(applied, remainingUnset, retriableSkips);
     }
 
@@ -1772,7 +1743,9 @@ public sealed partial class SyncEngine
     {
         if (string.IsNullOrEmpty(parentPath)) return mapping.CloudFolderId;
         return _store.GetAll(mapping.Id)
-            .FirstOrDefault(i => SyncPathUtil.Normalize(i.RelativePath) == SyncPathUtil.Normalize(parentPath))
+            .FirstOrDefault(i =>
+                i.RemoteId != Guid.Empty
+                && SyncPathUtil.Normalize(i.RelativePath) == SyncPathUtil.Normalize(parentPath))
             ?.RemoteId;
     }
 
@@ -2056,43 +2029,36 @@ public sealed partial class SyncEngine
                     continue;
                 }
 
-                if (!p.IsFolder)
+                if (!p.IsFolder && !File.Exists(p.FullPath))
                 {
-                    if (!File.Exists(p.FullPath))
-                    {
-                        SyncMissingLocalPath.Log("ApplyLocalPhase.Added", p.RelativePath, p.FullPath);
-                        continue;
-                    }
-
-                    ReportByteActivity(p.RelativePath, MappedSyncByteDirection.Upload);
-                    await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(p.FullPath, ct);
-                    await _api.AddFileAsync(id, p.Name, content, MimeTypes.GetMimeType(p.Name));
+                    SyncMissingLocalPath.Log("ApplyLocalPhase.Added", p.RelativePath, p.FullPath);
+                    continue;
                 }
 
-                var addHash = "";
-                if (!p.IsFolder)
+                // Bind RemoteId before AddFile so AutoPush budget cancel cannot leave
+                // Cloud leftover evidence listed while local meta stays unset.
+                if (p.IsFolder)
                 {
-                    if (p.ContentHash.Length > 0)
-                        addHash = p.ContentHash;
-                    else
+                    _store.Upsert(new SyncItemMeta
                     {
-                        addHash = ContentHashUtil.TrySha256HexFile(p.FullPath) ?? "";
-                        if (addHash.Length == 0)
-                            SyncMissingLocalPath.Log("ApplyLocalPhase.Added", p.RelativePath, p.FullPath);
-                    }
+                        MappingId = mapping.Id,
+                        RemoteId = id,
+                        ParentRemoteId = p.ParentId,
+                        RelativePath = p.RelativePath,
+                        IsFolder = true,
+                        SizeBytes = p.SizeBytes,
+                        RemoteUpdateTime = DateTime.UtcNow
+                    });
+                }
+                else
+                {
+                    BindLocalFileMeta(
+                        mapping, p.RelativePath, id, p.ParentId, p.FullPath, p.SizeBytes,
+                        DateTime.UtcNow, p.ContentHash);
+                    if (new FileInfo(p.FullPath).Length > 0)
+                        await TryUploadLocalBytesAsync(id, p.FullPath, p.Name, ct);
                 }
 
-                _store.Upsert(new SyncItemMeta
-                {
-                    MappingId = mapping.Id,
-                    RemoteId = id,
-                    ParentRemoteId = p.ParentId,
-                    RelativePath = p.RelativePath,
-                    IsFolder = p.IsFolder,
-                    SizeBytes = p.SizeBytes,
-                    ContentHash = addHash,
-                    RemoteUpdateTime = DateTime.UtcNow
-                });
                 applied++;
             }
             catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
@@ -2128,7 +2094,7 @@ public sealed partial class SyncEngine
             {
                 var remainingBefore = SyncFolderCompleteSettle.CountUnsetLocalPaths(
                     fs.Select(e => e.RelativePath),
-                    _store.GetAll(mapping.Id).Select(m => m.RelativePath));
+                    SyncFolderCompleteSettle.BoundMetaRelativePaths(_store.GetAll(mapping.Id)));
                 if (remainingBefore == 0)
                     break;
             }
@@ -2143,7 +2109,7 @@ public sealed partial class SyncEngine
 
             var remainingAfter = SyncFolderCompleteSettle.CountUnsetLocalPaths(
                 fs.Select(e => e.RelativePath),
-                _store.GetAll(mapping.Id).Select(m => m.RelativePath));
+                SyncFolderCompleteSettle.BoundMetaRelativePaths(_store.GetAll(mapping.Id)));
             var passResult = new SyncFolderCompleteSettle.PassResult(
                 appliedThisPass, remainingAfter, retriableSkips);
             if (!SyncFolderCompleteSettle.ShouldRunAnotherPass(pass + 1, passResult))
@@ -2432,6 +2398,41 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>
+    /// MSC3 leftover: write local meta RemoteId as soon as listing matches a mapped file.
+    /// AutoPush must not wait on getFile/AddFile before leftover can settle.
+    /// </summary>
+    private void BindLocalFileMeta(
+        SyncMappingInfo mapping,
+        string relativePath,
+        Guid remoteId,
+        Guid parentRemoteId,
+        string full,
+        long sizeBytes,
+        DateTime? remoteUpdateTime,
+        string? contentHash = null)
+    {
+        var hash = contentHash ?? "";
+        if (hash.Length == 0)
+        {
+            hash = ContentHashUtil.TrySha256HexFile(full) ?? "";
+            if (hash.Length == 0)
+                SyncMissingLocalPath.Log("BindLocalFileMeta", relativePath, full);
+        }
+
+        _store.Upsert(new SyncItemMeta
+        {
+            MappingId = mapping.Id,
+            RemoteId = remoteId,
+            ParentRemoteId = parentRemoteId,
+            RelativePath = SyncPathUtil.Normalize(relativePath),
+            IsFolder = false,
+            SizeBytes = sizeBytes,
+            ContentHash = hash,
+            RemoteUpdateTime = remoteUpdateTime ?? DateTime.UtcNow
+        });
+    }
+
+    /// <summary>
     /// Upload local file bytes onto an existing CloudFile id. Used when listing proves the
     /// entity exists but getFile is 404 (no blob) and the mapped local file is present.
     /// </summary>
@@ -2478,7 +2479,7 @@ public sealed partial class SyncEngine
         var snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
         var unset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
             snap.Select(e => e.RelativePath),
-            _store.GetAll(mapping.Id).Where(m => m.RemoteId != Guid.Empty).Select(m => m.RelativePath));
+            SyncFolderCompleteSettle.BoundMetaRelativePaths(_store.GetAll(mapping.Id)));
         if (unset == 0)
             _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
     }

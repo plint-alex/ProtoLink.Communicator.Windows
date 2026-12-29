@@ -40,6 +40,44 @@ public class SyncMappedLeftoverEvidenceUploadTests
     }
 
     [Fact]
+    public async Task PushLocal_CloudListedEvidenceFiles_BindMetaWithoutGetFile()
+    {
+        var fx = CreateBoundFolderFixture(includeEvidenceOnCloud: true);
+        var handler = new EvidenceHandler(fx) { HangGetFile = true };
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+
+        var applied = await engine.PushLocalChangesAsync(new[] { fx.Mapping });
+        Assert.True(applied > 0, "listed leftover evidence files must bind");
+        Assert.Equal(0, handler.GetFileCount);
+        AssertBound(fx, "Agents/roles/devops/done/P1-install-test/evidence");
+        AssertBound(fx, "Agents/roles/devops/done/P1-install-test/evidence/install-pf.log");
+        AssertBound(fx, "Agents/roles/devops/done/P1-install-test/evidence/win-qs.png");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(fx.MetaDir, "cloud-sync-metadata.json")));
+        Assert.True(doc.RootElement.GetProperty("LastSync").TryGetProperty(fx.Mapping.Id, out _));
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
+    public async Task Reconcile_CloudListedEvidenceFiles_BindLocalMeta()
+    {
+        var fx = CreateBoundFolderFixture(includeEvidenceOnCloud: true);
+        var handler = new EvidenceHandler(fx);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+
+        await engine.ReconcileAllAsync(new[] { fx.Mapping });
+        AssertBound(fx, "Agents/roles/devops/done/P1-install-test/evidence/install-pf.log");
+        AssertBound(fx, "Agents/roles/devops/done/P1-install-test/evidence/win-qs.png");
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
     public async Task PushLocal_QueueMove_UploadsEvidenceFilesMissingFromMeta()
     {
         var fx = CreateQueueMoveFixture();
@@ -297,6 +335,8 @@ public class SyncMappedLeftoverEvidenceUploadTests
         private readonly Dictionary<Guid, byte[]> _blobs = new();
         public int AddFileCount { get; private set; }
         public int AddParentCount { get; private set; }
+        public int GetFileCount { get; private set; }
+        public bool HangGetFile { get; init; }
 
         public EvidenceHandler(Fixture fx)
         {
@@ -353,6 +393,9 @@ public class SyncMappedLeftoverEvidenceUploadTests
             }
             if (path.Contains("getFile", StringComparison.OrdinalIgnoreCase))
             {
+                GetFileCount++;
+                if (HangGetFile)
+                    await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
                 var idText = path.Split('/').LastOrDefault() ?? "";
                 if (!Guid.TryParse(idText, out var id) || !_blobs.TryGetValue(id, out var bytes))
                     return new HttpResponseMessage(HttpStatusCode.NotFound);

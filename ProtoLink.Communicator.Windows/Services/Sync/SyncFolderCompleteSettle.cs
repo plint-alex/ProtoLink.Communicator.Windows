@@ -13,6 +13,13 @@ public static class SyncFolderCompleteSettle
     public readonly record struct PassResult(int Applied, int RemainingUnsetLocal, int RetriableSkips);
 
     /// <summary>
+    /// Paths that already carry a Cloud RemoteId. LFB1 unbound LocalOnly inventory rows
+    /// must not count as settled leftover binds.
+    /// </summary>
+    public static IEnumerable<string> BoundMetaRelativePaths(IEnumerable<SyncItemMeta> meta) =>
+        meta.Where(m => m.RemoteId != Guid.Empty).Select(m => m.RelativePath);
+
+    /// <summary>
     /// Count snap paths that still lack sync-meta after a pass (lasting LocalOnly candidates).
     /// </summary>
     public static int CountUnsetLocalPaths(
