@@ -145,6 +145,38 @@ public class MappedSyncPipelineLfb1Tests
     }
 
     [Fact]
+    public async Task Reconcile_BytesOff_InventoriesNewLocalFileIntoStoreWithoutUpload()
+    {
+        var fx = CreateFixture("inv-bytes-off");
+        try
+        {
+            var extra = Path.Combine(fx.Root, "extra-local.txt");
+            File.WriteAllText(extra, "extra-bytes-off");
+            var bound = fx.Store.GetAll(fx.Mapping.Id).Single(m => m.RemoteId == fx.LocalFileId);
+            var baselineSize = bound.SizeBytes;
+            File.WriteAllText(Path.Combine(fx.Root, "local.txt"), new string('z', 80));
+
+            var handler = new CountingSyncHandler(fx);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var engine = new SyncEngine(fx.Store, new CloudApiService(http)) { FileBytesEnabled = false };
+
+            await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            var extraRow = fx.Store.GetAll(fx.Mapping.Id).Single(m => m.RelativePath == "extra-local.txt");
+            Assert.Equal(Guid.Empty, extraRow.RemoteId);
+            Assert.Equal("extra-bytes-off".Length, extraRow.SizeBytes);
+            var after = fx.Store.GetAll(fx.Mapping.Id).Single(m => m.RemoteId == fx.LocalFileId);
+            Assert.Equal(baselineSize, after.SizeBytes);
+            Assert.Equal(0, handler.AddFileCount);
+            Assert.True(File.Exists(extra));
+        }
+        finally
+        {
+            fx.Cleanup();
+        }
+    }
+
+    [Fact]
     public async Task Reconcile_StaleMetaSize_DoesNotPruneOrSkipEmptyRemoteOverwrite()
     {
         var fx = CreateFixture("stale-size");
@@ -287,6 +319,7 @@ public class MappedSyncPipelineLfb1Tests
         public CountingSyncHandler(params Fixture[] roots) => _roots = roots;
 
         public int GetFileCount { get; private set; }
+        public int AddFileCount { get; private set; }
         public List<string> Events { get; } = new();
         public bool EmptyLocalFileBytes { get; set; }
 
@@ -348,6 +381,16 @@ public class MappedSyncPipelineLfb1Tests
             {
                 var body = request.Content?.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult() ?? "";
                 return Task.FromResult(OfflineAddEntitiesStub.Respond(body));
+            }
+
+            if (path.Contains("AddFile", StringComparison.OrdinalIgnoreCase)
+                || path.Contains("addFile", StringComparison.OrdinalIgnoreCase))
+            {
+                AddFileCount++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                });
             }
 
             if (path.Contains("AddEntity", StringComparison.OrdinalIgnoreCase))

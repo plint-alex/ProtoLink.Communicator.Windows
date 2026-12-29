@@ -106,9 +106,10 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>
-    /// LFB1 step 1: local disk inventory (enumerate mapped tree). Does not upload bytes
-    /// and does not rewrite last-sync SizeBytes/ContentHash — those stay the Compare/prune
-    /// baseline until step 5. Unbound LocalOnly rows stay ApplyLocal Adds.
+    /// LFB1 step 1: local disk inventory into the sync-meta store. Does not upload bytes
+    /// and does not rewrite last-sync SizeBytes/ContentHash on bound rows — those stay the
+    /// Compare/prune baseline until step 5. New local paths become unbound LocalOnly rows
+    /// so step 2 can paint them from the store; ApplyLocal still treats those rows as Adds.
     /// Missing mapped path soft-fails and continues (NFR-SYNC-1).
     /// </summary>
     private void InventoryLocalIntoStore(SyncMappingInfo mapping)
@@ -119,14 +120,58 @@ public sealed partial class SyncEngine
             return;
         }
 
+        List<FsEntry> snap;
         try
         {
-            _ = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
+            snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
         }
         catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
                                    || ex is IOException or UnauthorizedAccessException)
         {
             SyncMissingLocalPath.Log("InventoryLocalIntoStore", "", mapping.LocalRootPath, ex);
+            return;
+        }
+
+        var onDisk = snap
+            .GroupBy(e => SyncPathUtil.Normalize(e.RelativePath), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var existing = _store.GetAll(mapping.Id);
+        var byPath = existing
+            .GroupBy(e => SyncPathUtil.Normalize(e.RelativePath), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+        foreach (var item in existing)
+        {
+            if (item.RemoteId != Guid.Empty)
+                continue;
+            var path = SyncPathUtil.Normalize(item.RelativePath);
+            if (!onDisk.ContainsKey(path))
+                _store.Delete(mapping.Id, path);
+        }
+
+        foreach (var fs in onDisk.Values)
+        {
+            var path = SyncPathUtil.Normalize(fs.RelativePath);
+            if (byPath.ContainsKey(path))
+                continue;
+            var parentPath = SyncPathUtil.ParentOf(path);
+            var parentRemoteId = Guid.Empty;
+            if (string.IsNullOrEmpty(parentPath))
+                parentRemoteId = mapping.CloudFolderId;
+            else if (byPath.TryGetValue(SyncPathUtil.Normalize(parentPath), out var parent)
+                     && parent.RemoteId != Guid.Empty)
+                parentRemoteId = parent.RemoteId;
+
+            _store.Upsert(new SyncItemMeta
+            {
+                MappingId = mapping.Id,
+                RemoteId = Guid.Empty,
+                ParentRemoteId = parentRemoteId,
+                RelativePath = path,
+                IsFolder = fs.IsFolder,
+                SizeBytes = fs.SizeBytes,
+                ContentHash = ""
+            });
         }
     }
 
@@ -1078,6 +1123,13 @@ public sealed partial class SyncEngine
             // CMS1: Transferring/Pending meta without local bytes must not DeleteEntity.
             if (CloudItemSyncStatus.IsAwaitingLocalBytes(rm.Meta.SyncPhase))
                 continue;
+            if (rm.Meta.RemoteId == Guid.Empty)
+            {
+                var unboundPath = rm.Meta.RelativePath ?? "";
+                _store.Delete(mapping.Id, unboundPath);
+                dirty.Add(SyncPathUtil.Normalize(unboundPath));
+                continue;
+            }
             if (remoteInMapping.Any(x => x.Entry.Id == rm.Meta.RemoteId))
             {
                 // Local gone while Cloud still lists the kid — rematerialize, do not DeleteEntity.
@@ -2367,7 +2419,7 @@ public sealed partial class SyncEngine
         var snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
         var unset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
             snap.Select(e => e.RelativePath),
-            _store.GetAll(mapping.Id).Select(m => m.RelativePath));
+            _store.GetAll(mapping.Id).Where(m => m.RemoteId != Guid.Empty).Select(m => m.RelativePath));
         if (unset == 0)
             _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
     }

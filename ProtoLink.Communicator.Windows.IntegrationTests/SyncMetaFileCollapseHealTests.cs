@@ -111,6 +111,23 @@ public class SyncMetaFileCollapseHealTests
     }
 
     [Fact]
+    public void NeedsRemoteBootstrap_UnboundLocalOnlyRows_DoNotCountAsWarmInventory()
+    {
+        var meta = new List<SyncItemMeta>
+        {
+            new()
+            {
+                MappingId = "m",
+                RemoteId = Guid.Empty,
+                RelativePath = "local.txt",
+                IsFolder = false,
+                SizeBytes = 4
+            }
+        };
+        Assert.True(SyncMetaInventoryHeal.NeedsRemoteBootstrap(meta));
+    }
+
+    [Fact]
     public async Task Reconcile_NearEmptyFileMeta_HealsBootstrap_AndStampsLastSync_WithAgentsUpload()
     {
         var root = Path.Combine(Path.GetTempPath(), "pl-meta-collapse-rec-" + Guid.NewGuid().ToString("N"));

@@ -19,14 +19,16 @@ internal static class SyncMetaInventoryHeal
         IReadOnlyList<SyncItemMeta> meta,
         string? localRootPath = null)
     {
-        if (meta.Count == 0)
+        // LFB1 local inventory may stamp unbound LocalOnly rows; those are not a warm remote bind.
+        var bound = meta.Where(m => m.RemoteId != Guid.Empty).ToList();
+        if (bound.Count == 0)
             return true;
-        if (meta.All(m => m.IsFolder))
+        if (bound.All(m => m.IsFolder))
             return true;
 
         var folders = 0;
         var files = 0;
-        foreach (var m in meta)
+        foreach (var m in bound)
         {
             if (m.IsFolder) folders++;
             else files++;

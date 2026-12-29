@@ -23,7 +23,9 @@ public sealed class LocalChangeClassifier
         var fsByPath = fs
             .GroupBy(e => SyncPathUtil.Normalize(e.RelativePath), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        // LFB1: unbound LocalOnly inventory rows are not last-sync binds — still ApplyLocal Adds.
         var storeByPath = store
+            .Where(e => e.RemoteId != Guid.Empty)
             .GroupBy(e => SyncPathUtil.Normalize(e.RelativePath), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var onlyFs = fsByPath.Keys.Except(storeByPath.Keys).ToList();
@@ -179,6 +181,8 @@ public sealed class RemoteChangeClassifier
 
         foreach (var meta in store)
         {
+            if (meta.RemoteId == Guid.Empty)
+                continue;
             var dirty = dirtyLocalPaths.Contains(SyncPathUtil.Normalize(meta.RelativePath));
             if (!remoteById.TryGetValue(meta.RemoteId, out var remote))
             {

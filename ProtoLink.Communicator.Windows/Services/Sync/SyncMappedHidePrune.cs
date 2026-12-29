@@ -174,7 +174,7 @@ internal static class SyncMappedHidePrune
         if (!File.Exists(full)) return false;
         if (new FileInfo(full).Length != meta.SizeBytes)
             return true;
-        // LFB1 inventory stamps SizeBytes before hide-prune. Same-size local edits must
+        // Last-sync SizeBytes stays the prune baseline. Same-size local edits must
         // still skip prune when the last-sync hash no longer matches disk.
         if (string.IsNullOrEmpty(meta.ContentHash))
             return false;

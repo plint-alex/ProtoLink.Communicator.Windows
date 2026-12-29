@@ -130,6 +130,26 @@ public class SyncClassifierTests
     }
 
     [Fact]
+    public void LocalUnboundInventoryRow_StillClassifiesAsAdded()
+    {
+        var store = new List<SyncItemMeta>
+        {
+            new()
+            {
+                MappingId = "m",
+                RemoteId = Guid.Empty,
+                ParentRemoteId = Guid.NewGuid(),
+                RelativePath = "extra.txt",
+                SizeBytes = 4
+            }
+        };
+        var fs = new List<FsEntry> { new() { RelativePath = "extra.txt", SizeBytes = 4 } };
+        var changes = new LocalChangeClassifier().Classify(fs, store);
+        Assert.Single(changes.OfType<LocalChange.Added>());
+        Assert.Empty(changes.OfType<LocalChange.Removed>());
+    }
+
+    [Fact]
     public void RemoteRemoved_WhenNotOnServer()
     {
         var meta = new SyncItemMeta
@@ -146,5 +166,24 @@ public class SyncClassifierTests
             new HashSet<Guid> { meta.RemoteId },
             new HashSet<string>());
         Assert.Single(changes.OfType<RemoteChange.Removed>());
+    }
+
+    [Fact]
+    public void RemoteUnboundInventoryRow_IsNotRemoved()
+    {
+        var meta = new SyncItemMeta
+        {
+            MappingId = "m",
+            RemoteId = Guid.Empty,
+            ParentRemoteId = Guid.NewGuid(),
+            RelativePath = "extra.txt",
+            SizeBytes = 4
+        };
+        var changes = new RemoteChangeClassifier().Classify(
+            new[] { meta },
+            Array.Empty<RemoteLocated>(),
+            new HashSet<Guid>(),
+            new HashSet<string>());
+        Assert.Empty(changes.OfType<RemoteChange.Removed>());
     }
 }
