@@ -56,9 +56,15 @@ public sealed class LocalChangeClassifier
             var unique = matches.Count == 1 && sizeCounts.GetValueOrDefault(missing.SizeBytes) == 2;
             if (!unique) continue;
             var neu = matches[0];
-            usedFs.Add(SyncPathUtil.Normalize(neu.RelativePath));
+            var newPath = SyncPathUtil.Normalize(neu.RelativePath);
+            usedFs.Add(newPath);
             usedStore.Add(key);
-            changes.Add(new LocalChange.Renamed(missing, SyncPathUtil.Normalize(neu.RelativePath), SyncPathUtil.NameOf(neu.RelativePath)));
+            // Folder rename must carry bound descendants. Size uniqueness otherwise
+            // classifies nested evidence as Removed+Added; AutoPush empty walk then
+            // DeleteEntity those Cloud kids while local meta keeps the old RemoteIds.
+            if (missing.IsFolder)
+                MarkDescendantsUsed(unpairedStore, unpairedFs, usedStore, usedFs, key, newPath);
+            changes.Add(new LocalChange.Renamed(missing, newPath, SyncPathUtil.NameOf(neu.RelativePath)));
         }
 
         // MSC3 live PLRU: AgentTeam queue moves keep the same leaf name. Size uniqueness

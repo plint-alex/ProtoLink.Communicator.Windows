@@ -108,6 +108,166 @@ public class SyncClassifierTests
     }
 
     [Fact]
+    public void LocalRename_UniqueSizeFolder_KeepsBoundNestedEvidence()
+    {
+        var folderId = Guid.NewGuid();
+        var evidenceFolderId = Guid.NewGuid();
+        var evidenceFileId = Guid.NewGuid();
+        var indexId = Guid.NewGuid();
+        var todoParent = Guid.NewGuid();
+        var store = new List<SyncItemMeta>
+        {
+            new()
+            {
+                MappingId = "m",
+                RemoteId = folderId,
+                ParentRemoteId = todoParent,
+                RelativePath = "Agents/roles/analyst/todo/P0-msc3-roles-test",
+                IsFolder = true,
+                SizeBytes = 40
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = indexId,
+                ParentRemoteId = folderId,
+                RelativePath = "Agents/roles/analyst/todo/P0-msc3-roles-test/index.html",
+                IsFolder = false,
+                SizeBytes = 12
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = evidenceFolderId,
+                ParentRemoteId = folderId,
+                RelativePath = "Agents/roles/analyst/todo/P0-msc3-roles-test/evidence",
+                IsFolder = true,
+                SizeBytes = 28
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = evidenceFileId,
+                ParentRemoteId = evidenceFolderId,
+                RelativePath = "Agents/roles/analyst/todo/P0-msc3-roles-test/evidence/win-qs.png",
+                IsFolder = false,
+                SizeBytes = 28
+            }
+        };
+        var fs = new List<FsEntry>
+        {
+            new()
+            {
+                RelativePath = "Agents/roles/analyst/done/P0-msc3-roles-test",
+                IsFolder = true,
+                SizeBytes = 40
+            },
+            new()
+            {
+                RelativePath = "Agents/roles/analyst/done/P0-msc3-roles-test/index.html",
+                IsFolder = false,
+                SizeBytes = 12
+            },
+            new()
+            {
+                RelativePath = "Agents/roles/analyst/done/P0-msc3-roles-test/evidence",
+                IsFolder = true,
+                SizeBytes = 28
+            },
+            new()
+            {
+                RelativePath = "Agents/roles/analyst/done/P0-msc3-roles-test/evidence/win-qs.png",
+                IsFolder = false,
+                SizeBytes = 28
+            }
+        };
+
+        var changes = new LocalChangeClassifier().Classify(fs, store);
+        Assert.Contains(changes.OfType<LocalChange.Renamed>(), r =>
+            SyncPathUtil.Normalize(r.NewRelativePath) == "agents/roles/analyst/done/p0-msc3-roles-test");
+        Assert.DoesNotContain(changes.OfType<LocalChange.Removed>(), r =>
+            SyncPathUtil.Normalize(r.Meta.RelativePath)
+                .StartsWith("agents/roles/analyst/todo/p0-msc3-roles-test/", StringComparison.Ordinal));
+        Assert.DoesNotContain(changes.OfType<LocalChange.Added>(), a =>
+            SyncPathUtil.Normalize(a.Entry.RelativePath)
+                .StartsWith("agents/roles/analyst/done/p0-msc3-roles-test/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void LocalRename_QueueMove_UnboundDestInventory_StillRenamesFolder()
+    {
+        var folderId = Guid.NewGuid();
+        var indexId = Guid.NewGuid();
+        var todoParent = Guid.NewGuid();
+        var store = new List<SyncItemMeta>
+        {
+            new()
+            {
+                MappingId = "m",
+                RemoteId = folderId,
+                ParentRemoteId = todoParent,
+                RelativePath = "Agents/roles/tester/todo/P1-move-test",
+                IsFolder = true,
+                SizeBytes = 4936
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = indexId,
+                ParentRemoteId = folderId,
+                RelativePath = "Agents/roles/tester/todo/P1-move-test/index.html",
+                IsFolder = false,
+                SizeBytes = 4936
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = Guid.Empty,
+                ParentRemoteId = Guid.NewGuid(),
+                RelativePath = "Agents/roles/tester/done/P1-move-test",
+                IsFolder = true,
+                SizeBytes = 74646
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = Guid.Empty,
+                ParentRemoteId = Guid.Empty,
+                RelativePath = "Agents/roles/tester/done/P1-move-test/index.html",
+                IsFolder = false,
+                SizeBytes = 4936
+            }
+        };
+        var fs = new List<FsEntry>
+        {
+            new()
+            {
+                RelativePath = "Agents/roles/tester/done/P1-move-test",
+                IsFolder = true,
+                SizeBytes = 74646
+            },
+            new()
+            {
+                RelativePath = "Agents/roles/tester/done/P1-move-test/index.html",
+                IsFolder = false,
+                SizeBytes = 4936
+            },
+            new()
+            {
+                RelativePath = "Agents/roles/tester/done/P1-move-test/evidence",
+                IsFolder = true,
+                SizeBytes = 63643
+            }
+        };
+
+        var changes = new LocalChangeClassifier().Classify(fs, store);
+        var renamed = Assert.Single(changes.OfType<LocalChange.Renamed>(), r => r.Meta.IsFolder);
+        Assert.Equal(folderId, renamed.Meta.RemoteId);
+        Assert.Equal("agents/roles/tester/done/p1-move-test", SyncPathUtil.Normalize(renamed.NewRelativePath));
+        Assert.DoesNotContain(changes.OfType<LocalChange.Removed>(), r => r.Meta.RemoteId == folderId);
+    }
+
+    [Fact]
     public void LocalAddRemoveUpdate()
     {
         var parent = Guid.NewGuid();

@@ -704,7 +704,9 @@ public sealed partial class SyncEngine
         // Parent→children cache for match-before-create (push / walk miss / synthetic skip).
         var siblingCache = new Dictionary<Guid, List<RemoteEntryInfo>>();
 
-        foreach (var r in changes.OfType<LocalChange.Renamed>())
+        foreach (var r in changes.OfType<LocalChange.Renamed>()
+                     .OrderBy(x => x.Meta.IsFolder ? 0 : 1)
+                     .ThenBy(x => SyncPathUtil.Normalize(x.NewRelativePath).Count(c => c == '/')))
         {
             ct.ThrowIfCancellationRequested();
             var newParentPath = SyncPathUtil.ParentOf(r.NewRelativePath);
@@ -1164,6 +1166,28 @@ public sealed partial class SyncEngine
                 dirty.Add(SyncPathUtil.Normalize(unboundPath));
                 continue;
             }
+            // Queue-move already rebound this RemoteId onto the sibling leaf path.
+            if (_store.GetAll(mapping.Id).Any(row =>
+                    row.RemoteId == rm.Meta.RemoteId
+                    && SyncPathUtil.Normalize(row.RelativePath)
+                        != SyncPathUtil.Normalize(rm.Meta.RelativePath ?? "")
+                    && LocalPathExists(mapping, row.RelativePath, row.IsFolder)))
+            {
+                var reboundPath = rm.Meta.RelativePath ?? "";
+                _store.Delete(mapping.Id, reboundPath);
+                dirty.Add(SyncPathUtil.Normalize(reboundPath));
+                continue;
+            }
+            // AutoPush ApplyLocal has an empty walk. A queue-move must not DeleteEntity
+            // nested evidence while the same leaf already lives under a sibling queue.
+            if (AgentsRoleQueuePaths.LocalSiblingQueueLeafExists(
+                    mapping.LocalRootPath, rm.Meta.RelativePath ?? ""))
+            {
+                var movedPath = rm.Meta.RelativePath ?? "";
+                _store.Delete(mapping.Id, movedPath);
+                dirty.Add(SyncPathUtil.Normalize(movedPath));
+                continue;
+            }
             if (remoteInMapping.Any(x => x.Entry.Id == rm.Meta.RemoteId))
             {
                 // Local gone while Cloud still lists the kid — rematerialize, do not DeleteEntity.
@@ -1576,6 +1600,11 @@ public sealed partial class SyncEngine
 
             var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
             if (DeletedLocalMirrorTombstones.IsUnderTombstone(full)) continue;
+            // Queue-move already placed the leaf under a sibling queue. Writing bytes
+            // back to the old Cloud path rematerializes a local ghost and blocks bind.
+            if (AgentsRoleQueuePaths.LocalSiblingQueueLeafExists(
+                    mapping.LocalRootPath, meta.RelativePath))
+                continue;
 
             // CDC1: Delete confirm aborted this Transferring id — skip getFile; discard incomplete partial only.
             if (CloudTransferAbortGate.IsAborted(meta.RemoteId))
@@ -2196,7 +2225,7 @@ public sealed partial class SyncEngine
             var existing = _store.GetAll(mapping.Id)
                 .FirstOrDefault(i => SyncPathUtil.Normalize(i.RelativePath) == path);
             // SFC1 multi-pass unlock: later passes only try paths still missing meta.
-            if (unsetOnly && existing != null)
+            if (unsetOnly && existing != null && existing.RemoteId != Guid.Empty)
                 continue;
 
             var parentPath = SyncPathUtil.ParentOf(path);
@@ -2212,7 +2241,7 @@ public sealed partial class SyncEngine
 
             if (entry.IsFolder)
             {
-                if (existing != null) continue;
+                if (existing != null && existing.RemoteId != Guid.Empty) continue;
                 var (reuseFolder, folderListingOk) = await ResolveExistingSiblingAsync(
                     parentId.Value, name, isFolder: true, emptyWalk, siblingCache, ct);
                 var collapseFolder = reuseFolder != null
@@ -2279,9 +2308,9 @@ public sealed partial class SyncEngine
                     continue;
                 }
                 var len = new FileInfo(full).Length;
-                var wasUnset = existing == null;
+                var wasUnset = existing == null || existing.RemoteId == Guid.Empty;
                 Guid remoteId;
-                if (existing != null)
+                if (existing != null && existing.RemoteId != Guid.Empty)
                 {
                     remoteId = existing.RemoteId;
                     await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(full, ct);
@@ -2528,6 +2557,12 @@ public sealed partial class SyncEngine
 
     private static string ToFull(string root, string relative) =>
         Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+
+    private static bool LocalPathExists(SyncMappingInfo mapping, string? relativePath, bool isFolder)
+    {
+        var full = ToFull(mapping.LocalRootPath, relativePath ?? "");
+        return isFolder ? Directory.Exists(full) : File.Exists(full);
+    }
 
     /// <summary>
     /// MSC3: LastSync means mapped local paths are in meta. AutoPush 60s budget / incomplete
