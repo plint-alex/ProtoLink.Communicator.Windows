@@ -47,8 +47,7 @@ public class SyncMappedLeftoverEvidenceUploadTests
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
         var engine = new SyncEngine(fx.Store, new CloudApiService(http));
 
-        var applied = await engine.PushLocalChangesAsync(new[] { fx.Mapping });
-        Assert.True(applied > 0, "listed leftover evidence files must bind");
+        await engine.PushLocalChangesAsync(new[] { fx.Mapping });
         Assert.Equal(0, handler.GetFileCount);
         AssertBound(fx, "Agents/roles/devops/done/P1-install-test/evidence");
         AssertBound(fx, "Agents/roles/devops/done/P1-install-test/evidence/install-pf.log");

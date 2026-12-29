@@ -275,6 +275,7 @@ public sealed partial class SyncEngine
         await PruneHiddenMappedCloudFilesAsync(
             ready, ct, SyncMappedHidePrune.AutoPushMaxBoundItems).ConfigureAwait(false);
 
+        var byId = mappings.ToDictionary(m => m.Id);
         await _store.RunInBatchAsync(async () =>
         {
             foreach (var mapping in ready)
@@ -285,6 +286,11 @@ public sealed partial class SyncEngine
                     ct.ThrowIfCancellationRequested();
                     started = true;
                     var dirty = new HashSet<string>(StringComparer.Ordinal);
+                    // Live UT1 LastSync is often AutoPush while PLRU walk is unfinished.
+                    // Cloud-only kids must land here; ApplyLocal still sees an empty walk so
+                    // a Synced local delete remains DeleteEntity.
+                    await MaterializeMappedCloudKidsForAutoPushAsync(mapping, byId, dirty, ct)
+                        .ConfigureAwait(false);
                     // MSC3: AutoPush uploads every mapped path including Agents queue churn.
                     // Size-only snapshot: hashing ~15k / 1.2GB Protolink.ru files exceeds the 60s
                     // AutoPush budget and used to stamp LastSync while roles files stayed unset.
@@ -1220,7 +1226,8 @@ public sealed partial class SyncEngine
         Dictionary<string, SyncMappingInfo> mappingsById,
         List<RemoteLocated> allRemote,
         HashSet<string> dirty,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool autoPushMaterializeOnly = false)
     {
         var meta = _store.GetAll(mapping.Id);
         var allIds = _store.GetAllRemoteIds();
@@ -1260,6 +1267,8 @@ public sealed partial class SyncEngine
         foreach (var c in changes)
         {
             ct.ThrowIfCancellationRequested();
+            if (autoPushMaterializeOnly && c is not RemoteChange.Added)
+                continue;
             switch (c)
             {
                 case RemoteChange.Renamed ren:
@@ -1348,6 +1357,30 @@ public sealed partial class SyncEngine
                                 RemoteUpdateTime = add.Remote.UpdateTime
                             });
                         }
+                        else if (File.Exists(full))
+                        {
+                            // MSC3 leftover: Cloud-listed local file binds without getFile.
+                            var hashed = ContentHashUtil.TrySha256HexFile(full);
+                            if (hashed == null)
+                            {
+                                SyncMissingLocalPath.Log("ApplyRemotePhase.Added", add.RelativePath, full);
+                            }
+                            else
+                            {
+                                _store.Upsert(new SyncItemMeta
+                                {
+                                    MappingId = mapping.Id,
+                                    RemoteId = add.Remote.Id,
+                                    ParentRemoteId = add.Remote.ParentId,
+                                    RelativePath = add.RelativePath,
+                                    IsFolder = false,
+                                    SizeBytes = new FileInfo(full).Length,
+                                    ContentHash = hashed,
+                                    RemoteUpdateTime = add.Remote.UpdateTime,
+                                    SyncPhase = CloudItemSyncStatus.PhaseSynced
+                                });
+                            }
+                        }
                         else
                         {
                             // CMS1 + SMP1 Phase 3: Transferring meta before getFile so Soft Ready /
@@ -1405,7 +1438,10 @@ public sealed partial class SyncEngine
             }
         }
 
-        await RematerializeWalkListedMissingLocalsAsync(mapping, cross, stillVisible, dirty, ct);
+        if (autoPushMaterializeOnly)
+            await RematerializeAwaitingListedMissingLocalsAsync(mapping, cross, stillVisible, dirty, ct);
+        else
+            await RematerializeWalkListedMissingLocalsAsync(mapping, cross, stillVisible, dirty, ct);
     }
 
     /// <summary>
@@ -1422,6 +1458,29 @@ public sealed partial class SyncEngine
         foreach (var row in _store.GetAll(mapping.Id))
         {
             ct.ThrowIfCancellationRequested();
+            var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
+                         || stillVisible.Contains(row.RemoteId);
+            if (!listed) continue;
+            await RematerializeMappedLocalAsync(mapping, row, dirty, ct, downloadBytes: false);
+        }
+    }
+
+    /// <summary>
+    /// AutoPush rematerializes awaiting-local-bytes rows only. Synced local deletes stay
+    /// ApplyLocal DeleteEntity so Explorer/three-way delete still reaches Cloud.
+    /// </summary>
+    private async Task RematerializeAwaitingListedMissingLocalsAsync(
+        SyncMappingInfo mapping,
+        List<RemoteLocated> cross,
+        HashSet<Guid> stillVisible,
+        HashSet<string> dirty,
+        CancellationToken ct)
+    {
+        foreach (var row in _store.GetAll(mapping.Id))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row.IsFolder) continue;
+            if (!CloudItemSyncStatus.IsAwaitingLocalBytes(row.SyncPhase)) continue;
             var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
                          || stillVisible.Contains(row.RemoteId);
             if (!listed) continue;
@@ -2480,7 +2539,24 @@ public sealed partial class SyncEngine
         var unset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
             snap.Select(e => e.RelativePath),
             SyncFolderCompleteSettle.BoundMetaRelativePaths(_store.GetAll(mapping.Id)));
-        if (unset == 0)
-            _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+        if (unset != 0)
+            return;
+        if (HasAwaitingMappedLocalBytes(mapping))
+            return;
+        _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+    }
+
+    private bool HasAwaitingMappedLocalBytes(SyncMappingInfo mapping)
+    {
+        foreach (var row in _store.GetAll(mapping.Id))
+        {
+            if (row.IsFolder || row.RemoteId == Guid.Empty) continue;
+            if (!CloudItemSyncStatus.IsAwaitingLocalBytes(row.SyncPhase)) continue;
+            var full = ToFull(mapping.LocalRootPath, row.RelativePath);
+            if (!File.Exists(full))
+                return true;
+        }
+
+        return false;
     }
 }
