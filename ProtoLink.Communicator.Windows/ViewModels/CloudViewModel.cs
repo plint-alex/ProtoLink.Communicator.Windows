@@ -1242,8 +1242,8 @@ public partial class CloudViewModel : ViewModelBase
             // Serialize post-paint work: tree first (values-light), then soft values hydrate.
             if (!CloudVirtualNodes.IsVirtual(folderId))
             {
-                if (fresh.Count > 0)
-                    SeedFolderTreeFromSoftReadyItems(folderId, fresh);
+                // FTD2: empty LastOpen / provisional listing must still seed hub Folders tree + look tabs.
+                SeedFolderTreeFromSoftReadyItems(folderId, fresh);
                 _ = ContinueAfterListingReadyAsync(folderId, selectedId, loadGen);
             }
             else

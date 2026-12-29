@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using ProtoLink.Communicator.Windows.Models;
+using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Services.Sync;
 using ProtoLink.Communicator.Windows.ViewModels;
 using Xunit;
@@ -225,6 +226,40 @@ public class CloudMappingMirrorPathsTests
         Assert.Equal(ut1, mapped.CloudFolderId);
         Assert.False(CloudMappingMirrorPaths.TryFindMappingCoveringLocalPath(
             @"D:\tmp\MyNotesFolder", maps, out _));
+    }
+
+    [Fact]
+    public void TryFindProvisionalMirror_Ftd2_ColdLastOpenRecoversMappedDiskFolder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pl-ftd2-prov-" + Guid.NewGuid().ToString("N"));
+        var nested = Path.Combine(root, "child_user_test_1", "leaf_empty");
+        Directory.CreateDirectory(nested);
+        try
+        {
+            var mapId = Guid.NewGuid();
+            var maps = new[]
+            {
+                new CloudSyncMapping
+                {
+                    CloudFolderId = mapId,
+                    LocalPath = root,
+                    CloudFolderName = "User_Test_1"
+                }
+            };
+            var provisional = CloudInteractiveListing.ProvisionalLocalId("child_user_test_1/leaf_empty");
+            Assert.True(CloudInteractiveListing.IsProvisionalLocalId(provisional));
+            Assert.True(CloudMappingMirrorPaths.TryFindProvisionalMirror(
+                provisional, maps, out var mapped, out var dir, out var rel));
+            Assert.Equal(mapId, mapped.CloudFolderId);
+            Assert.Equal(nested, dir);
+            Assert.Equal("child_user_test_1/leaf_empty", rel);
+            Assert.False(CloudMappingMirrorPaths.TryFindProvisionalMirror(
+                Guid.NewGuid(), maps, out _, out _, out _));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* best-effort */ }
+        }
     }
 
     [Fact]

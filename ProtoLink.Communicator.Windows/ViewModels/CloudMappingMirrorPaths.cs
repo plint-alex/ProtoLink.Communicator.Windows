@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Navigation;
+using ProtoLink.Communicator.Windows.Services;
 
 namespace ProtoLink.Communicator.Windows.ViewModels;
 
@@ -100,6 +101,97 @@ public static class CloudMappingMirrorPaths
             return false;
         mapping = best;
         return true;
+    }
+
+    /// <summary>
+    /// FTD2: recover a CML1 provisional LastOpen folder by hashing relative paths under live maps.
+    /// Cold start has no tree-stamped local directory, so listing/union would otherwise stay empty.
+    /// NFR-SYNC-1: missing/locked map paths soft-fail and continue the next map.
+    /// </summary>
+    public static bool TryFindProvisionalMirror(
+        Guid provisionalId,
+        IEnumerable<CloudSyncMapping>? syncMappings,
+        out CloudSyncMapping mapping,
+        out string localDirectory,
+        out string relativePath)
+    {
+        mapping = null!;
+        localDirectory = null!;
+        relativePath = "";
+        if (!CloudInteractiveListing.IsProvisionalLocalId(provisionalId) || syncMappings == null)
+            return false;
+
+        const int maxVisited = 2000;
+        const int maxDepth = 12;
+        var visited = 0;
+        foreach (var candidate in syncMappings)
+        {
+            if (candidate is null
+                || candidate.CloudFolderId == Guid.Empty
+                || string.IsNullOrWhiteSpace(candidate.LocalPath))
+                continue;
+
+            var root = LocalPathCoverage.TryNormalizeFull(candidate.LocalPath);
+            if (root == null)
+                continue;
+
+            try
+            {
+                if (!Directory.Exists(root))
+                    continue;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            var queue = new Queue<(string Dir, string Rel, int Depth)>();
+            queue.Enqueue((root, "", 0));
+            while (queue.Count > 0 && visited < maxVisited)
+            {
+                var (dir, rel, depth) = queue.Dequeue();
+                visited++;
+                IEnumerable<string> children;
+                try
+                {
+                    children = Directory.EnumerateDirectories(dir);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                foreach (var child in children)
+                {
+                    string leaf;
+                    try
+                    {
+                        leaf = Path.GetFileName(child.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        continue;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(leaf))
+                        continue;
+
+                    var childRel = string.IsNullOrEmpty(rel) ? leaf : rel + "/" + leaf;
+                    if (CloudInteractiveListing.ProvisionalLocalId(childRel) == provisionalId)
+                    {
+                        mapping = candidate;
+                        localDirectory = child;
+                        relativePath = childRel.Replace('\\', '/');
+                        return true;
+                    }
+
+                    if (depth + 1 < maxDepth)
+                        queue.Enqueue((child, childRel, depth + 1));
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Parent cloud folder must be the current breadcrumb tip. Child is a direct subfolder (e.g. row in the list).</summary>

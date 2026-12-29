@@ -74,6 +74,27 @@ public static class CloudFolderTree
     }
 
     /// <summary>
+    /// E9g durable Folders root: when canonical My Cloud is known and the trail is not Photos
+    /// chrome, keep the tree rooted at My Cloud so LastOpen nested/provisional folders cannot
+    /// flip <see cref="OmitBrowseParentWrapper"/> false via a drifted pick or a crumb that
+    /// omitted My Cloud. Android <c>resolveFoldersTreeRootId</c> parity.
+    /// </summary>
+    public static Guid? ResolveFoldersTreeRootId(
+        IReadOnlyList<(Guid Id, string? Code)> crumbs,
+        Guid? photosLibraryId,
+        Guid myCloudRootId,
+        Func<Guid, bool> isVirtual)
+    {
+        var onPhotos = photosLibraryId is { } lib && lib != Guid.Empty
+            && crumbs != null
+            && crumbs.Any(c => c.Id == lib);
+        if (myCloudRootId != Guid.Empty && !onPhotos)
+            return myCloudRootId;
+
+        return PickTreeRootId(crumbs ?? Array.Empty<(Guid, string?)>(), photosLibraryId, isVirtual);
+    }
+
+    /// <summary>
     /// Listing-catch first paint: prefer breadcrumb tree root; else My Cloud root; else listed folder.
     /// Used when GetEntities soft-fails before <c>RefreshFolderTreeAsync</c> can run.
     /// </summary>
@@ -84,9 +105,15 @@ public static class CloudFolderTree
         Guid myCloudRootId,
         Func<Guid, bool> isVirtual)
     {
-        var fromCrumbs = PickTreeRootId(crumbs, photosLibraryId, isVirtual);
-        if (fromCrumbs is { } crumbRoot && crumbRoot != Guid.Empty)
-            return crumbRoot;
+        // FTD2: nested/provisional LastOpen must keep My Cloud as Folders root so empty kids
+        // cannot hide hub mapped roots (omit-wrapper + zero kids → ShowFolderTree=false).
+        var pinned = ResolveFoldersTreeRootId(
+            crumbs ?? Array.Empty<(Guid, string?)>(),
+            photosLibraryId,
+            myCloudRootId,
+            isVirtual);
+        if (pinned is { } pinnedRoot && pinnedRoot != Guid.Empty)
+            return pinnedRoot;
 
         if (myCloudRootId != Guid.Empty
             && (listedFolderId is null || !isVirtual(listedFolderId.Value)))

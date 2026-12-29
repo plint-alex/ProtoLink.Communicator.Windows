@@ -94,6 +94,14 @@ public partial class CloudViewModel
         folderKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, folderKids);
         folderKids = CoalesceCombinedFolderTreeKids(parentId, folderKids);
 
+        // FTD2: known-empty My Cloud listing-cache must not skip SyncMapping Soft Ready roots.
+        if (folderKids.Count == 0 && ShouldOmitFolderTreeBrowseParent(parentId))
+        {
+            var forcedKids = TryForceSoftReadyMappedTreeKids(parentId);
+            if (forcedKids is { Count: > 0 })
+                folderKids = forcedKids;
+        }
+
         foreach (var n in folderKids)
         {
             if (n.Id == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(n.Id))

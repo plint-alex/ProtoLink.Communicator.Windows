@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
@@ -136,6 +137,10 @@ public partial class CloudViewModel
 
             if (await TryOpenLastOpenFromListingDiskAsync(id).ConfigureAwait(true))
                 return;
+
+            // FTD2: CML1 provisional LastOpen is not an Api entity — restore from mapped disk.
+            if (await TryOpenLastOpenProvisionalAsync(id).ConfigureAwait(true))
+                return;
         }
 
         await EnsureRootOrListingDiskAsync(lastId);
@@ -209,6 +214,61 @@ public partial class CloudViewModel
         _history.Clear();
         _locations.Clear();
         await OpenAsync(open.Entity, open.Breadcrumb, pushHistory: false).ConfigureAwait(true);
+        return true;
+    }
+
+    /// <summary>
+    /// FTD2: LastOpen CML1 provisional folder is not on Api. Recover the mapped disk path and
+    /// reopen it under My Cloud so Folders tree + look tabs still paint.
+    /// </summary>
+    private async Task<bool> TryOpenLastOpenProvisionalAsync(Guid lastOpenId)
+    {
+        if (!CloudInteractiveListing.IsProvisionalLocalId(lastOpenId))
+            return false;
+        if (!CloudMappingMirrorPaths.TryFindProvisionalMirror(
+                lastOpenId, SyncMappings, out var mapping, out var localDir, out var rel))
+            return false;
+
+        _folderTreeLocalDirectory[lastOpenId] = localDir;
+        if (!string.IsNullOrWhiteSpace(rel))
+            _folderTreeLocalRelPath[lastOpenId] = rel;
+        _folderTreeUnderMap.Add(lastOpenId);
+
+        var leaf = Path.GetFileName(localDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(leaf))
+            leaf = lastOpenId.ToString("D");
+        _folderTreeNames[lastOpenId] = leaf;
+
+        var lang = _settingsService.LoadSettings().UiLanguage;
+        var parentId = _myCloudRootId;
+        var crumbs = new List<CloudBreadcrumbEntry>();
+        if (parentId != Guid.Empty)
+        {
+            crumbs.Add(new CloudBreadcrumbEntry
+            {
+                Id = parentId,
+                Name = ShareSheetStrings.MyCloud(lang)
+            });
+        }
+
+        if (mapping.CloudFolderId != Guid.Empty && mapping.CloudFolderId != lastOpenId)
+        {
+            var mapName = string.IsNullOrWhiteSpace(mapping.CloudFolderName)
+                ? Path.GetFileName(mapping.LocalPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                : mapping.CloudFolderName;
+            if (string.IsNullOrWhiteSpace(mapName))
+                mapName = mapping.CloudFolderId.ToString("D");
+            crumbs.Add(new CloudBreadcrumbEntry { Id = mapping.CloudFolderId, Name = mapName });
+        }
+
+        crumbs.Add(new CloudBreadcrumbEntry { Id = lastOpenId, Name = leaf });
+        var parentForEntity = crumbs.Count >= 2 ? crumbs[^2].Id : parentId;
+        _history.Clear();
+        _locations.Clear();
+        await OpenAsync(
+            new CloudEntityRef(lastOpenId, CloudEntityKind.Folder, leaf, parentForEntity),
+            crumbs,
+            pushHistory: false).ConfigureAwait(true);
         return true;
     }
 

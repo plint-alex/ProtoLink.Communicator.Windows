@@ -55,6 +55,40 @@ public class CloudFolderTreeTests
     }
 
     [Fact]
+    public void ResolveFoldersTreeRootId_Ftd2_PinsMyCloudWhenLastOpenIsNested()
+    {
+        var myCloud = Guid.NewGuid();
+        var mapped = Guid.NewGuid();
+        var provisional = Guid.NewGuid();
+        var crumbs = new (Guid, string?)[]
+        {
+            (myCloud, CloudEntityCodes.CloudRoot),
+            (mapped, CloudEntityCodes.CloudFolder),
+            (provisional, CloudEntityCodes.CloudFolder)
+        };
+        Assert.Equal(
+            myCloud,
+            CloudFolderTree.ResolveFoldersTreeRootId(
+                crumbs, photosLibraryId: null, myCloud, CloudVirtualNodes.IsVirtual));
+        Assert.Equal(
+            myCloud,
+            CloudFolderTree.PickTreeRootId(crumbs, photosLibraryId: null, CloudVirtualNodes.IsVirtual));
+
+        var nestedOnly = new (Guid, string?)[]
+        {
+            (provisional, CloudEntityCodes.CloudFolder)
+        };
+        Assert.Equal(
+            myCloud,
+            CloudFolderTree.ResolveFoldersTreeRootId(
+                nestedOnly, photosLibraryId: null, myCloud, CloudVirtualNodes.IsVirtual));
+        Assert.Equal(
+            myCloud,
+            CloudFolderTree.ResolveListingSoftFailStubRootId(
+                nestedOnly, photosLibraryId: null, provisional, myCloud, CloudVirtualNodes.IsVirtual));
+    }
+
+    [Fact]
     public void Flatten_DepthAndSelection()
     {
         var root = Guid.NewGuid();

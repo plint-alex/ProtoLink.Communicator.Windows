@@ -303,10 +303,14 @@ public partial class CloudViewModel
             })
             .ToList();
 
-        var rootId = CloudFolderTree.PickTreeRootId(
+        var rootId = CloudFolderTree.ResolveFoldersTreeRootId(
             crumbMeta,
             _photosLibraryId,
+            _myCloudRootId,
             CloudVirtualNodes.IsVirtual);
+        if ((rootId is not { } picked || picked == Guid.Empty)
+            && _myCloudRootId != Guid.Empty)
+            rootId = _myCloudRootId;
         if (rootId is not { } treeRoot || treeRoot == Guid.Empty)
         {
             ClearFolderTree();
@@ -522,12 +526,23 @@ public partial class CloudViewModel
             })
             .ToList();
 
-        var treeRoot = CloudFolderTree.ResolveListingSoftFailStubRootId(
+        var treeRoot = CloudFolderTree.ResolveFoldersTreeRootId(
             crumbMeta,
             _photosLibraryId,
-            listed,
             _myCloudRootId,
             CloudVirtualNodes.IsVirtual);
+        if ((treeRoot is not { } chromeRoot || chromeRoot == Guid.Empty)
+            && _myCloudRootId != Guid.Empty)
+            treeRoot = _myCloudRootId;
+        if (treeRoot is not { } || treeRoot == Guid.Empty)
+        {
+            treeRoot = CloudFolderTree.ResolveListingSoftFailStubRootId(
+                crumbMeta,
+                _photosLibraryId,
+                listed,
+                _myCloudRootId,
+                CloudVirtualNodes.IsVirtual);
+        }
         if (treeRoot is not { } root || root == Guid.Empty)
             return;
 
@@ -582,18 +597,11 @@ public partial class CloudViewModel
         }
 
         var seed = CollectLocalFolderTreeSeedItems(root, listed);
-        if (seed.Count == 0 && SyncMappings.Count > 0)
+        if (seed.Count == 0)
         {
-            var forced = TryBuildSoftReadyItems(root);
-            if (forced is { Count: > 0 })
-            {
-                StampFolderTreePresenceFromListingItems(forced, root);
-                seed = MergeUnmappedLocalRootTreeNodes(
-                    root,
-                    CloudFolderTree.BuildFolderNodesFromListingRows(
-                        forced.Where(i => !i.IsVirtualEntry)
-                            .Select(i => (i.Id, i.Name, i.IsFolder))));
-            }
+            var forcedKids = TryForceSoftReadyMappedTreeKids(root);
+            if (forcedKids is { Count: > 0 })
+                seed = forcedKids;
         }
 
         if (seed.Count > 0)
@@ -652,6 +660,13 @@ public partial class CloudViewModel
         }
 
         if (fromItems.Count == 0)
+        {
+            var forcedKids = TryForceSoftReadyMappedTreeKids(root);
+            if (forcedKids is { Count: > 0 })
+                fromItems = forcedKids;
+        }
+
+        if (fromItems.Count == 0)
             return;
 
         // CTF1: full Soft Ready re-seed only when empty/Loading; else merge missing SyncMapping Soft Only.
@@ -667,21 +682,33 @@ public partial class CloudViewModel
     }
 
     /// <summary>
+    /// FTD2: empty hub kids must still paint SyncMapping Soft Ready roots so Folders tree +
+    /// look tabs stay visible on LastOpen nested/provisional folders.
+    /// </summary>
+    private IReadOnlyList<CloudFolderTree.Node>? TryForceSoftReadyMappedTreeKids(Guid root)
+    {
+        if (root == Guid.Empty || SyncMappings.Count == 0)
+            return null;
+        var forced = TryBuildSoftReadyItems(root);
+        if (forced is not { Count: > 0 })
+            return null;
+        StampFolderTreePresenceFromListingItems(forced, root);
+        var kids = MergeUnmappedLocalRootTreeNodes(
+            root,
+            CloudFolderTree.BuildFolderNodesFromListingRows(
+                forced.Where(i => !i.IsVirtualEntry)
+                    .Select(i => (i.Id, i.Name, i.IsFolder))));
+        return kids.Count == 0 ? null : kids;
+    }
+
+    /// <summary>
     /// Soft Only remint2: when Notes-first ASAP already painted, still Soft Ready Soft Only merge
     /// SyncMapping roots + Local browse so lasting Y+G / Folder · a11y paint before Ensure*.
     /// </summary>
     private void SoftReadyMergeMappedRootsIntoExistingTree(Guid root)
     {
-        if (SyncMappings.Count == 0) return;
-        var forced = TryBuildSoftReadyItems(root);
-        if (forced is not { Count: > 0 }) return;
-        StampFolderTreePresenceFromListingItems(forced, root);
-        var seed = MergeUnmappedLocalRootTreeNodes(
-            root,
-            CloudFolderTree.BuildFolderNodesFromListingRows(
-                forced.Where(i => !i.IsVirtualEntry)
-                    .Select(i => (i.Id, i.Name, i.IsFolder))));
-        if (seed.Count == 0) return;
+        var seed = TryForceSoftReadyMappedTreeKids(root);
+        if (seed is not { Count: > 0 }) return;
         MergeMissingCloudFolderTreeKids(root, seed);
         SoftReadyStampMappedRootsUnderMapKids(seed);
     }
@@ -1653,6 +1680,14 @@ public partial class CloudViewModel
                 _knownCloudRootIds);
             // QSL1: unmapped NotesRootPaths as stacked depth-0 siblings (signed-in LastOpen ≠ My Cloud).
             folderKids = MergeUnmappedLocalRootTreeNodes(parentId, folderKids);
+            // FTD2: empty My Cloud GetEntities must still paint SyncMapping roots (Android omitWrapper merge).
+            if (folderKids.Count == 0)
+            {
+                var forcedKids = TryForceSoftReadyMappedTreeKids(parentId);
+                if (forcedKids is { Count: > 0 })
+                    folderKids = forcedKids;
+            }
+
             foreach (var n in folderKids)
             {
                 _folderTreeNames[n.Id] = n.Name;
@@ -1777,6 +1812,18 @@ public partial class CloudViewModel
                 : Path.Combine(rootLocal, rel.Replace('/', Path.DirectorySeparatorChar));
             _folderTreeLocalDirectory[folderId] = localDirectory;
             _ = mapRoot;
+            return true;
+        }
+
+        // FTD2: cold LastOpen CML1 provisional has no cached rel — recover from mapped disk.
+        if (CloudInteractiveListing.IsProvisionalLocalId(folderId)
+            && CloudMappingMirrorPaths.TryFindProvisionalMirror(
+                folderId, SyncMappings, out _, out var provisionalDir, out var provisionalRel))
+        {
+            localDirectory = provisionalDir;
+            _folderTreeLocalDirectory[folderId] = localDirectory;
+            if (!string.IsNullOrWhiteSpace(provisionalRel))
+                _folderTreeLocalRelPath[folderId] = provisionalRel;
             return true;
         }
 
