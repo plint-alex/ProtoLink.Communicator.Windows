@@ -19,6 +19,12 @@ public sealed partial class SyncEngine
     /// <summary>LFB1: UI refresh after local-store and after cloud-meta, before the next root.</summary>
     internal Func<SyncMappingInfo, MappedSyncPipelineStep, Task>? OnRootPipelineStepAsync { get; set; }
 
+    /// <summary>LFB1 AT-LFB1-7: live folder / step / file-direction status.</summary>
+    internal Action<MappedSyncLiveStatus>? OnLiveStatus { get; set; }
+
+    private SyncMappingInfo? _activityMapping;
+    private MappedSyncPipelineStep _activityStep;
+
     public SyncEngine(JsonSyncMetadataStore store, CloudApiService api)
     {
         _store = store;
@@ -61,6 +67,7 @@ public sealed partial class SyncEngine
         foreach (var mapping in mappings)
         {
             ct.ThrowIfCancellationRequested();
+            _activityMapping = mapping;
             InventoryLocalIntoStore(mapping);
             _store.FlushBatchCheckpoint();
             await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
@@ -103,6 +110,9 @@ public sealed partial class SyncEngine
 
             _store.FlushBatchCheckpoint();
         }
+
+        _activityMapping = null;
+        _activityStep = default;
     }
 
     /// <summary>
@@ -177,6 +187,9 @@ public sealed partial class SyncEngine
 
     private async Task NotifyRootPipelineStepAsync(SyncMappingInfo mapping, MappedSyncPipelineStep step)
     {
+        _activityMapping = mapping;
+        _activityStep = step;
+        EmitLive(mapping, step, fileName: null, MappedSyncByteDirection.None);
         if (OnRootPipelineStepAsync == null)
             return;
         try
@@ -188,6 +201,42 @@ public sealed partial class SyncEngine
             System.Diagnostics.Debug.WriteLine(
                 $"LFB1 pipeline UI step {step}: {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    private void EmitLive(
+        SyncMappingInfo mapping,
+        MappedSyncPipelineStep step,
+        string? fileName,
+        MappedSyncByteDirection direction)
+    {
+        var cb = OnLiveStatus;
+        if (cb == null)
+            return;
+        try
+        {
+            cb(new MappedSyncLiveStatus(
+                MappedSyncStatusFormat.FolderLabel(mapping),
+                step,
+                fileName,
+                direction));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"LFB1 live status: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void ReportByteActivity(string? relativePath, MappedSyncByteDirection direction)
+    {
+        if (_activityMapping == null || _activityStep != MappedSyncPipelineStep.FileBytes)
+            return;
+        if (string.IsNullOrWhiteSpace(relativePath))
+            return;
+        var fileName = SyncPathUtil.NameOf(relativePath);
+        if (string.IsNullOrWhiteSpace(fileName))
+            fileName = relativePath.Trim();
+        EmitLive(_activityMapping, MappedSyncPipelineStep.FileBytes, fileName, direction);
     }
 
     /// <summary>
@@ -273,8 +322,12 @@ public sealed partial class SyncEngine
     internal static TimeSpan RemoteDownloadBudget { get; set; } = TimeSpan.FromSeconds(45);
 
     /// <summary>Buffer a remote file in memory so the disk write stays short and ungated during transfer.</summary>
-    private async Task<byte[]?> DownloadBytesOrNullAsync(Guid remoteId, CancellationToken ct)
+    private async Task<byte[]?> DownloadBytesOrNullAsync(
+        Guid remoteId,
+        CancellationToken ct,
+        string? relativePath = null)
     {
+        ReportByteActivity(relativePath, MappedSyncByteDirection.Download);
         // CDC1: Delete confirm aborted this id — do not fetch bytes (soft-skip; siblings continue).
         if (CloudTransferAbortGate.IsAborted(remoteId))
             return null;
@@ -343,7 +396,7 @@ public sealed partial class SyncEngine
             // Empty / tiny stubs: prefer remote when cloud likely has real content.
             if (localSize == 0L || (localSize < 64L && (located.Entry.SizeBytes ?? 0L) > localSize))
             {
-                var stubBytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+                var stubBytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct, meta.RelativePath);
                 if (stubBytes is { Length: > 0 })
                 {
                     await MappedFolderIoGate.WriteAllBytesAsync(full, stubBytes, ct);
@@ -394,7 +447,7 @@ public sealed partial class SyncEngine
                 continue;
 
             // null = failed/not-found → soft-fail this item; Length==0 is legitimate empty content.
-            var remoteBytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+            var remoteBytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct, meta.RelativePath);
             if (remoteBytes == null)
             {
                 // Listed CloudFile with no blob (live MSC3 leftover: AddEntity without AddFile).
@@ -427,6 +480,7 @@ public sealed partial class SyncEngine
                     {
                         var name = SyncPathUtil.NameOf(meta.RelativePath);
                         var len = new FileInfo(full).Length;
+                        ReportByteActivity(meta.RelativePath, MappedSyncByteDirection.Upload);
                         await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(full, ct);
                         await _api.AddFileAsync(meta.RemoteId, name, content, MimeTypes.GetMimeType(name));
                         meta.SizeBytes = len;
@@ -799,7 +853,7 @@ public sealed partial class SyncEngine
                         var localLooksStub = len == 0 || (len < 64 && remoteSize is > 0 && remoteSize > len);
                         if (localLooksStub)
                         {
-                            var cloudBytes = await DownloadBytesOrNullAsync(existingRemote.Entry.Id, ct);
+                            var cloudBytes = await DownloadBytesOrNullAsync(existingRemote.Entry.Id, ct, path);
                             if (cloudBytes != null)
                             {
                                 await MappedFolderIoGate.WriteAllBytesAsync(full, cloudBytes, ct);
@@ -822,7 +876,7 @@ public sealed partial class SyncEngine
                         // Adopt existing remote id: converge by content hash (never upload solely because size is unknown).
                         // null = failed/not-found. Live MSC3 leftover CloudFiles list without a blob
                         // (getFile 404) — upload local bytes and bind RemoteId so AutoPush can settle.
-                        var remoteBytes = await DownloadBytesOrNullAsync(existingRemote.Entry.Id, ct);
+                        var remoteBytes = await DownloadBytesOrNullAsync(existingRemote.Entry.Id, ct, path);
                         if (remoteBytes == null)
                         {
                             var uploaded = await TryUploadLocalBytesAsync(
@@ -866,6 +920,7 @@ public sealed partial class SyncEngine
                             existingRemote.Entry.UpdateTime, metaUpdateTime: null);
                         if (action == SyncDirectionDecide.Action.Write)
                         {
+                            ReportByteActivity(path, MappedSyncByteDirection.Upload);
                             await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(full, ct);
                             await _api.AddFileAsync(existingRemote.Entry.Id, name, content, MimeTypes.GetMimeType(name));
                             _store.Upsert(new SyncItemMeta
@@ -982,6 +1037,7 @@ public sealed partial class SyncEngine
                             if (CloudTransferAbortGate.IsAborted(id))
                                 continue;
                             using var adoptLease = CloudTransferAbortGate.BeginItem(id, ct);
+                            ReportByteActivity(path, MappedSyncByteDirection.Upload);
                             await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(
                                 addFull, adoptLease.Token);
                             await _api.AddFileAsync(
@@ -1085,6 +1141,7 @@ public sealed partial class SyncEngine
                 if (CloudTransferAbortGate.IsAborted(u.Meta.RemoteId))
                     continue;
                 var name = SyncPathUtil.NameOf(u.Meta.RelativePath);
+                ReportByteActivity(u.Meta.RelativePath, MappedSyncByteDirection.Upload);
                 using var uploadLease = CloudTransferAbortGate.BeginItem(u.Meta.RemoteId, ct);
                 await using var content2 = await MappedFolderIoGate.OpenUploadStreamAsync(full, uploadLease.Token);
                 await _api.AddFileAsync(
@@ -1424,7 +1481,7 @@ public sealed partial class SyncEngine
             else if (!File.Exists(full))
             {
                 var bytes = downloadBytes && FileBytesEnabled
-                    ? await DownloadBytesOrNullAsync(meta.RemoteId, ct)
+                    ? await DownloadBytesOrNullAsync(meta.RemoteId, ct, meta.RelativePath)
                     : null;
                 if (bytes == null)
                 {
@@ -1510,7 +1567,7 @@ public sealed partial class SyncEngine
                 {
                     // Walk bind writes Transferring before getFile. Local leftover files whose
                     // CloudFile has no blob must AddFile here or Compare skip-hash leaves Cloud empty.
-                    var remoteBytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+                    var remoteBytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct, meta.RelativePath);
                     if (remoteBytes == null)
                     {
                         var uploaded = await TryUploadLocalBytesAsync(
@@ -1532,7 +1589,7 @@ public sealed partial class SyncEngine
 
             try
             {
-                var bytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+                var bytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct, meta.RelativePath);
                 if (CloudTransferAbortGate.IsAborted(meta.RemoteId))
                     continue;
                 if (bytes == null)
@@ -2007,6 +2064,7 @@ public sealed partial class SyncEngine
                         continue;
                     }
 
+                    ReportByteActivity(p.RelativePath, MappedSyncByteDirection.Upload);
                     await using var content = await MappedFolderIoGate.OpenUploadStreamAsync(p.FullPath, ct);
                     await _api.AddFileAsync(id, p.Name, content, MimeTypes.GetMimeType(p.Name));
                 }
@@ -2385,6 +2443,7 @@ public sealed partial class SyncEngine
     {
         if (CloudTransferAbortGate.IsAborted(remoteId))
             return false;
+        ReportByteActivity(name, MappedSyncByteDirection.Upload);
         if (!File.Exists(full))
         {
             SyncMissingLocalPath.Log("TryUploadLocalBytes", name, full);

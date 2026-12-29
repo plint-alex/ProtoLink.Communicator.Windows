@@ -82,6 +82,12 @@
                               IsChecked="{Binding SyncFileBytesEnabled, Mode=TwoWay}"
                               ToolTip="When off, mapped Sync updates metadata only (no upload/download)."
                               AutomationProperties.Name="Sync file bytes"/>
+                    <Button Content="Sync log"
+                            Margin="8,0,0,0"
+                            Padding="6,2"
+                            Command="{Binding ShowSyncLogCommand}"
+                            ToolTip="Show recent mapped Sync steps and files."
+                            AutomationProperties.Name="Sync log"/>
                 </StackPanel>
                 <ListBox x:Name="FolderTreeListBox" Grid.Row="1" ItemsSource="{Binding FolderTreeRows}"
                          BorderThickness="0" Background="{DynamicResource ListBackground}"

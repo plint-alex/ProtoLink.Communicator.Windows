@@ -113,6 +113,40 @@ public class MappedSyncPipelineLfb1Tests
     }
 
     [Fact]
+    public async Task Reconcile_BytesOn_ReportsFolderStepAndFileDownload()
+    {
+        var fx = CreateFixture("live-status");
+        try
+        {
+            fx.Mapping.CloudFolderName = "User_Test_1";
+            var handler = new CountingSyncHandler(fx);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var live = new List<MappedSyncLiveStatus>();
+            var engine = new SyncEngine(fx.Store, new CloudApiService(http))
+            {
+                OnLiveStatus = status => live.Add(status)
+            };
+
+            await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.Contains(live, s => s.FolderName == "User_Test_1" && s.Step == MappedSyncPipelineStep.LocalStore);
+            Assert.Contains(live, s => s.FolderName == "User_Test_1" && s.Step == MappedSyncPipelineStep.CloudMeta);
+            Assert.Contains(live, s => s.FolderName == "User_Test_1" && s.Step == MappedSyncPipelineStep.FileBytes);
+            Assert.Contains(
+                live,
+                s => s.Step == MappedSyncPipelineStep.FileBytes
+                     && s.Direction == MappedSyncByteDirection.Download
+                     && string.Equals(s.FileName, "index.html", StringComparison.OrdinalIgnoreCase));
+            var download = live.Last(s => s.Direction == MappedSyncByteDirection.Download);
+            Assert.Contains("file bytes · download · index.html", MappedSyncStatusFormat.FormatStatus(download));
+        }
+        finally
+        {
+            fx.Cleanup();
+        }
+    }
+
+    [Fact]
     public async Task Reconcile_TwoRoots_FinishesFirstRootBytesBeforeSecondWalk()
     {
         var a = CreateFixture("root-a");

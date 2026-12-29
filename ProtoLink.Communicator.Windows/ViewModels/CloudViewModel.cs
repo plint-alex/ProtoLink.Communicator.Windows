@@ -104,7 +104,8 @@ public partial class CloudViewModel : ViewModelBase
         // purged rows after E10 delete (Win Cloud folder delete silent no-op class).
         _listingMetaStore = new JsonSyncMetadataStore();
         _ = Task.Run(() => _listingMetaStore.WarmLoad());
-        var folderSynchronizer = new CloudFolderSynchronizer(syncApi, _listingMetaStore);
+        SyncLog = new MappedSyncLog();
+        var folderSynchronizer = new CloudFolderSynchronizer(syncApi, _listingMetaStore, SyncLog);
         _syncStore = syncStore;
         _syncFullErrorReporter = syncFullErrorReporter;
         _onAuthRequired = onAuthRequired;
@@ -212,6 +213,7 @@ public partial class CloudViewModel : ViewModelBase
             _ => _ = RunAddLocalFolderWizardAsync(),
             _ => ShowMapLocalFolderCta);
         ShowErrorDetailsCommand = new RelayCommand(_ => ShowErrorDetails(), _ => HasErrorDetails);
+        ShowSyncLogCommand = new RelayCommand(_ => ProtoLink.Communicator.Windows.Dialogs.SyncLogDialog.Show(SyncLog));
         CancelCloudOpCommand = new RelayCommand(
             _ => _ = CancelCloudOpAsync(),
             _ => ShowCancelCloudOp);
@@ -675,6 +677,9 @@ public partial class CloudViewModel : ViewModelBase
     public ICommand ForceDownloadCurrentMappingCommand { get; }
     public ICommand UnmapCurrentFolderCommand { get; }
     public ICommand ShowErrorDetailsCommand { get; }
+    /// <summary>LFB1 AT-LFB1-8: open the modeless Sync log popup.</summary>
+    public ICommand ShowSyncLogCommand { get; }
+    public MappedSyncLog SyncLog { get; private set; } = new();
     public ICommand CancelCloudOpCommand { get; }
     public ICommand RetryCloudOpCommand { get; }
 

@@ -12,6 +12,7 @@ public class CloudFolderSynchronizer
     private readonly CloudApiService _api;
     private readonly JsonSyncMetadataStore _store;
     private readonly SyncEngine _engine;
+    private Action<string>? _liveStatusSink;
 
     /// <summary>LFB1: default bytes-on. Metadata-only Sync when false.</summary>
     public Func<bool> FileBytesEnabled { get; set; } = () => true;
@@ -19,18 +20,29 @@ public class CloudFolderSynchronizer
     /// <summary>LFB1: reload UI from local store after local and after cloud-meta steps.</summary>
     public Func<Task>? OnPipelineUiRefreshAsync { get; set; }
 
+    /// <summary>LFB1 AT-LFB1-8: recent pipeline/file lines for the Sync log popup.</summary>
+    public MappedSyncLog SyncLog { get; }
+
     public CloudFolderSynchronizer(
         CloudApiService api,
-        JsonSyncMetadataStore? store = null)
+        JsonSyncMetadataStore? store = null,
+        MappedSyncLog? syncLog = null)
     {
         _api = api;
         _store = store ?? new JsonSyncMetadataStore();
         _engine = new SyncEngine(_store, _api);
+        SyncLog = syncLog ?? new MappedSyncLog();
     }
 
-    private void ApplyPipelineHooks()
+    private void ApplyPipelineHooks(Action<string> reportStatus)
     {
+        _liveStatusSink = reportStatus;
         _engine.FileBytesEnabled = FileBytesEnabled();
+        _engine.OnLiveStatus = live =>
+        {
+            _liveStatusSink?.Invoke(MappedSyncStatusFormat.FormatStatus(live));
+            SyncLog.Append(live);
+        };
         _engine.OnRootPipelineStepAsync = async (_, step) =>
         {
             if (OnPipelineUiRefreshAsync == null)
@@ -62,13 +74,15 @@ public class CloudFolderSynchronizer
             {
                 Id = cloudFolderId.ToString("N"),
                 CloudFolderId = cloudFolderId,
-                LocalRootPath = Path.GetFullPath(localPath)
+                LocalRootPath = Path.GetFullPath(localPath),
+                CloudFolderName = Path.GetFileName(Path.GetFullPath(localPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             };
-            ApplyPipelineHooks();
+            ApplyPipelineHooks(reportStatus);
             // AT-MHC: hide prune before the per-root pipeline.
             await _engine.PruneHiddenMappedCloudFilesAsync(new[] { mapping }, cancellationToken);
             // LFB1: leftover uploads run in step 5 of this root, after local + cloud meta.
             await _engine.ReconcileAllAsync(new[] { mapping }, cancellationToken);
+            SyncLog.AppendNote("Sync complete.");
             reportStatus("Sync complete.");
             return true;
         }
@@ -111,11 +125,12 @@ public class CloudFolderSynchronizer
                     CloudFolderName = m.CloudFolderName ?? ""
                 })
                 .ToList();
-            ApplyPipelineHooks();
+            ApplyPipelineHooks(reportStatus);
             // AT-MHC: prune hidden mapped CloudFiles before the per-root pipeline.
             await _engine.PruneHiddenMappedCloudFilesAsync(list, cancellationToken);
             // LFB1: each root does local → UI → cloud meta → UI → file bytes (MSC3 upload in step 5).
             await _engine.ReconcileAllAsync(list, cancellationToken);
+            SyncLog.AppendNote("Sync complete.");
             reportStatus("Sync complete.");
             return true;
         }
