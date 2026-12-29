@@ -15,6 +15,21 @@ public partial class CloudViewModel
 {
     public bool IsFolderSynced(Guid folderId) => SyncMappings.Any(m => m.CloudFolderId == folderId);
 
+    /// <summary>LFB1 AT-LFB1-6: mapped Sync file bytes. Default on.</summary>
+    public bool SyncFileBytesEnabled
+    {
+        get => _syncFileBytesEnabled;
+        set
+        {
+            if (_syncFileBytesEnabled == value) return;
+            _syncFileBytesEnabled = value;
+            OnPropertyChanged();
+            var settings = _settingsService.LoadSettings();
+            settings.SyncFileBytesEnabled = value;
+            _settingsService.SaveSettings(settings);
+        }
+    }
+
     /// <summary>
     /// QSL1: Add local folder (local-only root) — unsigned OK; hide Shared browse-only only.
     /// </summary>

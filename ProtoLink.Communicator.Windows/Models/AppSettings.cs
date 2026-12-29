@@ -35,4 +35,7 @@ public class AppSettings
     /// Cache-first per client-contract §4; never grant this folder to the peer.
     /// </summary>
     public Dictionary<string, Guid> MessengerChatFolderIds { get; set; } = new();
+
+    /// <summary>LFB1: mapped Sync uploads/downloads file bytes. Default on; false = metadata-only.</summary>
+    public bool SyncFileBytesEnabled { get; set; } = true;
 }

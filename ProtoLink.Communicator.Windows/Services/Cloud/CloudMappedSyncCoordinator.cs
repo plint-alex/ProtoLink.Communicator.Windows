@@ -45,6 +45,9 @@ public sealed class CloudMappedSyncCoordinator
     private int _forcePreferred;
     /// <summary>Cloud UI mutation (delete) — skip interval AutoPush so local mirror cannot recreate soft-hidden Cloud rows.</summary>
     private int _cloudMutationSuspend;
+    private DateTime _lastPassStartedUtc = DateTime.MinValue;
+    private DateTime _lastPassFinishedUtc = DateTime.MinValue;
+    private int _lastPassMapCount;
     private readonly object _deferredFolderGate = new();
     private Guid _deferredFolderId;
     private string _deferredFolderPath = "";
@@ -116,9 +119,14 @@ public sealed class CloudMappedSyncCoordinator
         _getUserId = getUserId ?? (() => null);
         _onAuthRequired = onAuthRequired;
         _onSyncCompleted = onSyncCompleted;
+        _folderSynchronizer.OnPipelineUiRefreshAsync = () => ReloadCurrentFolderIfForceIdleAsync();
         if (startInterval)
             StartAutoSyncInterval();
     }
+
+    /// <summary>LFB1: Cloud UI binds the disable-bytes toggle here (default bytes-on).</summary>
+    public void SetFileBytesEnabled(Func<bool> fileBytesEnabled) =>
+        _folderSynchronizer.FileBytesEnabled = fileBytesEnabled;
 
     /// <summary>Periodic local-only push (no remote scan). Skips while any sync is active or full sync is deferred.</summary>
     public void StartAutoSyncInterval(TimeSpan? interval = null)
@@ -418,6 +426,9 @@ public sealed class CloudMappedSyncCoordinator
             return RequestFullSyncAsync();
         }
 
+        if (!_folderSynchronizer.FileBytesEnabled())
+            return Task.CompletedTask;
+
         return RunExclusiveAsync(async ct =>
         {
             if (Volatile.Read(ref _cloudMutationSuspend) > 0) return;
@@ -578,6 +589,22 @@ public sealed class CloudMappedSyncCoordinator
         return MarshalAsync(_reloadCurrentFolderAsync);
     }
 
+    private async Task WaitGuardBeforePassAsync(CancellationToken ct)
+    {
+        var delay = MappedSyncGuard.DelayBeforeNextPass(
+            _lastPassStartedUtc, _lastPassFinishedUtc, _lastPassMapCount, DateTime.UtcNow);
+        if (delay <= TimeSpan.Zero)
+            return;
+        await Task.Delay(delay, ct).ConfigureAwait(false);
+    }
+
+    private void StampPassFinished(DateTime startedUtc, int mappingCount)
+    {
+        _lastPassStartedUtc = startedUtc;
+        _lastPassFinishedUtc = DateTime.UtcNow;
+        _lastPassMapCount = mappingCount;
+    }
+
     private async Task DrainDeferredWhileHoldingExclusiveAsync()
     {
         // Prefer user-requested folder Sync (LastSync for that map) before coalesced all-maps.
@@ -694,12 +721,17 @@ public sealed class CloudMappedSyncCoordinator
         if (!healAlreadyDone)
             await HealSameNamedMappingsAsync(ct).ConfigureAwait(false);
 
+        await WaitGuardBeforePassAsync(ct).ConfigureAwait(false);
+        var startedUtc = DateTime.UtcNow;
+        var mapCount = _syncMappings.Count(m =>
+            !string.IsNullOrWhiteSpace(m.LocalPath) && Directory.Exists(m.LocalPath));
         await _folderSynchronizer.SynchronizeAllAsync(
             _syncMappings.ToList(),
             msg => { _ = MarshalFireAndForget(() => _setStatus(msg)); },
             _syncFullErrorReporter,
             () => _ = MarshalFireAndForget(() => _onAuthRequired?.Invoke()),
             ct);
+        StampPassFinished(startedUtc, mapCount);
 
         // Reload after exclusive release — see RunExclusiveAsync / FORCE_NO_PROGRESS 1.0.87.
 
@@ -730,6 +762,8 @@ public sealed class CloudMappedSyncCoordinator
             healedPath = byLocal.LocalPath;
         }
 
+        await WaitGuardBeforePassAsync(ct).ConfigureAwait(false);
+        var startedUtc = DateTime.UtcNow;
         await _folderSynchronizer.SynchronizeAsync(
             healedId,
             healedPath,
@@ -738,6 +772,7 @@ public sealed class CloudMappedSyncCoordinator
             () => _ = MarshalFireAndForget(() => _onAuthRequired?.Invoke()),
             mappedLocalRootPath: healedPath,
             cancellationToken: ct);
+        StampPassFinished(startedUtc, mappingCount: 1);
 
         // Reload after exclusive release — see RunExclusiveAsync / FORCE_NO_PROGRESS 1.0.87.
 

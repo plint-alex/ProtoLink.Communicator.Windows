@@ -21,6 +21,7 @@ public partial class CloudViewModel : ViewModelBase
     private readonly ISettingsService _settingsService;
     private readonly CloudApiService _api;
     private readonly CloudMappedSyncCoordinator _mappedSync;
+    private bool _syncFileBytesEnabled = true;
     private int _mappedSyncHostStarted;
     private readonly ISyncMappingStore _syncStore;
     private readonly Action<Exception>? _syncFullErrorReporter;
@@ -114,6 +115,7 @@ public partial class CloudViewModel : ViewModelBase
         Items = new ObservableCollection<CloudItemViewModel>();
         BreadcrumbPath = new ObservableCollection<CloudBreadcrumbEntry>();
         SyncMappings = new ObservableCollection<CloudSyncMapping>(_syncStore.Load());
+        _syncFileBytesEnabled = _settingsService.LoadSettings().SyncFileBytesEnabled;
         _mappedSync = new CloudMappedSyncCoordinator(
             folderSynchronizer,
             syncApi,
@@ -140,6 +142,7 @@ public partial class CloudViewModel : ViewModelBase
             },
             syncStore: _syncStore,
             healRunner: new Services.Sync.SameNamedCloudFolderHealRunner(syncApi, _listingMetaStore));
+        _mappedSync.SetFileBytesEnabled(() => _syncFileBytesEnabled);
         ShareSheet = new ShareSheetViewModel(
             _api,
             () => _settingsService.LoadSettings().UiLanguage,

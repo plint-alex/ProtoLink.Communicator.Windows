@@ -76,6 +76,12 @@
                                  Padding="6,2"
                                  IsChecked="{Binding IsCombinedLook, Mode=TwoWay}"
                                  AutomationProperties.Name="Combined look"/>
+                    <CheckBox Content="Sync file bytes"
+                              Margin="12,0,0,0"
+                              VerticalAlignment="Center"
+                              IsChecked="{Binding SyncFileBytesEnabled, Mode=TwoWay}"
+                              ToolTip="When off, mapped Sync updates metadata only (no upload/download)."
+                              AutomationProperties.Name="Sync file bytes"/>
                 </StackPanel>
                 <ListBox x:Name="FolderTreeListBox" Grid.Row="1" ItemsSource="{Binding FolderTreeRows}"
                          BorderThickness="0" Background="{DynamicResource ListBackground}"

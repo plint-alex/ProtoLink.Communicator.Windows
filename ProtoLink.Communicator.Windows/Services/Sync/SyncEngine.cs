@@ -13,6 +13,12 @@ public sealed partial class SyncEngine
     private readonly LocalChangeClassifier _localClassifier = new();
     private readonly RemoteChangeClassifier _remoteClassifier = new();
 
+    /// <summary>LFB1: default bytes-on. When false, step 5 (compare/getFile/upload) is skipped.</summary>
+    internal bool FileBytesEnabled { get; set; } = true;
+
+    /// <summary>LFB1: UI refresh after local-store and after cloud-meta, before the next root.</summary>
+    internal Func<SyncMappingInfo, MappedSyncPipelineStep, Task>? OnRootPipelineStepAsync { get; set; }
+
     public SyncEngine(JsonSyncMetadataStore store, CloudApiService api)
     {
         _store = store;
@@ -49,59 +55,108 @@ public sealed partial class SyncEngine
         IReadOnlyList<SyncMappingInfo> mappings,
         CancellationToken ct)
     {
+        var byId = mappings.ToDictionary(m => m.Id);
+        // LFB1: one root at a time — local store → UI → cloud meta → UI → file bytes.
+        // Cite CLOSED CMS1/SMP1: cloud meta still materializes missing remote kids before bytes.
         foreach (var mapping in mappings)
         {
             ct.ThrowIfCancellationRequested();
+            InventoryLocalIntoStore(mapping);
+            _store.FlushBatchCheckpoint();
+            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
+
             var meta = _store.GetAll(mapping.Id);
-            // Empty / folders-only / near-empty file inventory (partial Force or interrupted
-            // bootstrap left folders + few file rows) → seed remote inventory before Compare.
-            // Inventory-only (no getFile): ApplyRemote materializes missing locals; cancel after
-            // checkpoints must leave file rows on disk (1.0.120 live FAIL under AutoPushBudget).
+            // Empty / folders-only / near-empty file inventory → seed remote inventory (no getFile).
             if (SyncMetaInventoryHeal.NeedsRemoteBootstrap(meta, mapping.LocalRootPath))
                 await SeedInventoryFromRemoteAsync(mapping, ct);
-        }
 
-        var remoteLocated = new List<RemoteLocated>();
-        // Walk all mappings first so ApplyRemote can see cross-mapping renames.
-        // AT-MHC: by-id hide prune first, then listing-omit prune after each mapping walk.
-        foreach (var mapping in mappings)
-        {
+            var remoteLocated = new List<RemoteLocated>();
             await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
                 _store, _api, mapping, ToFull, ct);
             await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
             await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
                 _store, _api, mapping, remoteLocated, ToFull, ct);
+            await EnrichRemoteSizesAsync(remoteLocated, ct);
+
+            var dirty = new HashSet<string>(StringComparer.Ordinal);
+            // Cloud materialize of missing remote children before bytes (1.0.71 / CMS1).
+            await ApplyRemotePhaseAsync(mapping, byId, remoteLocated, dirty, ct);
+            _store.FlushBatchCheckpoint();
+            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.CloudMeta);
+
+            if (FileBytesEnabled)
+            {
+                await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.FileBytes);
+                // Hash-compare / download / upload after this root's meta is navigable.
+                await ApplyComparePhaseAsync(mapping, remoteLocated, dirty, ct);
+                await MaterializeTransferringFilesAsync(mapping, ct);
+                var remoteForMapping = remoteLocated.Where(x => x.MappingId == mapping.Id).ToList();
+                // MSC3: ordinary Sync still uploads every mapped path including Agents queues.
+                await ApplyLocalUntilSettledAsync(
+                    mapping,
+                    dirty,
+                    skipSizeUpdates: true,
+                    remoteForMapping,
+                    ct);
+                StampLastSyncIfSettled(mapping);
+            }
+
+            _store.FlushBatchCheckpoint();
+        }
+    }
+
+    /// <summary>
+    /// LFB1 step 1: local disk inventory into existing sync-meta rows (sizes/presence).
+    /// Does not upload bytes and does not insert unbound LocalOnly rows (those stay ApplyLocal Adds).
+    /// Missing mapped path soft-fails and continues (NFR-SYNC-1).
+    /// </summary>
+    private void InventoryLocalIntoStore(SyncMappingInfo mapping)
+    {
+        if (!Directory.Exists(mapping.LocalRootPath))
+        {
+            SyncMissingLocalPath.Log("InventoryLocalIntoStore", "", mapping.LocalRootPath);
+            return;
         }
 
-        var byId = mappings.ToDictionary(m => m.Id);
-
-        // Always hash-compare every mapped file so all devices converge to the same bytes.
-        await EnrichRemoteSizesAsync(remoteLocated, ct);
-        // Per-mapping Compare→Remote→Local→LastSync: do not wait for sibling maps' Apply*
-        // before stamping (SynchronizeAll across ~15 roots left MyNotesFolder LastSync idle
-        // past 15m on 1.0.76 after values-light WalkRemote).
-        foreach (var mapping in mappings)
+        List<FsEntry> snap;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var dirty = new HashSet<string>(StringComparer.Ordinal);
-            await ApplyComparePhaseAsync(mapping, remoteLocated, dirty, ct);
-            // Cloud materialize before local upload so polluted Notes trees (local junk) cannot
-            // starve / timeout the pass before missing remote children are filled (cloud-wins).
-            await ApplyRemotePhaseAsync(mapping, byId, remoteLocated, dirty, ct);
-            // CMS1: Transferring meta (seeded before getFile) still needs background bytes.
-            await MaterializeTransferringFilesAsync(mapping, ct);
-            var remoteForMapping = remoteLocated.Where(x => x.MappingId == mapping.Id).ToList();
-            // MSC3: ordinary Sync uploads every mapped path including Agents queues.
-            // SFC1: bounded multi-pass settle-to-Both (missing-parent / listing-fail unlock).
-            await ApplyLocalUntilSettledAsync(
-                mapping,
-                dirty,
-                skipSizeUpdates: true,
-                remoteForMapping,
-                ct);
-            StampLastSyncIfSettled(mapping);
-            // Persist leftover uploads before the sibling mapping Walk/Compare continues.
-            _store.FlushBatchCheckpoint();
+            snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
+        }
+        catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
+                                   || ex is IOException or UnauthorizedAccessException)
+        {
+            SyncMissingLocalPath.Log("InventoryLocalIntoStore", "", mapping.LocalRootPath, ex);
+            return;
+        }
+
+        var byPath = snap
+            .GroupBy(e => SyncPathUtil.Normalize(e.RelativePath), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var item in _store.GetAll(mapping.Id))
+        {
+            var path = SyncPathUtil.Normalize(item.RelativePath);
+            if (!byPath.TryGetValue(path, out var fs))
+                continue;
+            if (fs.SizeBytes == item.SizeBytes)
+                continue;
+            item.SizeBytes = fs.SizeBytes;
+            _store.Upsert(item);
+        }
+    }
+
+    private async Task NotifyRootPipelineStepAsync(SyncMappingInfo mapping, MappedSyncPipelineStep step)
+    {
+        if (OnRootPipelineStepAsync == null)
+            return;
+        try
+        {
+            await OnRootPipelineStepAsync(mapping, step).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"LFB1 pipeline UI step {step}: {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -1164,9 +1219,8 @@ public sealed partial class SyncEngine
                         }
                         else
                         {
-                            var moved = await DownloadBytesOrNullAsync(ren.Meta.RemoteId, ct);
-                            if (moved != null)
-                                await MappedFolderIoGate.WriteAllBytesAsync(toFull, moved, ct);
+                            // LFB1: missing local bytes rematerialize in step 5, not cloud-meta.
+                            Directory.CreateDirectory(Path.GetDirectoryName(toFull)!);
                         }
                         _store.Delete(mapping.Id, ren.Meta.RelativePath);
                         _store.Upsert(new SyncItemMeta
@@ -1177,7 +1231,10 @@ public sealed partial class SyncEngine
                             RelativePath = SyncPathUtil.Normalize(located.RelativePath),
                             IsFolder = ren.Meta.IsFolder,
                             SizeBytes = located.Entry.SizeBytes ?? ren.Meta.SizeBytes,
-                            RemoteUpdateTime = located.Entry.UpdateTime
+                            RemoteUpdateTime = located.Entry.UpdateTime,
+                            SyncPhase = !ren.Meta.IsFolder && !File.Exists(toFull)
+                                ? CloudItemSyncStatus.PhaseTransferring
+                                : CloudItemSyncStatus.PhaseSynced
                         });
                     }
                     else
@@ -1262,7 +1319,7 @@ public sealed partial class SyncEngine
                     if (stillVisible.Contains(rem.Meta.RemoteId))
                     {
                         // Parent walk omitted a Cloud-visible kid — rematerialize, do not prune.
-                        await RematerializeMappedLocalAsync(mapping, rem.Meta, dirty, ct);
+                        await RematerializeMappedLocalAsync(mapping, rem.Meta, dirty, ct, downloadBytes: false);
                         break;
                     }
                     await SyncMappedHidePrune.TryDeleteLocalAndDropMetaAsync(
@@ -1276,21 +1333,8 @@ public sealed partial class SyncEngine
                     if (dirty.Contains(SyncPathUtil.Normalize(upd.Meta.RelativePath))) break;
                     var full = ToFull(mapping.LocalRootPath, upd.Meta.RelativePath);
                     if (File.Exists(full) && new FileInfo(full).Length != upd.Meta.SizeBytes) break;
-                    var updBytes = await DownloadBytesOrNullAsync(upd.Remote.Id, ct);
-                    if (updBytes == null) break;
-                    await MappedFolderIoGate.WriteAllBytesAsync(full, updBytes, ct);
-                    _store.Upsert(new SyncItemMeta
-                    {
-                        MappingId = mapping.Id,
-                        RemoteId = upd.Meta.RemoteId,
-                        ParentRemoteId = upd.Meta.ParentRemoteId,
-                        RelativePath = upd.Meta.RelativePath,
-                        IsFolder = false,
-                        SizeBytes = updBytes.Length,
-                        ContentHash = ContentHashUtil.Sha256Hex(updBytes),
-                        RemoteUpdateTime = upd.Remote.UpdateTime ?? DateTime.UtcNow,
-                        SyncPhase = CloudItemSyncStatus.PhaseSynced
-                    });
+                    // LFB1 step 3: do not stamp listing time/size here — that made Compare skip getFile.
+                    // File bytes wait for step 5 ApplyComparePhase / MaterializeTransferringFiles.
                     break;
                 }
             }
@@ -1316,7 +1360,7 @@ public sealed partial class SyncEngine
             var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
                          || stillVisible.Contains(row.RemoteId);
             if (!listed) continue;
-            await RematerializeMappedLocalAsync(mapping, row, dirty, ct);
+            await RematerializeMappedLocalAsync(mapping, row, dirty, ct, downloadBytes: false);
         }
     }
 
@@ -1324,7 +1368,8 @@ public sealed partial class SyncEngine
         SyncMappingInfo mapping,
         SyncItemMeta meta,
         HashSet<string> dirty,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool downloadBytes = true)
     {
         var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
         // MSC3: AgentTeam queue move already placed the leaf under a sibling queue.
@@ -1341,7 +1386,9 @@ public sealed partial class SyncEngine
             }
             else if (!File.Exists(full))
             {
-                var bytes = await DownloadBytesOrNullAsync(meta.RemoteId, ct);
+                var bytes = downloadBytes && FileBytesEnabled
+                    ? await DownloadBytesOrNullAsync(meta.RemoteId, ct)
+                    : null;
                 if (bytes == null)
                 {
                     _store.Upsert(new SyncItemMeta

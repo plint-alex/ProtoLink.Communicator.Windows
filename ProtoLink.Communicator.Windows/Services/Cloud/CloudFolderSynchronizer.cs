@@ -13,6 +13,12 @@ public class CloudFolderSynchronizer
     private readonly JsonSyncMetadataStore _store;
     private readonly SyncEngine _engine;
 
+    /// <summary>LFB1: default bytes-on. Metadata-only Sync when false.</summary>
+    public Func<bool> FileBytesEnabled { get; set; } = () => true;
+
+    /// <summary>LFB1: reload UI from local store after local and after cloud-meta steps.</summary>
+    public Func<Task>? OnPipelineUiRefreshAsync { get; set; }
+
     public CloudFolderSynchronizer(
         CloudApiService api,
         JsonSyncMetadataStore? store = null)
@@ -20,6 +26,18 @@ public class CloudFolderSynchronizer
         _api = api;
         _store = store ?? new JsonSyncMetadataStore();
         _engine = new SyncEngine(_store, _api);
+    }
+
+    private void ApplyPipelineHooks()
+    {
+        _engine.FileBytesEnabled = FileBytesEnabled();
+        _engine.OnRootPipelineStepAsync = async (_, step) =>
+        {
+            if (OnPipelineUiRefreshAsync == null)
+                return;
+            if (step is MappedSyncPipelineStep.LocalStore or MappedSyncPipelineStep.CloudMeta)
+                await OnPipelineUiRefreshAsync().ConfigureAwait(false);
+        };
     }
 
     public virtual async Task<bool> SynchronizeAsync(
@@ -46,22 +64,10 @@ public class CloudFolderSynchronizer
                 CloudFolderId = cloudFolderId,
                 LocalRootPath = Path.GetFullPath(localPath)
             };
-            // AT-MHC: hide prune must not wait for leftover upload / sibling walk.
+            ApplyPipelineHooks();
+            // AT-MHC: hide prune before the per-root pipeline.
             await _engine.PruneHiddenMappedCloudFilesAsync(new[] { mapping }, cancellationToken);
-            // MSC3: leftover mapped files must upload before Walk/Compare can hold the
-            // exclusive lane (live PLRU LastSync froze while AutoPush never ran).
-            try
-            {
-                await _engine.PushLocalChangesAsync(new[] { mapping }, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                // Cloud-first pull must still run if leftover upload fails.
-            }
+            // LFB1: leftover uploads run in step 5 of this root, after local + cloud meta.
             await _engine.ReconcileAllAsync(new[] { mapping }, cancellationToken);
             reportStatus("Sync complete.");
             return true;
@@ -105,21 +111,10 @@ public class CloudFolderSynchronizer
                     CloudFolderName = m.CloudFolderName ?? ""
                 })
                 .ToList();
-            // AT-MHC: prune hidden mapped CloudFiles before leftover Protolink.ru Push.
+            ApplyPipelineHooks();
+            // AT-MHC: prune hidden mapped CloudFiles before the per-root pipeline.
             await _engine.PruneHiddenMappedCloudFilesAsync(list, cancellationToken);
-            // MSC3: upload unset leftover (Agents churn) before the unlimited Walk batch.
-            try
-            {
-                await _engine.PushLocalChangesAsync(list, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                // Cloud-first pull must still run if leftover upload fails.
-            }
+            // LFB1: each root does local → UI → cloud meta → UI → file bytes (MSC3 upload in step 5).
             await _engine.ReconcileAllAsync(list, cancellationToken);
             reportStatus("Sync complete.");
             return true;
@@ -153,6 +148,12 @@ public class CloudFolderSynchronizer
     {
         try
         {
+            if (!FileBytesEnabled())
+            {
+                reportStatus("Metadata-only Sync (file bytes off).");
+                return 0;
+            }
+
             reportStatus("Uploading local changes…");
             var list = mappings
                 .Where(m => !string.IsNullOrWhiteSpace(m.LocalPath) && Directory.Exists(m.LocalPath))

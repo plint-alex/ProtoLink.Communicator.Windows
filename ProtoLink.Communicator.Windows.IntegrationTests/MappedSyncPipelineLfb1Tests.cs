@@ -1,0 +1,377 @@
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using ProtoLink.Communicator.Windows.Core;
+using ProtoLink.Communicator.Windows.Services;
+using ProtoLink.Communicator.Windows.Services.Sync;
+using Xunit;
+
+namespace ProtoLink.Communicator.Windows.IntegrationTests;
+
+/// <summary>LFB1 AT-LFB1-5…6: per-root pipeline, guard timer, disable file bytes.</summary>
+[Trait("Category", "Offline")]
+public class MappedSyncPipelineLfb1Tests
+{
+    private static readonly Guid NameTypeId = CloudEntityCodes.NameTypeId;
+
+    [Fact]
+    public void Guard_NoFolders_WaitsMinPass()
+    {
+        var start = DateTime.UtcNow;
+        var delay = MappedSyncGuard.RemainingDelay(start, start, mappingCount: 0);
+        Assert.Equal(MappedSyncGuard.MinPassDuration, delay);
+    }
+
+    [Fact]
+    public void Guard_FastPass_WaitsRemainder()
+    {
+        var start = DateTime.UtcNow;
+        var delay = MappedSyncGuard.RemainingDelay(start, start.AddMilliseconds(200), mappingCount: 1);
+        Assert.True(delay > TimeSpan.FromSeconds(1.5));
+        Assert.True(delay <= MappedSyncGuard.MinPassDuration);
+    }
+
+    [Fact]
+    public void Guard_FirstPass_NoWait()
+    {
+        var delay = MappedSyncGuard.DelayBeforeNextPass(
+            DateTime.MinValue, DateTime.MinValue, lastMappingCount: 0, DateTime.UtcNow);
+        Assert.Equal(TimeSpan.Zero, delay);
+    }
+
+    [Fact]
+    public void Guard_SlowPass_NoDelay()
+    {
+        var start = DateTime.UtcNow;
+        var delay = MappedSyncGuard.RemainingDelay(
+            start, start.Add(MappedSyncGuard.MinPassDuration).AddMilliseconds(10), mappingCount: 2);
+        Assert.Equal(TimeSpan.Zero, delay);
+    }
+
+    [Fact]
+    public async Task Reconcile_BytesOff_WritesMetaWithoutDownloadingFile()
+    {
+        var fx = CreateFixture("bytes-off");
+        try
+        {
+            var handler = new CountingSyncHandler(fx);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var engine = new SyncEngine(fx.Store, new CloudApiService(http)) { FileBytesEnabled = false };
+
+            await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.Equal(0, handler.GetFileCount);
+            Assert.False(File.Exists(fx.RemoteFilePath), "bytes-off must not download remote file");
+            Assert.Contains(
+                fx.Store.GetAll(fx.Mapping.Id),
+                m => m.RemoteId == fx.RemoteFileId
+                     && CloudItemSyncStatus.IsAwaitingLocalBytes(m.SyncPhase));
+            Assert.True(Directory.Exists(fx.RemoteFolderPath), "cloud meta still materializes folders");
+        }
+        finally
+        {
+            fx.Cleanup();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_BytesOn_DownloadsAfterMeta_AndReportsPerRootSteps()
+    {
+        var fx = CreateFixture("bytes-on");
+        try
+        {
+            var handler = new CountingSyncHandler(fx);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var steps = new List<MappedSyncPipelineStep>();
+            var engine = new SyncEngine(fx.Store, new CloudApiService(http))
+            {
+                OnRootPipelineStepAsync = (_, step) =>
+                {
+                    steps.Add(step);
+                    return Task.CompletedTask;
+                }
+            };
+
+            await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.Equal(
+                new[]
+                {
+                    MappedSyncPipelineStep.LocalStore,
+                    MappedSyncPipelineStep.CloudMeta,
+                    MappedSyncPipelineStep.FileBytes
+                },
+                steps);
+            Assert.True(handler.GetFileCount > 0);
+            Assert.Equal(fx.RemoteBody, File.ReadAllText(fx.RemoteFilePath));
+        }
+        finally
+        {
+            fx.Cleanup();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_TwoRoots_FinishesFirstRootBytesBeforeSecondWalk()
+    {
+        var a = CreateFixture("root-a");
+        var b = CreateFixture("root-b");
+        try
+        {
+            var handler = new CountingSyncHandler(a, b);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var engine = new SyncEngine(a.Store, new CloudApiService(http));
+            // Second mapping shares store dir so one engine owns both roots.
+            var storeB = a.Store;
+            foreach (var row in b.Store.GetAll(b.Mapping.Id))
+                storeB.Upsert(row);
+
+            await engine.ReconcileAllAsync(new[] { a.Mapping, b.Mapping });
+
+            var firstBWalk = handler.Events.FindIndex(e => e == "walk:" + b.Mapping.CloudFolderId.ToString("N"));
+            var firstAFile = handler.Events.FindIndex(e => e == "file:" + a.RemoteFileId.ToString("N"));
+            Assert.True(firstAFile >= 0, "root A bytes must run");
+            Assert.True(firstBWalk >= 0, "root B walk must run");
+            Assert.True(firstAFile < firstBWalk, "root A bytes must finish before root B cloud walk");
+            Assert.Equal(a.RemoteBody, File.ReadAllText(a.RemoteFilePath));
+            Assert.Equal(b.RemoteBody, File.ReadAllText(b.RemoteFilePath));
+        }
+        finally
+        {
+            a.Cleanup();
+            b.Cleanup();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_MissingLocalRoot_SoftFailsAndContinuesSibling()
+    {
+        var missing = CreateFixture("missing");
+        var sibling = CreateFixture("sibling");
+        try
+        {
+            Directory.Delete(missing.Mapping.LocalRootPath, recursive: true);
+            var handler = new CountingSyncHandler(missing, sibling);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var engine = new SyncEngine(sibling.Store, new CloudApiService(http));
+            foreach (var row in missing.Store.GetAll(missing.Mapping.Id))
+                sibling.Store.Upsert(row);
+
+            var ex = await Record.ExceptionAsync(() =>
+                engine.ReconcileAllAsync(new[] { missing.Mapping, sibling.Mapping }));
+
+            Assert.Null(ex);
+            Assert.Equal(sibling.RemoteBody, File.ReadAllText(sibling.RemoteFilePath));
+        }
+        finally
+        {
+            missing.Cleanup();
+            sibling.Cleanup();
+        }
+    }
+
+    private static Fixture CreateFixture(string tag)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pl-lfb1-" + tag + "-" + Guid.NewGuid().ToString("N"));
+        var metaDir = Path.Combine(Path.GetTempPath(), "pl-lfb1-meta-" + tag + "-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(metaDir);
+        File.WriteAllText(Path.Combine(root, "local.txt"), "local-" + tag);
+
+        var mappingId = Guid.NewGuid().ToString("N");
+        var cloudFolderId = Guid.NewGuid();
+        var remoteFolderId = Guid.NewGuid();
+        var remoteFileId = Guid.NewGuid();
+        var localFileId = Guid.NewGuid();
+        var store = new JsonSyncMetadataStore(metaDir);
+        store.Upsert(new SyncItemMeta
+        {
+            MappingId = mappingId,
+            RemoteId = localFileId,
+            ParentRemoteId = cloudFolderId,
+            RelativePath = "local.txt",
+            IsFolder = false,
+            SizeBytes = ("local-" + tag).Length,
+            ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("local-" + tag)),
+            RemoteUpdateTime = DateTime.UtcNow.AddHours(-1)
+        });
+
+        return new Fixture(
+            root,
+            metaDir,
+            store,
+            new SyncMappingInfo
+            {
+                Id = mappingId,
+                CloudFolderId = cloudFolderId,
+                LocalRootPath = root
+            },
+            remoteFolderId,
+            remoteFileId,
+            localFileId,
+            "cloud-" + tag);
+    }
+
+    private sealed class Fixture
+    {
+        public Fixture(
+            string root,
+            string metaDir,
+            JsonSyncMetadataStore store,
+            SyncMappingInfo mapping,
+            Guid remoteFolderId,
+            Guid remoteFileId,
+            Guid localFileId,
+            string remoteBody)
+        {
+            Root = root;
+            MetaDir = metaDir;
+            Store = store;
+            Mapping = mapping;
+            RemoteFolderId = remoteFolderId;
+            RemoteFileId = remoteFileId;
+            LocalFileId = localFileId;
+            RemoteBody = remoteBody;
+        }
+
+        public string Root { get; }
+        public string MetaDir { get; }
+        public JsonSyncMetadataStore Store { get; }
+        public SyncMappingInfo Mapping { get; }
+        public Guid RemoteFolderId { get; }
+        public Guid RemoteFileId { get; }
+        public Guid LocalFileId { get; }
+        public string RemoteBody { get; }
+        public string RemoteFolderPath => Path.Combine(Root, "films");
+        public string RemoteFilePath => Path.Combine(Root, "films", "index.html");
+
+        public void Cleanup()
+        {
+            try { Directory.Delete(Root, recursive: true); } catch { /* ignore */ }
+            try { Directory.Delete(MetaDir, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    private sealed class CountingSyncHandler : HttpMessageHandler
+    {
+        private readonly Fixture[] _roots;
+
+        public CountingSyncHandler(params Fixture[] roots) => _roots = roots;
+
+        public int GetFileCount { get; private set; }
+        public List<string> Events { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri?.AbsolutePath ?? "";
+            if (path.Contains("GetEntities", StringComparison.OrdinalIgnoreCase))
+            {
+                var body = request.Content?.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult() ?? "{}";
+                using var doc = JsonDocument.Parse(string.IsNullOrEmpty(body) ? "{}" : body);
+                Guid? parentId = null;
+                if (doc.RootElement.TryGetProperty("parentIds", out var parents)
+                    && parents.ValueKind == JsonValueKind.Array
+                    && parents.GetArrayLength() > 0)
+                    parentId = parents[0].GetGuid();
+                if (parentId is Guid pid)
+                {
+                    var root = _roots.FirstOrDefault(r => r.Mapping.CloudFolderId == pid);
+                    if (root != null)
+                        Events.Add("walk:" + root.Mapping.CloudFolderId.ToString("N"));
+                }
+
+                return Task.FromResult(GetEntities(parentId));
+            }
+
+            if (path.Contains("getFile", StringComparison.OrdinalIgnoreCase))
+            {
+                GetFileCount++;
+                var idText = path.Split('/').LastOrDefault() ?? "";
+                if (Guid.TryParse(idText, out var id))
+                {
+                    Events.Add("file:" + id.ToString("N"));
+                    var root = _roots.FirstOrDefault(r => r.RemoteFileId == id || r.LocalFileId == id);
+                    if (root != null && id == root.RemoteFileId)
+                    {
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new ByteArrayContent(Encoding.UTF8.GetBytes(root.RemoteBody))
+                        });
+                    }
+                    if (root != null && id == root.LocalFileId)
+                    {
+                        var local = File.ReadAllBytes(Path.Combine(root.Root, "local.txt"));
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new ByteArrayContent(local)
+                        });
+                    }
+                }
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+
+            if (OfflineAddEntitiesStub.IsAddEntitiesPath(path))
+            {
+                var body = request.Content?.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult() ?? "";
+                return Task.FromResult(OfflineAddEntitiesStub.Respond(body));
+            }
+
+            if (path.Contains("AddEntity", StringComparison.OrdinalIgnoreCase))
+            {
+                var id = Guid.NewGuid();
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"{{\"id\":\"{id}\"}}", Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            });
+        }
+
+        private HttpResponseMessage GetEntities(Guid? parentId)
+        {
+            var list = new List<object>();
+            var root = parentId is Guid pid
+                ? _roots.FirstOrDefault(r => r.Mapping.CloudFolderId == pid || r.RemoteFolderId == pid)
+                : null;
+            if (root != null && parentId == root.Mapping.CloudFolderId)
+            {
+                list.Add(EntityJson(root.LocalFileId, CloudEntityCodes.CloudFile, "local.txt"));
+                list.Add(EntityJson(root.RemoteFolderId, CloudEntityCodes.CloudFolder, "films"));
+            }
+            else if (root != null && parentId == root.RemoteFolderId)
+                list.Add(EntityJson(root.RemoteFileId, CloudEntityCodes.CloudFile, "index.html"));
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(list), Encoding.UTF8, "application/json")
+            };
+        }
+
+        private static object EntityJson(Guid id, string code, string name) => new
+        {
+            id,
+            code,
+            version = 1,
+            creationTime = DateTime.UtcNow,
+            updateTime = DateTime.UtcNow,
+            values = new[]
+            {
+                new
+                {
+                    id = Guid.NewGuid(),
+                    type = "String",
+                    value = name,
+                    parents = new[] { NameTypeId }
+                }
+            }
+        };
+    }
+}
