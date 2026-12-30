@@ -113,6 +113,25 @@ public class SyncMappedCloudKidMaterializeTests
     }
 
     [Fact]
+    public async Task Reconcile_LocalGone_WalkOmitsKid_ByIdVisible_Rematerializes()
+    {
+        var fx = CloudKidFixture.Create(kidOnDisk: true, kidInMeta: true, omitKidFromParentList: true);
+        try
+        {
+            File.Delete(fx.KidFullPath);
+            await fx.Engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.True(File.Exists(fx.KidFullPath), "by-id visible Cloud kid must rematerialize when the parent walk omitted it");
+            Assert.Equal(CloudKidFixture.KidBody, File.ReadAllText(fx.KidFullPath));
+            Assert.Equal(0, fx.Handler.DeleteEntityCalls);
+        }
+        finally
+        {
+            fx.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task Reconcile_WarmValuesLightListing_CloudOnlyKid_MaterializesBoth()
     {
         var fx = CloudKidFixture.Create(kidOnDisk: false, kidInMeta: false, valuesLight: true);
@@ -148,7 +167,8 @@ public class SyncMappedCloudKidMaterializeTests
             bool kidOnDisk,
             bool kidInMeta,
             string? kidPhase = null,
-            bool valuesLight = false)
+            bool valuesLight = false,
+            bool omitKidFromParentList = false)
         {
             DeletedLocalMirrorTombstones.ClearForTests();
             var root = Path.Combine(Path.GetTempPath(), "pl-kid-mat-" + Guid.NewGuid().ToString("N"));
@@ -206,7 +226,7 @@ public class SyncMappedCloudKidMaterializeTests
             }
 
             var handler = new CloudKidHttpHandler(
-                cloudFolderId, keeperFolderId, kidId, keepFileId, Encoding.UTF8.GetBytes(KidBody), valuesLight);
+                cloudFolderId, keeperFolderId, kidId, keepFileId, Encoding.UTF8.GetBytes(KidBody), valuesLight, omitKidFromParentList);
             var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-kid.local/") };
             return new CloudKidFixture
             {
@@ -242,6 +262,7 @@ public class SyncMappedCloudKidMaterializeTests
         private readonly Guid _keepFileId;
         private readonly byte[] _kidBytes;
         private readonly bool _valuesLight;
+        private readonly bool _omitKidFromParentList;
 
         public int DeleteEntityCalls { get; private set; }
         public bool SawIncludeValuesList { get; private set; }
@@ -252,7 +273,8 @@ public class SyncMappedCloudKidMaterializeTests
             Guid kidId,
             Guid keepFileId,
             byte[] kidBytes,
-            bool valuesLight)
+            bool valuesLight,
+            bool omitKidFromParentList = false)
         {
             _rootFolderId = rootFolderId;
             _keeperFolderId = keeperFolderId;
@@ -260,6 +282,7 @@ public class SyncMappedCloudKidMaterializeTests
             _keepFileId = keepFileId;
             _kidBytes = kidBytes;
             _valuesLight = valuesLight;
+            _omitKidFromParentList = omitKidFromParentList;
         }
 
         protected override Task<HttpResponseMessage> SendAsync(
@@ -364,7 +387,7 @@ public class SyncMappedCloudKidMaterializeTests
                     list.Add(EntityJson(_keeperFolderId, CloudEntityCodes.CloudFolder, "at_nbp1_note_test", withValues));
                     list.Add(EntityJson(_keepFileId, CloudEntityCodes.CloudFile, "keep.txt", withValues));
                 }
-                else if (parentId == _keeperFolderId)
+                else if (parentId == _keeperFolderId && !_omitKidFromParentList)
                     list.Add(EntityJson(_kidId, CloudEntityCodes.CloudFile, "index.html", withValues));
             }
 

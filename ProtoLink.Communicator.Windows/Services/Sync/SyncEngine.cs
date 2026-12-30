@@ -25,6 +25,7 @@ public sealed partial class SyncEngine
 
     private SyncMappingInfo? _activityMapping;
     private MappedSyncPipelineStep _activityStep;
+    private IReadOnlyList<SyncMappingInfo>? _reconcileMappings;
 
     public SyncEngine(JsonSyncMetadataStore store, CloudApiService api)
     {
@@ -67,6 +68,13 @@ public sealed partial class SyncEngine
         // Cite CLOSED CMS1/SMP1: cloud meta still materializes missing remote kids before bytes.
         var anyRootCompleted = false;
         Exception? lastRootError = null;
+        _reconcileMappings = mappings;
+        try
+        {
+        // data_changed full Sync can sit on Protolink.ru after UT1 already finished.
+        // Rematerialize small-map missing locals before that walk so a gone Cloud kid
+        // does not wait for the sibling root (live 1.2.99 rematerialize FAIL).
+        await RematerializeSmallMapsMissingLocalsAsync(mappings, ct).ConfigureAwait(false);
         foreach (var mapping in mappings)
         {
             ct.ThrowIfCancellationRequested();
@@ -93,6 +101,11 @@ public sealed partial class SyncEngine
                 StampLastSyncAfterPipeline(mapping);
                 _store.FlushBatchCheckpoint();
             }
+        }
+        }
+        finally
+        {
+            _reconcileMappings = null;
         }
 
         _activityMapping = null;
@@ -332,6 +345,10 @@ public sealed partial class SyncEngine
             ready, ct, SyncMappedHidePrune.AutoPushMaxBoundItems).ConfigureAwait(false);
 
         var byId = mappings.ToDictionary(m => m.Id);
+        _reconcileMappings = mappings;
+        try
+        {
+        await RematerializeSmallMapsMissingLocalsAsync(ready, ct).ConfigureAwait(false);
         await _store.RunInBatchAsync(async () =>
         {
             foreach (var mapping in ready)
@@ -345,7 +362,7 @@ public sealed partial class SyncEngine
                     // Live UT1 LastSync is often AutoPush while PLRU walk is unfinished.
                     // Cloud-only kids must land here. Cloud-listed missing locals rematerialize
                     // before ApplyLocal so a gone local kid is not DeleteEntity.
-                    await MaterializeMappedCloudKidsForAutoPushAsync(mapping, byId, dirty, ct)
+                    var remoteLocated = await MaterializeMappedCloudKidsForAutoPushAsync(mapping, byId, dirty, ct)
                         .ConfigureAwait(false);
                     applied += await HealMappedQueueMovesAsync(mapping, dirty, ct).ConfigureAwait(false);
                     // MSC3: AutoPush uploads every mapped path including Agents queue churn.
@@ -355,7 +372,7 @@ public sealed partial class SyncEngine
                         mapping,
                         dirty,
                         skipSizeUpdates: false,
-                        remoteInMapping: new List<RemoteLocated>(),
+                        remoteInMapping: remoteLocated.Where(x => x.MappingId == mapping.Id).ToList(),
                         ct);
                     StampLastSyncIfSettled(mapping);
                     _store.FlushBatchCheckpoint();
@@ -373,6 +390,11 @@ public sealed partial class SyncEngine
                 }
             }
         });
+        }
+        finally
+        {
+            _reconcileMappings = null;
+        }
         return applied;
     }
 
@@ -1246,7 +1268,8 @@ public sealed partial class SyncEngine
                 dirty.Add(SyncPathUtil.Normalize(movedPath));
                 continue;
             }
-            if (remoteInMapping.Any(x => x.Entry.Id == rm.Meta.RemoteId))
+            if (remoteInMapping.Any(x => x.Entry.Id == rm.Meta.RemoteId)
+                || await CloudStillVisibleAsync(rm.Meta.RemoteId, ct).ConfigureAwait(false))
             {
                 // Local gone while Cloud still lists the kid — rematerialize, do not DeleteEntity.
                 await RematerializeMappedLocalAsync(mapping, rm.Meta, dirty, ct);
@@ -1326,9 +1349,9 @@ public sealed partial class SyncEngine
                 .Select(a => a.Remote.Id))
             .Concat(meta.Where(m =>
             {
+                if (m.RemoteId == Guid.Empty) return false;
                 var full = ToFull(mapping.LocalRootPath, m.RelativePath);
-                var missing = m.IsFolder ? !Directory.Exists(full) : !File.Exists(full);
-                return missing && cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == m.RemoteId);
+                return m.IsFolder ? !Directory.Exists(full) : !File.Exists(full);
             }).Select(m => m.RemoteId));
         HashSet<Guid> stillVisible;
         try
@@ -1544,10 +1567,13 @@ public sealed partial class SyncEngine
         foreach (var row in _store.GetAll(mapping.Id))
         {
             ct.ThrowIfCancellationRequested();
+            var full = ToFull(mapping.LocalRootPath, row.RelativePath);
+            var missing = row.IsFolder ? !Directory.Exists(full) : !File.Exists(full);
+            if (!missing) continue;
             var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
                          || stillVisible.Contains(row.RemoteId);
             if (!listed) continue;
-            await RematerializeMappedLocalAsync(mapping, row, dirty, ct, downloadBytes: false);
+            await RematerializeMappedLocalAsync(mapping, row, dirty, ct, downloadBytes: true);
         }
     }
 
@@ -1622,6 +1648,21 @@ public sealed partial class SyncEngine
                 meta.RelativePath,
                 meta.RemoteId.ToString("D"),
                 ex.Message);
+            if (!meta.IsFolder && !File.Exists(full))
+            {
+                _store.Upsert(new SyncItemMeta
+                {
+                    MappingId = mapping.Id,
+                    RemoteId = meta.RemoteId,
+                    ParentRemoteId = meta.ParentRemoteId,
+                    RelativePath = meta.RelativePath,
+                    IsFolder = false,
+                    SizeBytes = meta.SizeBytes,
+                    ContentHash = "",
+                    RemoteUpdateTime = meta.RemoteUpdateTime,
+                    SyncPhase = CloudItemSyncStatus.PhaseTransferring
+                });
+            }
         }
     }
 
@@ -1859,6 +1900,16 @@ public sealed partial class SyncEngine
 
         if (listedHere is { Count: > 0 })
             onFolderListed!(listedHere);
+
+        // Large-map walk (Protolink.ru) can outlive the tester rematerialize wait.
+        // Drain small-map missing locals between folder listings so a gone UT1 kid
+        // rematerializes without waiting for the sibling root to finish.
+        if (_reconcileMappings != null
+            && _store.GetAll(mappingId).Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
+        {
+            await RematerializeSmallMapsMissingLocalsAsync(_reconcileMappings, ct)
+                .ConfigureAwait(false);
+        }
 
         if (subfolders.Count == 0) return;
         await Task.WhenAll(subfolders.Select(sf => WalkRemoteParallelAsync(
@@ -2720,6 +2771,8 @@ public sealed partial class SyncEngine
             return;
         if (HasAwaitingMappedLocalBytes(mapping))
             return;
+        if (HasSyncedMissingMappedLocalBytes(mapping))
+            return;
         _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
     }
 
@@ -2752,6 +2805,27 @@ public sealed partial class SyncEngine
         {
             if (row.IsFolder || row.RemoteId == Guid.Empty) continue;
             if (!CloudItemSyncStatus.IsAwaitingLocalBytes(row.SyncPhase)) continue;
+            var full = ToFull(mapping.LocalRootPath, row.RelativePath);
+            if (!File.Exists(full))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Bound synced CloudFile with missing local bytes is unfinished — LastSync must not
+    /// look settled (live rematerialize FAIL left meta synced with the file gone).
+    /// Sticky Failed unrestorable rows stay LFB1-honest and do not freeze LastSync.
+    /// </summary>
+    private bool HasSyncedMissingMappedLocalBytes(SyncMappingInfo mapping)
+    {
+        foreach (var row in _store.GetAll(mapping.Id))
+        {
+            if (row.IsFolder || row.RemoteId == Guid.Empty) continue;
+            if (!string.Equals(row.SyncPhase, CloudItemSyncStatus.PhaseSynced, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrEmpty(row.SyncPhase))
+                continue;
             var full = ToFull(mapping.LocalRootPath, row.RelativePath);
             if (!File.Exists(full))
                 return true;
