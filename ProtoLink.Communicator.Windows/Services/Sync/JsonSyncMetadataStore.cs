@@ -446,6 +446,23 @@ public sealed class JsonSyncMetadataStore
         }
     }
 
+    public DateTime? GetLastSyncUtc(string mappingId)
+    {
+        EnsureLoaded();
+        lock (_gate)
+        {
+            if (_lastSync.TryGetValue(mappingId, out var utc))
+                return utc;
+            foreach (var kv in _lastSync)
+            {
+                if (string.Equals(kv.Key, mappingId, StringComparison.OrdinalIgnoreCase))
+                    return kv.Value;
+            }
+
+            return null;
+        }
+    }
+
     private static SyncItemMeta Clone(SyncItemMeta i) => new()
     {
         MappingId = i.MappingId,

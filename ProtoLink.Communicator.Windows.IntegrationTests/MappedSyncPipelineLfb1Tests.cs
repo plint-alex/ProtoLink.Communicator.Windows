@@ -535,7 +535,7 @@ public class MappedSyncPipelineLfb1Tests
         Assert.True(localAt >= 0 && inventoryAt > localAt, "local status must emit before disk inventory");
         Assert.True(pruneAt > inventoryAt, "per-root hide prune must run after local status");
         Assert.Contains("ReconcileOneRootAsync", engine);
-        Assert.Contains("StampLastSyncAfterPipeline", engine);
+        Assert.Contains("StampLastSyncAfterPipelineAsync", engine);
         Assert.Contains("anyRootCompleted", engine);
         var oneRootAt = engine.IndexOf("private async Task ReconcileOneRootAsync", coreAt, StringComparison.Ordinal);
         Assert.True(oneRootAt > coreAt, "ReconcileOneRootAsync must follow ReconcileAllCoreAsync");

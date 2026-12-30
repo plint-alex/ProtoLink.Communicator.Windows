@@ -100,7 +100,7 @@ public sealed partial class SyncEngine
                 lastRootError = ex;
                 System.Diagnostics.Debug.WriteLine(
                     $"LFB1 root soft-fail {MappedSyncStatusFormat.FolderLabel(mapping)}: {ex.GetType().Name}: {ex.Message}");
-                StampLastSyncAfterPipeline(mapping);
+                await StampLastSyncAfterPipelineAsync(mapping, ct).ConfigureAwait(false);
                 _store.FlushBatchCheckpoint();
             }
         }
@@ -155,6 +155,12 @@ public sealed partial class SyncEngine
                 $"LFB1 hide-prune soft-fail: {ex.GetType().Name}: {ex.Message}");
         }
 
+        // Live first materialize: a Cloud-only kid planted while Protolink.ru holds Sync
+        // has no meta row, so missing-local rematerialize cannot see it. Walk small maps
+        // before this root's Cloud listing when this root is the large map.
+        if (_store.GetAll(mapping.Id).Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
+            await MaterializeSmallMapsCloudKidsAsync(ct).ConfigureAwait(false);
+
         await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
         await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
             _store, _api, mapping, remoteLocated, ToFull, ct);
@@ -182,7 +188,7 @@ public sealed partial class SyncEngine
                 ct);
         }
 
-        StampLastSyncAfterPipeline(mapping);
+        await StampLastSyncAfterPipelineAsync(mapping, ct).ConfigureAwait(false);
         _store.FlushBatchCheckpoint();
     }
 
@@ -379,7 +385,7 @@ public sealed partial class SyncEngine
                         skipSizeUpdates: false,
                         remoteInMapping: remoteLocated.Where(x => x.MappingId == mapping.Id).ToList(),
                         ct);
-                    StampLastSyncIfSettled(mapping);
+                    await StampLastSyncIfSettledAsync(mapping, ct).ConfigureAwait(false);
                     _store.FlushBatchCheckpoint();
                 }
                 catch (OperationCanceledException)
@@ -388,7 +394,7 @@ public sealed partial class SyncEngine
                     // Unset leftover must not look finished (MSC3 AT leftover-after-LastSync).
                     if (started)
                     {
-                        StampLastSyncIfSettled(mapping);
+                        await StampLastSyncIfSettledAsync(mapping, ct).ConfigureAwait(false);
                         _store.FlushBatchCheckpoint();
                     }
                     throw;
@@ -1931,6 +1937,9 @@ public sealed partial class SyncEngine
             await HealAllMappedQueueMovesAsync(_reconcileMappings, ct).ConfigureAwait(false);
             await RematerializeSmallMapsMissingLocalsAsync(_reconcileMappings, ct)
                 .ConfigureAwait(false);
+            // First materialize once at the large-map root listing, not after every folder.
+            if (string.IsNullOrEmpty(relativeParent))
+                await MaterializeSmallMapsCloudKidsAsync(ct).ConfigureAwait(false);
         }
 
         if (subfolders.Count == 0) return;
@@ -2324,7 +2333,7 @@ public sealed partial class SyncEngine
                 break;
         }
 
-        StampLastSyncIfSettled(mapping);
+        await StampLastSyncIfSettledAsync(mapping, ct).ConfigureAwait(false);
     }
 
     private async Task ForcePushFsPassAsync(
@@ -2688,7 +2697,7 @@ public sealed partial class SyncEngine
     /// MSC3: LastSync means mapped local paths are in meta. AutoPush 60s budget / incomplete
     /// settle must not stamp while roles files stay unset.
     /// </summary>
-    private void StampLastSyncIfSettled(SyncMappingInfo mapping)
+    private async Task StampLastSyncIfSettledAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
         if (!MappedLocalPathsAreBound(mapping))
             return;
@@ -2696,17 +2705,63 @@ public sealed partial class SyncEngine
             return;
         if (HasSyncedMissingMappedLocalBytes(mapping))
             return;
+        if (await HasUnmaterializedMappedCloudRootKidsAsync(mapping, ct).ConfigureAwait(false))
+            return;
         _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+    }
+
+    /// <summary>
+    /// LastSync on a small mapped root must not stamp while Cloud still lists a visible
+    /// child that never landed in meta. Live Cloud-only first materialize FAIL left those
+    /// kids with no local path after a finished-looking pass.
+    /// </summary>
+    private async Task<bool> HasUnmaterializedMappedCloudRootKidsAsync(
+        SyncMappingInfo mapping,
+        CancellationToken ct)
+    {
+        var bound = _store.GetAll(mapping.Id).Where(m => m.RemoteId != Guid.Empty).ToList();
+        if (bound.Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
+            return false;
+
+        List<GetEntitiesResult> children;
+        try
+        {
+            children = await _api.GetEntitiesAsync(new[] { mapping.CloudFolderId }, includeValues: false)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SyncRemoteDownload.LogMaterializeFailed(
+                "LastSync.RootListing",
+                mapping.LocalRootPath,
+                mapping.CloudFolderId.ToString("D"),
+                ex.Message);
+            return true;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var known = bound.Select(m => m.RemoteId).ToHashSet();
+        foreach (var child in children)
+        {
+            if (!CloudEntityClassify.IsCloudFolderOrFile(child.TypeEntityId, child.Code))
+                continue;
+            if (!known.Contains(child.Id))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
     /// LFB1: stamp after a finished root pipeline. Sticky Failed Cloud files that are still
     /// missing locally must not freeze LastSync (installed UT1 1.2.99). Unset leftover binds
-    /// stay MSC3-honest and still refuse the stamp.
+    /// stay MSC3-honest and still refuse the stamp. Cloud-only root kids still refuse.
     /// </summary>
-    private void StampLastSyncAfterPipeline(SyncMappingInfo mapping)
+    private async Task StampLastSyncAfterPipelineAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
         if (!MappedLocalPathsAreBound(mapping))
+            return;
+        if (await HasUnmaterializedMappedCloudRootKidsAsync(mapping, ct).ConfigureAwait(false))
             return;
         _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
     }

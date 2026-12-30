@@ -51,6 +51,37 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>
+    /// Small mapped roots must first-materialize Cloud-only kids even when a sibling
+    /// large-map walk holds Sync. Rematerialize of bound missing locals is not enough:
+    /// a newly planted Cloud kid has no meta row yet.
+    /// </summary>
+    private async Task MaterializeSmallMapsCloudKidsAsync(CancellationToken ct)
+    {
+        var mappings = _reconcileMappings;
+        if (mappings == null || mappings.Count == 0)
+            return;
+
+        var byId = mappings.ToDictionary(m => m.Id);
+        foreach (var mapping in mappings)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Directory.Exists(mapping.LocalRootPath))
+            {
+                SyncMissingLocalPath.Log("MaterializeSmallMaps", "", mapping.LocalRootPath);
+                continue;
+            }
+
+            var boundCount = _store.GetAll(mapping.Id).Count(m => m.RemoteId != Guid.Empty);
+            if (boundCount > SyncMappedHidePrune.AutoPushMaxBoundItems)
+                continue;
+
+            var dirty = new HashSet<string>(StringComparer.Ordinal);
+            await MaterializeMappedCloudKidsForAutoPushAsync(mapping, byId, dirty, ct)
+                .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// Bound Cloud-visible kids whose local bytes are gone rematerialize even when a
     /// sibling large-map walk holds the Sync lane. Failed unrestorable rows stay on
     /// the owning root pass so Protolink.ru listing cannot getFile-storm them.

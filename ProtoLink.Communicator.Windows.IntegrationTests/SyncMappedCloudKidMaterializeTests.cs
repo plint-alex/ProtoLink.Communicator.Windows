@@ -149,6 +149,67 @@ public class SyncMappedCloudKidMaterializeTests
         }
     }
 
+    [Fact]
+    public async Task Reconcile_CloudOnlyKid_LastSyncStampsAfterBoth()
+    {
+        var fx = CloudKidFixture.Create(kidOnDisk: false, kidInMeta: false);
+        try
+        {
+            await fx.Engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.True(File.Exists(fx.KidFullPath), "ordinary Sync must write the mapped Cloud-only kid to disk");
+            Assert.NotNull(fx.Store.GetLastSyncUtc(fx.Mapping.Id));
+        }
+        finally
+        {
+            fx.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_LargeMapFirst_SmallMapCloudOnlyKid_MaterializesBoth()
+    {
+        var small = CloudKidFixture.Create(kidOnDisk: false, kidInMeta: false);
+        var largeRoot = Path.Combine(Path.GetTempPath(), "pl-kid-large-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(largeRoot);
+        var large = new SyncMappingInfo
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            CloudFolderId = Guid.NewGuid(),
+            LocalRootPath = largeRoot
+        };
+        try
+        {
+            for (var i = 0; i < 501; i++)
+            {
+                var name = $"bulk-{i:D3}.txt";
+                File.WriteAllText(Path.Combine(largeRoot, name), "x");
+                small.Store.Upsert(new SyncItemMeta
+                {
+                    MappingId = large.Id,
+                    RemoteId = Guid.NewGuid(),
+                    ParentRemoteId = large.CloudFolderId,
+                    RelativePath = name,
+                    IsFolder = false,
+                    SizeBytes = 1,
+                    ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("x")),
+                    SyncPhase = CloudItemSyncStatus.PhaseSynced
+                });
+            }
+
+            await small.Engine.ReconcileAllAsync(new[] { large, small.Mapping });
+
+            Assert.True(File.Exists(small.KidFullPath), "small mapped Cloud-only kid must land even when a large sibling walks first");
+            Assert.Equal(CloudKidFixture.KidBody, File.ReadAllText(small.KidFullPath));
+            Assert.Equal(0, small.Handler.DeleteEntityCalls);
+        }
+        finally
+        {
+            small.Dispose();
+            try { Directory.Delete(largeRoot, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
     private sealed class CloudKidFixture
     {
         public const string KidBody = "cloud-only-kid-body";
