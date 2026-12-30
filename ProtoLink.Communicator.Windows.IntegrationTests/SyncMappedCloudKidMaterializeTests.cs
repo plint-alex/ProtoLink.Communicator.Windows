@@ -93,6 +93,26 @@ public class SyncMappedCloudKidMaterializeTests
     }
 
     [Fact]
+    public async Task AutoPush_LocalGone_CloudStillListsKid_Rematerializes_NotDeleteEntity()
+    {
+        var fx = CloudKidFixture.Create(kidOnDisk: true, kidInMeta: true);
+        try
+        {
+            File.Delete(fx.KidFullPath);
+            await fx.Engine.PushLocalChangesAsync(new[] { fx.Mapping });
+
+            Assert.True(File.Exists(fx.KidFullPath), "AutoPush must rematerialize a Cloud-listed kid after local bytes go missing");
+            Assert.Equal(CloudKidFixture.KidBody, File.ReadAllText(fx.KidFullPath));
+            Assert.Equal(0, fx.Handler.DeleteEntityCalls);
+            Assert.Contains(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.KidId);
+        }
+        finally
+        {
+            fx.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task Reconcile_WarmValuesLightListing_CloudOnlyKid_MaterializesBoth()
     {
         var fx = CloudKidFixture.Create(kidOnDisk: false, kidInMeta: false, valuesLight: true);

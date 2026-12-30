@@ -4,8 +4,9 @@ public sealed partial class SyncEngine
 {
     /// <summary>
     /// AutoPush LastSync on a warm mapped root used to skip the Cloud walk, so Cloud-only
-    /// kids never landed and LastSync still stamped. Small maps walk and materialize Adds;
-    /// large maps only rematerialize awaiting-local-bytes rows so the 60s budget holds.
+    /// kids never landed and LastSync still stamped. Small maps walk and materialize Adds,
+    /// then rematerialize Cloud-listed missing locals. Large maps only rematerialize
+    /// awaiting-local-bytes rows so the 60s budget holds.
     /// Walk/list failure soft-continues into ApplyLocal (NFR-SYNC-1 adjacent).
     /// </summary>
     private async Task MaterializeMappedCloudKidsForAutoPushAsync(

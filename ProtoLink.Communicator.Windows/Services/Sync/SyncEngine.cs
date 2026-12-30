@@ -302,8 +302,8 @@ public sealed partial class SyncEngine
                     started = true;
                     var dirty = new HashSet<string>(StringComparer.Ordinal);
                     // Live UT1 LastSync is often AutoPush while PLRU walk is unfinished.
-                    // Cloud-only kids must land here; ApplyLocal still sees an empty walk so
-                    // a Synced local delete remains DeleteEntity.
+                    // Cloud-only kids must land here. Cloud-listed missing locals rematerialize
+                    // before ApplyLocal so a gone local kid is not DeleteEntity.
                     await MaterializeMappedCloudKidsForAutoPushAsync(mapping, byId, dirty, ct)
                         .ConfigureAwait(false);
                     // MSC3: AutoPush uploads every mapped path including Agents queue churn.
@@ -1477,14 +1477,11 @@ public sealed partial class SyncEngine
             }
         }
 
-        if (autoPushMaterializeOnly)
-            await RematerializeAwaitingListedMissingLocalsAsync(mapping, cross, stillVisible, dirty, ct);
-        else
-            await RematerializeWalkListedMissingLocalsAsync(mapping, cross, stillVisible, dirty, ct);
+        await RematerializeWalkListedMissingLocalsAsync(mapping, cross, stillVisible, dirty, ct);
     }
 
     /// <summary>
-    /// Cloud-visible mapped kids whose local mirror is gone must rematerialize on ordinary Sync
+    /// Cloud-visible mapped kids whose local mirror is gone must rematerialize on ordinary Sync and AutoPush
     /// (no Force Download). Listing-miss wipe left UT1 folders absent while GetEntities still listed them.
     /// </summary>
     private async Task RematerializeWalkListedMissingLocalsAsync(
@@ -1497,29 +1494,6 @@ public sealed partial class SyncEngine
         foreach (var row in _store.GetAll(mapping.Id))
         {
             ct.ThrowIfCancellationRequested();
-            var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
-                         || stillVisible.Contains(row.RemoteId);
-            if (!listed) continue;
-            await RematerializeMappedLocalAsync(mapping, row, dirty, ct, downloadBytes: false);
-        }
-    }
-
-    /// <summary>
-    /// AutoPush rematerializes awaiting-local-bytes rows only. Synced local deletes stay
-    /// ApplyLocal DeleteEntity so Explorer/three-way delete still reaches Cloud.
-    /// </summary>
-    private async Task RematerializeAwaitingListedMissingLocalsAsync(
-        SyncMappingInfo mapping,
-        List<RemoteLocated> cross,
-        HashSet<Guid> stillVisible,
-        HashSet<string> dirty,
-        CancellationToken ct)
-    {
-        foreach (var row in _store.GetAll(mapping.Id))
-        {
-            ct.ThrowIfCancellationRequested();
-            if (row.IsFolder) continue;
-            if (!CloudItemSyncStatus.IsAwaitingLocalBytes(row.SyncPhase)) continue;
             var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
                          || stillVisible.Contains(row.RemoteId);
             if (!listed) continue;
