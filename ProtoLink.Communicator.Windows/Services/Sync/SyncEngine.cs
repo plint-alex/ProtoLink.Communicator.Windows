@@ -65,75 +65,110 @@ public sealed partial class SyncEngine
         var byId = mappings.ToDictionary(m => m.Id);
         // LFB1: one root at a time — local store → UI → cloud meta → UI → file bytes.
         // Cite CLOSED CMS1/SMP1: cloud meta still materializes missing remote kids before bytes.
+        var anyRootCompleted = false;
+        Exception? lastRootError = null;
         foreach (var mapping in mappings)
         {
             ct.ThrowIfCancellationRequested();
-            _activityMapping = mapping;
-            // Emit local status before disk inventory so live UI/log leave generic Syncing….
-            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
-            InventoryLocalIntoStore(mapping);
-            _store.FlushBatchCheckpoint();
-            // MSC3 live PLRU: AgentTeam queue moves must reparent before the Cloud walk.
-            // Walk of Protolink.ru can outlive the tester wait / AutoPush budget, which
-            // left bound meta on the old queue while dest inventory stayed unbound.
-            var queueMoveDirty = new HashSet<string>(StringComparer.Ordinal);
-            await HealMappedQueueMovesAsync(mapping, queueMoveDirty, ct);
-
-            var meta = _store.GetAll(mapping.Id);
-            // Empty / folders-only / near-empty file inventory → seed remote inventory (no getFile).
-            if (SyncMetaInventoryHeal.NeedsRemoteBootstrap(meta, mapping.LocalRootPath))
-                await SeedInventoryFromRemoteAsync(mapping, ct);
-
-            var remoteLocated = new List<RemoteLocated>();
-            // AT-MHC: prune this root after local status, before this root's walk/upload.
-            // Do not wait on sibling all-maps by-id prune (installed FAIL 1.2.96).
             try
             {
-                await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
-                    _store, _api, mapping, ToFull, ct);
+                await ReconcileOneRootAsync(mapping, byId, ct);
+                anyRootCompleted = true;
             }
             catch (OperationCanceledException)
             {
                 throw;
             }
-            catch (Exception ex) when (!CloudFolderSynchronizer.IsAuthFailure(ex))
+            catch (Exception ex) when (CloudFolderSynchronizer.IsAuthFailure(ex))
             {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Installed 1.2.99: a Protolink.ru timeout aborted the pass, LastSync stayed
+                // frozen, and the next interval restarted User_Test_1. Keep sibling roots.
+                lastRootError = ex;
                 System.Diagnostics.Debug.WriteLine(
-                    $"LFB1 hide-prune soft-fail: {ex.GetType().Name}: {ex.Message}");
+                    $"LFB1 root soft-fail {MappedSyncStatusFormat.FolderLabel(mapping)}: {ex.GetType().Name}: {ex.Message}");
+                StampLastSyncAfterPipeline(mapping);
+                _store.FlushBatchCheckpoint();
             }
-            await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
-            await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
-                _store, _api, mapping, remoteLocated, ToFull, ct);
-            await EnrichRemoteSizesAsync(remoteLocated, ct);
-
-            var dirty = new HashSet<string>(StringComparer.Ordinal);
-            // Cloud materialize of missing remote children before bytes (1.0.71 / CMS1).
-            await ApplyRemotePhaseAsync(mapping, byId, remoteLocated, dirty, ct);
-            _store.FlushBatchCheckpoint();
-            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.CloudMeta);
-
-            if (FileBytesEnabled)
-            {
-                await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.FileBytes);
-                // Hash-compare / download / upload after this root's meta is navigable.
-                await ApplyComparePhaseAsync(mapping, remoteLocated, dirty, ct);
-                await MaterializeTransferringFilesAsync(mapping, ct);
-                var remoteForMapping = remoteLocated.Where(x => x.MappingId == mapping.Id).ToList();
-                // MSC3: ordinary Sync still uploads every mapped path including Agents queues.
-                await ApplyLocalUntilSettledAsync(
-                    mapping,
-                    dirty,
-                    skipSizeUpdates: true,
-                    remoteForMapping,
-                    ct);
-                StampLastSyncIfSettled(mapping);
-            }
-
-            _store.FlushBatchCheckpoint();
         }
 
         _activityMapping = null;
         _activityStep = default;
+        if (!anyRootCompleted && lastRootError != null)
+            throw lastRootError;
+    }
+
+    private async Task ReconcileOneRootAsync(
+        SyncMappingInfo mapping,
+        Dictionary<string, SyncMappingInfo> byId,
+        CancellationToken ct)
+    {
+        _activityMapping = mapping;
+        // Emit local status before disk inventory so live UI/log leave generic Syncing….
+        await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
+        InventoryLocalIntoStore(mapping);
+        _store.FlushBatchCheckpoint();
+        // MSC3 live PLRU: AgentTeam queue moves must reparent before the Cloud walk.
+        // Walk of Protolink.ru can outlive the tester wait / AutoPush budget, which
+        // left bound meta on the old queue while dest inventory stayed unbound.
+        var queueMoveDirty = new HashSet<string>(StringComparer.Ordinal);
+        await HealMappedQueueMovesAsync(mapping, queueMoveDirty, ct);
+
+        var meta = _store.GetAll(mapping.Id);
+        // Empty / folders-only / near-empty file inventory → seed remote inventory (no getFile).
+        if (SyncMetaInventoryHeal.NeedsRemoteBootstrap(meta, mapping.LocalRootPath))
+            await SeedInventoryFromRemoteAsync(mapping, ct);
+
+        var remoteLocated = new List<RemoteLocated>();
+        // AT-MHC: prune this root after local status, before this root's walk/upload.
+        // Do not wait on sibling all-maps by-id prune (installed FAIL 1.2.96).
+        try
+        {
+            await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
+                _store, _api, mapping, ToFull, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (!CloudFolderSynchronizer.IsAuthFailure(ex))
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"LFB1 hide-prune soft-fail: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
+        await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
+            _store, _api, mapping, remoteLocated, ToFull, ct);
+        await EnrichRemoteSizesAsync(remoteLocated, ct);
+
+        var dirty = new HashSet<string>(StringComparer.Ordinal);
+        // Cloud materialize of missing remote children before bytes (1.0.71 / CMS1).
+        await ApplyRemotePhaseAsync(mapping, byId, remoteLocated, dirty, ct);
+        _store.FlushBatchCheckpoint();
+        await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.CloudMeta);
+
+        if (FileBytesEnabled)
+        {
+            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.FileBytes);
+            // Hash-compare / download / upload after this root's meta is navigable.
+            await ApplyComparePhaseAsync(mapping, remoteLocated, dirty, ct);
+            await MaterializeTransferringFilesAsync(mapping, ct);
+            var remoteForMapping = remoteLocated.Where(x => x.MappingId == mapping.Id).ToList();
+            // MSC3: ordinary Sync still uploads every mapped path including Agents queues.
+            await ApplyLocalUntilSettledAsync(
+                mapping,
+                dirty,
+                skipSizeUpdates: true,
+                remoteForMapping,
+                ct);
+        }
+
+        StampLastSyncAfterPipeline(mapping);
+        _store.FlushBatchCheckpoint();
     }
 
     /// <summary>
@@ -2681,15 +2716,34 @@ public sealed partial class SyncEngine
     /// </summary>
     private void StampLastSyncIfSettled(SyncMappingInfo mapping)
     {
-        var snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
-        var unset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
-            snap.Select(e => e.RelativePath),
-            SyncFolderCompleteSettle.BoundMetaRelativePaths(_store.GetAll(mapping.Id)));
-        if (unset != 0)
+        if (!MappedLocalPathsAreBound(mapping))
             return;
         if (HasAwaitingMappedLocalBytes(mapping))
             return;
         _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+    }
+
+    /// <summary>
+    /// LFB1: stamp after a finished root pipeline. Sticky Failed Cloud files that are still
+    /// missing locally must not freeze LastSync (installed UT1 1.2.99). Unset leftover binds
+    /// stay MSC3-honest and still refuse the stamp.
+    /// </summary>
+    private void StampLastSyncAfterPipeline(SyncMappingInfo mapping)
+    {
+        if (!MappedLocalPathsAreBound(mapping))
+            return;
+        _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+    }
+
+    private bool MappedLocalPathsAreBound(SyncMappingInfo mapping)
+    {
+        if (!Directory.Exists(mapping.LocalRootPath))
+            return false;
+        var snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
+        var unset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
+            snap.Select(e => e.RelativePath),
+            SyncFolderCompleteSettle.BoundMetaRelativePaths(_store.GetAll(mapping.Id)));
+        return unset == 0;
     }
 
     private bool HasAwaitingMappedLocalBytes(SyncMappingInfo mapping)

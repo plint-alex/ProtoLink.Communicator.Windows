@@ -171,11 +171,80 @@ public class MappedSyncPipelineLfb1Tests
             Assert.True(firstAFile < firstBWalk, "root A bytes must finish before root B cloud walk");
             Assert.Equal(a.RemoteBody, File.ReadAllText(a.RemoteFilePath));
             Assert.Equal(b.RemoteBody, File.ReadAllText(b.RemoteFilePath));
+            Assert.True(ReadLastSyncUtc(a) is DateTime, "root A LastSync must stamp after its pipeline");
+            Assert.True(ReadLastSyncUtc(a, b.Mapping.Id) is DateTime, "root B LastSync must stamp after its pipeline");
         }
         finally
         {
             a.Cleanup();
             b.Cleanup();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_SecondRootWalkThrow_StillStartsNextRootAndStampsFirstLastSync()
+    {
+        var a = CreateFixture("root-a-failnext");
+        var b = CreateFixture("root-b-failnext");
+        try
+        {
+            a.Mapping.CloudFolderName = "User_Test_1";
+            b.Mapping.CloudFolderName = "Protolink.ru";
+            var handler = new CountingSyncHandler(a, b) { ThrowWalkCloudFolderId = b.Mapping.CloudFolderId };
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var live = new List<MappedSyncLiveStatus>();
+            var engine = new SyncEngine(a.Store, new CloudApiService(http))
+            {
+                OnLiveStatus = status => live.Add(status)
+            };
+            foreach (var row in b.Store.GetAll(b.Mapping.Id))
+                a.Store.Upsert(row);
+
+            var ex = await Record.ExceptionAsync(() =>
+                engine.ReconcileAllAsync(new[] { a.Mapping, b.Mapping }));
+
+            Assert.Null(ex);
+            Assert.Contains(live, s => s.FolderName == "User_Test_1" && s.Step == MappedSyncPipelineStep.FileBytes);
+            Assert.Contains(live, s => s.FolderName == "Protolink.ru" && s.Step == MappedSyncPipelineStep.LocalStore);
+            Assert.True(ReadLastSyncUtc(a) is DateTime, "first root LastSync must stamp even if the next root throws");
+            Assert.Equal(a.RemoteBody, File.ReadAllText(a.RemoteFilePath));
+        }
+        finally
+        {
+            a.Cleanup();
+            b.Cleanup();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_FailedMissingRemoteFile_StillStampsLastSyncAfterPipeline()
+    {
+        var fx = CreateFixture("failed-missing");
+        try
+        {
+            var missingId = Guid.NewGuid();
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = fx.Mapping.Id,
+                RemoteId = missingId,
+                ParentRemoteId = fx.Mapping.CloudFolderId,
+                RelativePath = "gone-remote.txt",
+                IsFolder = false,
+                SizeBytes = 4,
+                ContentHash = "",
+                SyncPhase = CloudItemSyncStatus.PhaseFailed
+            });
+
+            var handler = new CountingSyncHandler(fx);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+            await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+            Assert.True(ReadLastSyncUtc(fx) is DateTime, "sticky Failed missing files must not freeze LastSync");
+        }
+        finally
+        {
+            fx.Cleanup();
         }
     }
 
@@ -403,9 +472,26 @@ public class MappedSyncPipelineLfb1Tests
         var pruneAt = engine.IndexOf("PruneHiddenMappedByIdAsync", inventoryAt, StringComparison.Ordinal);
         Assert.True(localAt >= 0 && inventoryAt > localAt, "local status must emit before disk inventory");
         Assert.True(pruneAt > inventoryAt, "per-root hide prune must run after local status");
+        Assert.Contains("ReconcileOneRootAsync", engine);
+        Assert.Contains("StampLastSyncAfterPipeline", engine);
+        Assert.Contains("anyRootCompleted", engine);
         var sync = File.ReadAllText(syncPath!);
         Assert.DoesNotContain("PruneHiddenMappedCloudFilesAsync", sync);
         Assert.Contains("ReconcileAllAsync(list, cancellationToken)", sync);
+    }
+
+    private static DateTime? ReadLastSyncUtc(Fixture fx, string? mappingId = null)
+    {
+        var path = Path.Combine(fx.MetaDir, "cloud-sync-metadata.json");
+        if (!File.Exists(path))
+            return null;
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        if (!doc.RootElement.TryGetProperty("LastSync", out var last))
+            return null;
+        var id = mappingId ?? fx.Mapping.Id;
+        if (!last.TryGetProperty(id, out var stamped))
+            return null;
+        return stamped.GetDateTime();
     }
 
     private static Fixture CreateFixture(string tag)
@@ -500,6 +586,7 @@ public class MappedSyncPipelineLfb1Tests
         public int AddFileCount { get; private set; }
         public List<string> Events { get; } = new();
         public bool EmptyLocalFileBytes { get; set; }
+        public Guid? ThrowWalkCloudFolderId { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -520,6 +607,8 @@ public class MappedSyncPipelineLfb1Tests
                     var root = _roots.FirstOrDefault(r => r.Mapping.CloudFolderId == pid);
                     if (root != null)
                         Events.Add("walk:" + root.Mapping.CloudFolderId.ToString("N"));
+                    if (ThrowWalkCloudFolderId is Guid failId && failId == pid)
+                        throw new HttpRequestException("simulated walk timeout");
                 }
 
                 return Task.FromResult(GetEntities(parentId));

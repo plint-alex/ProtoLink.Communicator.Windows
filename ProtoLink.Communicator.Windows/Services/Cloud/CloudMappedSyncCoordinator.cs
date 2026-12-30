@@ -796,7 +796,10 @@ public sealed class CloudMappedSyncCoordinator
         try
         {
             var snapshot = _syncMappings.ToList();
-            var result = await _healRunner.TryHealAsync(snapshot, userId, ct).ConfigureAwait(false);
+            using var healCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // Installed 1.2.99 cold start stayed generic Syncing… ~90s before the first root.
+            healCts.CancelAfter(TimeSpan.FromSeconds(12));
+            var result = await _healRunner.TryHealAsync(snapshot, userId, healCts.Token).ConfigureAwait(false);
             if (result is null) return;
             var healed = result.Value.Healed.ToList();
             // Disk first — do not wait on dispatcher for the durable remap.
@@ -812,6 +815,10 @@ public sealed class CloudMappedSyncCoordinator
                 await _dispatcher.InvokeAsync(ApplyUi);
             else
                 ApplyUi();
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine("same-named heal timed out; mapped Sync continues.");
         }
         catch (OperationCanceledException)
         {
