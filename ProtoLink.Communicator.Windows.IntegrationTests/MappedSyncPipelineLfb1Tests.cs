@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using ProtoLink.Communicator.Windows.Core;
+using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services;
 using ProtoLink.Communicator.Windows.Services.Sync;
 using Xunit;
@@ -262,6 +263,103 @@ public class MappedSyncPipelineLfb1Tests
             missing.Cleanup();
             sibling.Cleanup();
         }
+    }
+
+    [Fact]
+    public async Task SynchronizeAll_FillsPipelineStatusAndSyncLog()
+    {
+        var fx = CreateFixture("sync-all-log");
+        try
+        {
+            fx.Mapping.CloudFolderName = "User_Test_1";
+            var handler = new CountingSyncHandler(fx);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var statuses = new List<string>();
+            var sync = new CloudFolderSynchronizer(new CloudApiService(http), fx.Store);
+            var mapping = new CloudSyncMapping
+            {
+                CloudFolderId = fx.Mapping.CloudFolderId,
+                LocalPath = fx.Root,
+                CloudFolderName = "User_Test_1"
+            };
+
+            var ok = await sync.SynchronizeAllAsync(new[] { mapping }, statuses.Add, null);
+
+            Assert.True(ok);
+            Assert.Contains(statuses, s => s.Contains("Syncing User_Test_1 · local", StringComparison.Ordinal));
+            Assert.Contains(statuses, s => s.Contains("cloud meta", StringComparison.Ordinal));
+            Assert.Contains(statuses, s => s.Contains("file bytes", StringComparison.Ordinal));
+            var log = sync.SyncLog.SnapshotText();
+            Assert.Contains("User_Test_1 · local", log);
+            Assert.Contains("cloud meta", log);
+            Assert.Contains("file bytes", log);
+            Assert.DoesNotContain("No Sync log yet.", log);
+        }
+        finally
+        {
+            fx.Cleanup();
+        }
+    }
+
+    [Fact]
+    public void DefaultFoldersChrome_KeepsSyncFileBytesOnOwnRow()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? xamlPath = null;
+        while (dir != null)
+        {
+            var candidate = Path.Combine(dir.FullName, "ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
+            if (File.Exists(candidate))
+            {
+                xamlPath = candidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+
+        Assert.False(string.IsNullOrEmpty(xamlPath));
+        var xaml = File.ReadAllText(xamlPath!);
+        var lookAt = xaml.IndexOf("AutomationProperties.Name=\"Look tabs\"", StringComparison.Ordinal);
+        var chromeAt = xaml.IndexOf("AutomationProperties.Name=\"Mapped Sync chrome\"", StringComparison.Ordinal);
+        var bytesAt = xaml.IndexOf("AutomationProperties.Name=\"Sync file bytes\"", StringComparison.Ordinal);
+        var logAt = xaml.IndexOf("AutomationProperties.Name=\"Sync log\"", StringComparison.Ordinal);
+        Assert.True(lookAt >= 0 && chromeAt > lookAt, "Sync chrome must sit below look tabs");
+        Assert.True(bytesAt > chromeAt && logAt > bytesAt, "Sync file bytes and Sync log must live on the mapped Sync chrome row");
+        var lookEnd = xaml.IndexOf("</StackPanel>", lookAt, StringComparison.Ordinal);
+        Assert.True(lookEnd > lookAt && lookEnd < chromeAt);
+        var lookBlock = xaml.Substring(lookAt, lookEnd - lookAt);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Sync file bytes\"", lookBlock);
+        Assert.DoesNotContain("AutomationProperties.Name=\"Sync log\"", lookBlock);
+    }
+
+    [Fact]
+    public void IntervalMappedSync_RequestsFullPipeline()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? path = null;
+        while (dir != null)
+        {
+            var candidate = Path.Combine(
+                dir.FullName,
+                "ProtoLink.Communicator.Windows",
+                "Services",
+                "Cloud",
+                "CloudMappedSyncCoordinator.cs");
+            if (File.Exists(candidate))
+            {
+                path = candidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+
+        Assert.False(string.IsNullOrEmpty(path));
+        var src = File.ReadAllText(path!);
+        var intervalAt = src.IndexOf("StartAutoSyncInterval", StringComparison.Ordinal);
+        var fullAt = src.IndexOf("await RequestFullSyncAsync();", intervalAt, StringComparison.Ordinal);
+        var pushAt = src.IndexOf("await PushLocalChangesAllAsync(notifyIfUploaded: true, budget: AutoPushBudget);", intervalAt, StringComparison.Ordinal);
+        Assert.True(fullAt > intervalAt, "interval mapped Sync must run the LFB1 per-root pipeline");
+        Assert.True(pushAt < 0 || fullAt < pushAt, "interval must not AutoPush instead of the pipeline");
     }
 
     private static Fixture CreateFixture(string tag)

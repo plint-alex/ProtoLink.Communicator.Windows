@@ -78,10 +78,7 @@ public class CloudFolderSynchronizer
                 CloudFolderName = Path.GetFileName(Path.GetFullPath(localPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             };
             ApplyPipelineHooks(reportStatus);
-            // AT-MHC: hide prune before the per-root pipeline.
-            await _engine.PruneHiddenMappedCloudFilesAsync(new[] { mapping }, cancellationToken);
-            // LFB1: leftover uploads run in step 5 of this root, after local + cloud meta.
-            await _engine.ReconcileAllAsync(new[] { mapping }, cancellationToken);
+            await PruneThenReconcileAsync(new[] { mapping }, cancellationToken);
             SyncLog.AppendNote("Sync complete.");
             reportStatus("Sync complete.");
             return true;
@@ -126,10 +123,7 @@ public class CloudFolderSynchronizer
                 })
                 .ToList();
             ApplyPipelineHooks(reportStatus);
-            // AT-MHC: prune hidden mapped CloudFiles before the per-root pipeline.
-            await _engine.PruneHiddenMappedCloudFilesAsync(list, cancellationToken);
-            // LFB1: each root does local → UI → cloud meta → UI → file bytes (MSC3 upload in step 5).
-            await _engine.ReconcileAllAsync(list, cancellationToken);
+            await PruneThenReconcileAsync(list, cancellationToken);
             SyncLog.AppendNote("Sync complete.");
             reportStatus("Sync complete.");
             return true;
@@ -180,6 +174,8 @@ public class CloudFolderSynchronizer
                     CloudFolderName = m.CloudFolderName ?? ""
                 })
                 .ToList();
+            // AutoPush may ReconcileAll bootstrap maps — keep LFB1 live status/log wired.
+            ApplyPipelineHooks(reportStatus);
             var applied = await _engine.PushLocalChangesAsync(list, cancellationToken);
             reportStatus(applied > 0
                 ? $"Uploaded local changes ({applied})."
@@ -271,6 +267,31 @@ public class CloudFolderSynchronizer
             reportFullError?.Invoke(ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// AT-MHC hide prune must not abort the LFB1 per-root pipeline (installed FAIL 1.2.94:
+    /// prune/network error left Sync log empty and AutoPush as the only live mapped Sync).
+    /// </summary>
+    private async Task PruneThenReconcileAsync(
+        IReadOnlyList<SyncMappingInfo> mappings,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _engine.PruneHiddenMappedCloudFilesAsync(mappings, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (!IsAuthFailure(ex))
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"LFB1 hide-prune soft-fail: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        await _engine.ReconcileAllAsync(mappings, cancellationToken);
     }
 
     private static SyncMappingInfo ToMappingInfo(CloudSyncMapping m) => new()

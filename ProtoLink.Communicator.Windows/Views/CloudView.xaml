@@ -55,6 +55,7 @@
                   Visibility="{Binding ShowFolderTree, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <!-- LCO2: compact Local · Cloud · Combined look (QDN1 one row; tree flush below). -->
@@ -76,8 +77,13 @@
                                  Padding="6,2"
                                  IsChecked="{Binding IsCombinedLook, Mode=TwoWay}"
                                  AutomationProperties.Name="Combined look"/>
+                </StackPanel>
+                <!-- LFB1: default Folders tree is 220px — keep Sync file bytes + Sync log on their own row. -->
+                <StackPanel Grid.Row="1"
+                            Orientation="Horizontal"
+                            Margin="6,0,6,4"
+                            AutomationProperties.Name="Mapped Sync chrome">
                     <CheckBox Content="Sync file bytes"
-                              Margin="12,0,0,0"
                               VerticalAlignment="Center"
                               IsChecked="{Binding SyncFileBytesEnabled, Mode=TwoWay}"
                               ToolTip="When off, mapped Sync updates metadata only (no upload/download)."
@@ -89,7 +95,7 @@
                             ToolTip="Show recent mapped Sync steps and files."
                             AutomationProperties.Name="Sync log"/>
                 </StackPanel>
-                <ListBox x:Name="FolderTreeListBox" Grid.Row="1" ItemsSource="{Binding FolderTreeRows}"
+                <ListBox x:Name="FolderTreeListBox" Grid.Row="2" ItemsSource="{Binding FolderTreeRows}"
                          BorderThickness="0" Background="{DynamicResource ListBackground}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          VerticalAlignment="Top"

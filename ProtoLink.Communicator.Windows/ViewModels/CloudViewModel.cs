@@ -873,8 +873,9 @@ public partial class CloudViewModel : ViewModelBase
             && Items.Count > 0)
             Items.Clear();
         TryPaintFolderTreeAsap();
-        // Do not mask Force lock-wait / download (live FAIL 1.0.87 FORCE_NO_PROGRESS).
-        if (!IsForceProgressStatus(_statusText))
+        // Do not mask Force lock-wait / download (live FAIL 1.0.87 FORCE_NO_PROGRESS)
+        // or LFB1 pipeline Syncing {root} · step (installed FAIL 1.2.94).
+        if (!ShouldKeepMappedSyncStatus(_statusText))
             StatusText = "Loading...";
     }
 
@@ -1236,8 +1237,9 @@ public partial class CloudViewModel : ViewModelBase
             _listedFolderId = folderId;
             ClearNetworkBanner();
             // Navigate sets Loading even when quiet — settle to quiet Ready (reserved chrome stays).
-            // Never clobber Force lock-wait / Force download… (tester FAIL 1.0.87).
-            if (!IsForceProgressStatus(_statusText))
+            // Never clobber Force lock-wait / Force download… (tester FAIL 1.0.87)
+            // or LFB1 pipeline Syncing {root} · local|cloud meta|file bytes (tester FAIL 1.2.94).
+            if (!ShouldKeepMappedSyncStatus(_statusText))
                 StatusText = "Ready";
             // Serialize post-paint work: tree first (values-light), then soft values hydrate.
             if (!CloudVirtualNodes.IsVirtual(folderId))
@@ -1261,7 +1263,7 @@ public partial class CloudViewModel : ViewModelBase
             {
                 _listedFolderId = folderId;
                 ClearNetworkBanner();
-                if (!IsForceProgressStatus(_statusText))
+                if (!ShouldKeepMappedSyncStatus(_statusText))
                     StatusText = "Ready";
                 SeedFolderTreeFromSoftReadyItems(folderId, Items.ToList());
                 _ = ContinueAfterListingReadyAsync(folderId, selectedId, loadGen);
@@ -2251,6 +2253,14 @@ public partial class CloudViewModel : ViewModelBase
                || status.StartsWith("Force upload", StringComparison.OrdinalIgnoreCase)
                || status.StartsWith("Cancelling", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Listing Ready/Loading must not wipe Force progress or LFB1 pipeline/AutoPush busy status
+    /// (tester FAIL 1.2.94 — live mapped Sync never stayed on Syncing {root} · local).
+    /// </summary>
+    internal static bool ShouldKeepMappedSyncStatus(string? status) =>
+        IsForceProgressStatus(status)
+        || CloudBigFolderOpControl.IsCancellableBusyStatus(status);
 
     /// <summary>
     /// BF1 / BF1-R user Cancel: abort in-flight Delete/Add mutation CTS + exclusive Sync/Force;

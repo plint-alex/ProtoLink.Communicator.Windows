@@ -249,10 +249,10 @@ public class SyncMappedHideLocalConvergeTests
         var root = RepoRoot();
         var sync = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "Services", "Cloud", "CloudFolderSynchronizer.cs"));
         var pruneAt = sync.IndexOf("PruneHiddenMappedCloudFilesAsync", StringComparison.Ordinal);
-        var pushAt = sync.IndexOf("PushLocalChangesAsync(list", StringComparison.Ordinal);
+        var reconcileAt = sync.IndexOf("ReconcileAllAsync(mappings", StringComparison.Ordinal);
         Assert.True(pruneAt >= 0, "SynchronizeAll must prune hidden mapped CloudFiles");
-        Assert.True(pushAt >= 0, "SynchronizeAll must leftover-Push mappings");
-        Assert.True(pruneAt < pushAt, "AT-MHC: hide prune must run before leftover sibling Push");
+        Assert.True(reconcileAt >= 0, "SynchronizeAll must run the per-root Reconcile pipeline");
+        Assert.True(pruneAt < reconcileAt, "AT-MHC: hide prune must run before leftover sibling Reconcile");
         var pushBody = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.cs"));
         var autoPushPrune = pushBody.IndexOf("AutoPushMaxBoundItems", StringComparison.Ordinal);
         Assert.True(autoPushPrune >= 0, "AutoPush must by-id prune small mapped inventories after hide");

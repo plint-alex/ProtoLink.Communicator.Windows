@@ -33,4 +33,26 @@ public class ForceProgressStatusTests
     {
         Assert.False(CloudViewModel.IsForceProgressStatus(status));
     }
+
+    [Theory]
+    [InlineData("Syncing User_Test_1 · local")]
+    [InlineData("Syncing Protolink.ru · cloud meta")]
+    [InlineData("Syncing Notes · file bytes · download · photo.jpg")]
+    [InlineData("Uploading local changes…")]
+    [InlineData("Waiting for sync lock…")]
+    public void ShouldKeepMappedSyncStatus_ProtectsPipelineAndForce(string status)
+    {
+        Assert.True(CloudViewModel.ShouldKeepMappedSyncStatus(status));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Ready")]
+    [InlineData("Loading...")]
+    [InlineData("Waiting for network…")]
+    public void ShouldKeepMappedSyncStatus_AllowsListingSettle(string? status)
+    {
+        Assert.False(CloudViewModel.ShouldKeepMappedSyncStatus(status));
+    }
 }

@@ -158,7 +158,8 @@ public sealed class CloudMappedSyncCoordinator
                         continue;
                     if (Volatile.Read(ref _cloudMutationSuspend) > 0)
                         continue;
-                    await PushLocalChangesAllAsync(notifyIfUploaded: true, budget: AutoPushBudget);
+                    // LFB1: interval mapped Sync is the per-root pipeline, not AutoPush-only.
+                    await RequestFullSyncAsync();
                 }
                 catch (OperationCanceledException)
                 {
@@ -426,8 +427,9 @@ public sealed class CloudMappedSyncCoordinator
             return RequestFullSyncAsync();
         }
 
+        // Bytes off: metadata Sync still runs (AT-LFB1-6). AutoPush would skip the pipeline.
         if (!_folderSynchronizer.FileBytesEnabled())
-            return Task.CompletedTask;
+            return RequestFullSyncAsync();
 
         return RunExclusiveAsync(async ct =>
         {
