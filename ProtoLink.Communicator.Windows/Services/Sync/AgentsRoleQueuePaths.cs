@@ -194,6 +194,37 @@ internal static class AgentsRoleQueuePaths
     }
 
     /// <summary>
+    /// Local queue-task / ask folders under map-root <c>Agents</c> and one-level
+    /// disposable nests (<c>*/Agents</c>). Heal uses this so leftover dest rows
+    /// rebind without a full mapped-tree snapshot.
+    /// </summary>
+    public static IReadOnlyList<string> EnumerateLocalQueueTaskFolders(string localRootFullPath)
+    {
+        var found = new List<string>();
+        if (string.IsNullOrEmpty(localRootFullPath) || !Directory.Exists(localRootFullPath))
+            return found;
+
+        try
+        {
+            CollectQueueTaskFolders(localRootFullPath, "", found);
+            foreach (var child in Directory.EnumerateDirectories(localRootFullPath))
+            {
+                var name = Path.GetFileName(child);
+                if (string.IsNullOrEmpty(name)
+                    || name.Equals("Agents", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                CollectQueueTaskFolders(child, name, found);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Soft-fail: keep whatever was listed (NFR-SYNC-1).
+        }
+
+        return found;
+    }
+
+    /// <summary>
     /// Unique on-disk sibling queue path for a moved task/ask leaf, or null when
     /// none or more than one sibling exists.
     /// </summary>
@@ -365,6 +396,59 @@ internal static class AgentsRoleQueuePaths
             return prefix;
         parts[^2] = newQueue;
         return string.Join('/', parts);
+    }
+
+    private static void CollectQueueTaskFolders(
+        string scanRootFullPath,
+        string scanRootRelative,
+        List<string> found)
+    {
+        var agentsFull = Path.Combine(scanRootFullPath, "Agents");
+        if (!Directory.Exists(agentsFull))
+            return;
+
+        var agentsRel = string.IsNullOrEmpty(scanRootRelative)
+            ? "Agents"
+            : scanRootRelative + "/Agents";
+        CollectRoleQueueLeaves(Path.Combine(agentsFull, "roles"), agentsRel + "/roles", found);
+        foreach (var mailbox in MailboxRoots)
+            CollectMailboxQueueLeaves(Path.Combine(agentsFull, mailbox), agentsRel + "/" + mailbox, found);
+    }
+
+    private static void CollectRoleQueueLeaves(string rolesFull, string rolesRel, List<string> found)
+    {
+        if (!Directory.Exists(rolesFull))
+            return;
+        foreach (var roleDir in Directory.EnumerateDirectories(rolesFull))
+        {
+            var role = Path.GetFileName(roleDir);
+            if (string.IsNullOrEmpty(role))
+                continue;
+            foreach (var queue in ForceExcludedQueues)
+                CollectLeafFolders(Path.Combine(roleDir, queue), rolesRel + "/" + role + "/" + queue, found);
+        }
+    }
+
+    private static void CollectMailboxQueueLeaves(string mailboxFull, string mailboxRel, List<string> found)
+    {
+        if (!Directory.Exists(mailboxFull))
+            return;
+        foreach (var queue in MailboxExcludedQueues)
+            CollectLeafFolders(Path.Combine(mailboxFull, queue), mailboxRel + "/" + queue, found);
+    }
+
+    private static void CollectLeafFolders(string queueFull, string queueRel, List<string> found)
+    {
+        if (!Directory.Exists(queueFull))
+            return;
+        foreach (var leafDir in Directory.EnumerateDirectories(queueFull))
+        {
+            var leaf = Path.GetFileName(leafDir);
+            if (string.IsNullOrEmpty(leaf)
+                || leaf.Equals("index.html", StringComparison.OrdinalIgnoreCase))
+                continue;
+            found.Add(SyncPathUtil.Normalize(queueRel + "/" + leaf));
+        }
     }
 
     private static string ToFull(string localRoot, string relativePath)

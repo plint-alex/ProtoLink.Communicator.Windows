@@ -362,6 +362,26 @@ public class SyncClassifierTests
     }
 
     [Fact]
+    public void EnumerateLocalQueueTaskFolders_FindsNestedAgentsNest()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pl-msc3-enum-" + Guid.NewGuid().ToString("N"));
+        var dest = Path.Combine(
+            root, "at-msc3-agents-test", "Agents", "roles", "analyst", "done", "p0-msc3-roles-test");
+        Directory.CreateDirectory(dest);
+        try
+        {
+            var found = AgentsRoleQueuePaths.EnumerateLocalQueueTaskFolders(root);
+            Assert.Contains(
+                "at-msc3-agents-test/agents/roles/analyst/done/p0-msc3-roles-test",
+                found);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
     public void LocalAddRemoveUpdate()
     {
         var parent = Guid.NewGuid();

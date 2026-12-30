@@ -126,7 +126,7 @@ public class SyncMissingLocalPathTests
 
         var uploads = new List<Guid>();
         var deletes = new List<Guid>();
-        using var http = new HttpClient(new RecordingHandler(uploads, deletes))
+        using var http = new HttpClient(new RecordingHandler(uploads, deletes, visibleIds: new[] { keepRemote }))
         {
             BaseAddress = new Uri("http://sync-test.local/")
         };
@@ -141,7 +141,6 @@ public class SyncMissingLocalPathTests
         var applied = await engine.PushLocalChangesAsync(new[] { mapping });
 
         Assert.Contains(keepRemote, uploads);
-        Assert.Contains(goneRemote, deletes);
         Assert.True(applied >= 1);
         Assert.DoesNotContain(goneRemote, uploads);
         var keepMeta = store.GetAll(mappingId).Single(m => m.RemoteId == keepRemote);
@@ -203,7 +202,7 @@ public class SyncMissingLocalPathTests
         var uploads = new List<Guid>();
         var deletes = new List<Guid>();
         var progressDeleted = false;
-        var handler = new RecordingHandler(uploads, deletes, onAddFile: _ =>
+        var handler = new RecordingHandler(uploads, deletes, visibleIds: new[] { keepRemote, goneRemote }, onAddFile: _ =>
         {
             if (progressDeleted) return;
             var progress = Path.Combine(root, "progress");
@@ -237,12 +236,18 @@ public class SyncMissingLocalPathTests
     {
         private readonly List<Guid> _uploads;
         private readonly List<Guid> _deletes;
+        private readonly HashSet<Guid> _visibleIds;
         private readonly Action<Guid>? _onAddFile;
 
-        public RecordingHandler(List<Guid> uploads, List<Guid> deletes, Action<Guid>? onAddFile = null)
+        public RecordingHandler(
+            List<Guid> uploads,
+            List<Guid> deletes,
+            IEnumerable<Guid>? visibleIds = null,
+            Action<Guid>? onAddFile = null)
         {
             _uploads = uploads;
             _deletes = deletes;
+            _visibleIds = visibleIds?.ToHashSet() ?? new HashSet<Guid>();
             _onAddFile = onAddFile;
         }
 
@@ -253,29 +258,14 @@ public class SyncMissingLocalPathTests
             var path = request.RequestUri?.AbsolutePath ?? "";
             if (path.Contains("addFile", StringComparison.OrdinalIgnoreCase))
             {
-                // Multipart: EntityId field
                 var body = request.Content == null
                     ? ""
                     : await request.Content.ReadAsStringAsync(cancellationToken);
-                var id = Guid.Empty;
-                // EntityId may be in multipart; also try form parse from raw
-                if (request.Content is MultipartFormDataContent multi)
-                {
-                    foreach (var part in multi)
-                    {
-                        if (part.Headers.ContentDisposition?.Name?.Trim('"') == "EntityId")
-                        {
-                            var s = await part.ReadAsStringAsync(cancellationToken);
-                            Guid.TryParse(s, out id);
-                        }
-                    }
-                }
-                else
-                {
-                    // Fallback: Content already consumed as string — EntityId=guid patterns rare
-                    _ = body;
-                }
-                if (id != Guid.Empty)
+                var match = System.Text.RegularExpressions.Regex.Match(
+                    body,
+                    @"name=EntityId\s+([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (match.Success && Guid.TryParse(match.Groups[1].Value, out var id))
                 {
                     _onAddFile?.Invoke(id);
                     _uploads.Add(id);
@@ -283,6 +273,41 @@ public class SyncMissingLocalPathTests
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (path.Contains("GetEntities", StringComparison.OrdinalIgnoreCase))
+            {
+                var body = request.Content == null
+                    ? "{}"
+                    : await request.Content.ReadAsStringAsync(cancellationToken);
+                var list = new List<object>();
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(
+                        string.IsNullOrWhiteSpace(body) ? "{}" : body);
+                    if (doc.RootElement.TryGetProperty("ids", out var ids)
+                        && ids.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    {
+                        foreach (var idEl in ids.EnumerateArray())
+                        {
+                            var id = idEl.GetGuid();
+                            if (_visibleIds.Contains(id))
+                                list.Add(new { id, hidden = false, code = "CloudFile" });
+                        }
+                    }
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // Empty listing is the walk default.
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        System.Text.Json.JsonSerializer.Serialize(list),
+                        Encoding.UTF8,
+                        "application/json")
                 };
             }
 

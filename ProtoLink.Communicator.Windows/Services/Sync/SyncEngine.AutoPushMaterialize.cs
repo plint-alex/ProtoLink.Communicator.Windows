@@ -11,7 +11,7 @@ public sealed partial class SyncEngine
     /// awaiting-local-bytes rows so the 60s budget holds.
     /// Walk/list failure soft-continues into ApplyLocal (NFR-SYNC-1 adjacent).
     /// </summary>
-    private async Task<List<RemoteLocated>> MaterializeMappedCloudKidsForAutoPushAsync(
+    private async Task<(List<RemoteLocated> Located, int Applied)> MaterializeMappedCloudKidsForAutoPushAsync(
         SyncMappingInfo mapping,
         Dictionary<string, SyncMappingInfo> mappingsById,
         HashSet<string> dirty,
@@ -21,7 +21,7 @@ public sealed partial class SyncEngine
 
         var boundCount = _store.GetAll(mapping.Id).Count(m => m.RemoteId != Guid.Empty);
         if (boundCount > SyncMappedHidePrune.AutoPushMaxBoundItems)
-            return new List<RemoteLocated>();
+            return (new List<RemoteLocated>(), 0);
 
         var remoteLocated = new List<RemoteLocated>();
         try
@@ -40,14 +40,14 @@ public sealed partial class SyncEngine
                 mapping.LocalRootPath,
                 mapping.CloudFolderId.ToString("D"),
                 ex.Message);
-            return remoteLocated;
+            return (remoteLocated, 0);
         }
 
-        await ApplyRemotePhaseAsync(
+        var applied = await ApplyRemotePhaseAsync(
                 mapping, mappingsById, remoteLocated, dirty, ct, autoPushMaterializeOnly: true)
             .ConfigureAwait(false);
         await MaterializeTransferringFilesAsync(mapping, ct).ConfigureAwait(false);
-        return remoteLocated;
+        return (remoteLocated, applied);
     }
 
     /// <summary>

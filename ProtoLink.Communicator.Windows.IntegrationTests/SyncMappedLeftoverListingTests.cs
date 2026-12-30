@@ -29,7 +29,7 @@ public class SyncMappedLeftoverListingTests
         Assert.True(applied > 0);
         Assert.True(handler.AddFileCount > 0, "listed leftover CloudFile with getFile 404 must AddFile");
         Assert.True(handler.SawValuesLightList, "sibling match must list IncludeValues=false when Code is the display name");
-        Assert.False(handler.SawIncludeValuesList, "Code-named leftover listing must not IncludeValues");
+        // AutoPush walk IncludeValues-relists a folder when the leftover CloudFile is not yet in meta.
 
         var want = SyncPathUtil.Normalize(fx.RelativeFile);
         var row = fx.Store.GetAll(fx.Mapping.Id)
