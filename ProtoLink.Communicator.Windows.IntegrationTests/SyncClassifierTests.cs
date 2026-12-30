@@ -268,6 +268,100 @@ public class SyncClassifierTests
     }
 
     [Fact]
+    public void LocalRename_QueueMove_LiveBoundSizeZero_StillRenamesFolder()
+    {
+        var folderId = Guid.NewGuid();
+        var indexId = Guid.NewGuid();
+        var progressParent = Guid.NewGuid();
+        var store = new List<SyncItemMeta>
+        {
+            new()
+            {
+                MappingId = "m",
+                RemoteId = folderId,
+                ParentRemoteId = progressParent,
+                RelativePath = "Agents/roles/frontend-developer/progress/P1-move-test",
+                IsFolder = true,
+                SizeBytes = 0
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = indexId,
+                ParentRemoteId = folderId,
+                RelativePath = "Agents/roles/frontend-developer/progress/P1-move-test/index.html",
+                IsFolder = false,
+                SizeBytes = 0
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = Guid.Empty,
+                ParentRemoteId = Guid.NewGuid(),
+                RelativePath = "Agents/roles/frontend-developer/done/P1-move-test",
+                IsFolder = true,
+                SizeBytes = 10039
+            },
+            new()
+            {
+                MappingId = "m",
+                RemoteId = Guid.Empty,
+                ParentRemoteId = Guid.Empty,
+                RelativePath = "Agents/roles/frontend-developer/done/P1-move-test/index.html",
+                IsFolder = false,
+                SizeBytes = 10039
+            }
+        };
+        var fs = new List<FsEntry>
+        {
+            new()
+            {
+                RelativePath = "Agents/roles/frontend-developer/done/P1-move-test",
+                IsFolder = true,
+                SizeBytes = 10039
+            },
+            new()
+            {
+                RelativePath = "Agents/roles/frontend-developer/done/P1-move-test/index.html",
+                IsFolder = false,
+                SizeBytes = 10039
+            }
+        };
+
+        var changes = new LocalChangeClassifier().Classify(fs, store);
+        var renamed = Assert.Single(changes.OfType<LocalChange.Renamed>(), r => r.Meta.IsFolder);
+        Assert.Equal(folderId, renamed.Meta.RemoteId);
+        Assert.Equal(
+            "agents/roles/frontend-developer/done/p1-move-test",
+            SyncPathUtil.Normalize(renamed.NewRelativePath));
+        Assert.DoesNotContain(changes.OfType<LocalChange.Removed>(), r => r.Meta.RemoteId == folderId);
+        Assert.DoesNotContain(changes.OfType<LocalChange.Added>(), a =>
+            SyncPathUtil.Normalize(a.Entry.RelativePath)
+                .StartsWith("agents/roles/frontend-developer/done/p1-move-test", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SiblingQueueLeafPath_FindsUniqueDiskDest()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pl-msc3-sib-" + Guid.NewGuid().ToString("N"));
+        var dest = Path.Combine(root, "Agents", "roles", "tester", "done", "P1-move-test");
+        Directory.CreateDirectory(dest);
+        try
+        {
+            var found = AgentsRoleQueuePaths.TryFindLocalSiblingQueueLeafPath(
+                root, "Agents/roles/tester/todo/P1-move-test");
+            Assert.False(string.IsNullOrEmpty(found));
+            Assert.Equal(
+                "agents/roles/tester/done/p1-move-test",
+                SyncPathUtil.Normalize(found!));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
     public void LocalAddRemoveUpdate()
     {
         var parent = Guid.NewGuid();

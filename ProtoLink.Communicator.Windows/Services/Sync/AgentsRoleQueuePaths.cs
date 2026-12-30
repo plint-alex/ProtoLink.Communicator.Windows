@@ -194,6 +194,37 @@ internal static class AgentsRoleQueuePaths
     }
 
     /// <summary>
+    /// Unique on-disk sibling queue path for a moved task/ask leaf, or null when
+    /// none or more than one sibling exists.
+    /// </summary>
+    public static string? TryFindLocalSiblingQueueLeafPath(string localRootFullPath, string relativePath)
+    {
+        if (string.IsNullOrEmpty(localRootFullPath))
+            return null;
+        if (!TryGetQueueTaskPrefix(relativePath, out var prefix, out var scopeKey, out _))
+            return null;
+
+        var queues = scopeKey.StartsWith("roles/", StringComparison.Ordinal)
+            ? ForceExcludedQueues
+            : MailboxExcludedQueues;
+        string? found = null;
+        foreach (var queue in queues)
+        {
+            var sibling = ReplaceQueueInPrefix(prefix, queue);
+            if (sibling.Equals(prefix, StringComparison.Ordinal))
+                continue;
+            var full = ToFull(localRootFullPath, sibling);
+            if (!Directory.Exists(full))
+                continue;
+            if (found != null)
+                return null;
+            found = sibling;
+        }
+
+        return found;
+    }
+
+    /// <summary>
     /// MSC3: ordinary Sync / AutoPush / Force Upload do not skip mapped paths.
     /// Matcher kept so tests and leftover callers can assert upload-skip is off.
     /// </summary>

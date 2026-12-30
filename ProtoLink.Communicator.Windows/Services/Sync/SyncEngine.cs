@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services;
@@ -72,6 +73,11 @@ public sealed partial class SyncEngine
             await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
             InventoryLocalIntoStore(mapping);
             _store.FlushBatchCheckpoint();
+            // MSC3 live PLRU: AgentTeam queue moves must reparent before the Cloud walk.
+            // Walk of Protolink.ru can outlive the tester wait / AutoPush budget, which
+            // left bound meta on the old queue while dest inventory stayed unbound.
+            var queueMoveDirty = new HashSet<string>(StringComparer.Ordinal);
+            await HealMappedQueueMovesAsync(mapping, queueMoveDirty, ct);
 
             var meta = _store.GetAll(mapping.Id);
             // Empty / folders-only / near-empty file inventory → seed remote inventory (no getFile).
@@ -306,6 +312,7 @@ public sealed partial class SyncEngine
                     // before ApplyLocal so a gone local kid is not DeleteEntity.
                     await MaterializeMappedCloudKidsForAutoPushAsync(mapping, byId, dirty, ct)
                         .ConfigureAwait(false);
+                    applied += await HealMappedQueueMovesAsync(mapping, dirty, ct).ConfigureAwait(false);
                     // MSC3: AutoPush uploads every mapped path including Agents queue churn.
                     // Size-only snapshot: hashing ~15k / 1.2GB Protolink.ru files exceeds the 60s
                     // AutoPush budget and used to stamp LastSync while roles files stayed unset.
@@ -699,6 +706,7 @@ public sealed partial class SyncEngine
     {
         var applied = 0;
         var retriableSkips = 0;
+        applied += await HealMappedQueueMovesAsync(mapping, dirty, ct).ConfigureAwait(false);
         // Size/structure snapshot. ApplyCompare owns content hashes on full Sync.
         // AutoPush must not SHA-256 the whole Protolink.ru tree (~71s) inside a 60s budget.
         // Same-size local edits still classify on the next full Sync hash compare.
@@ -1352,6 +1360,13 @@ public sealed partial class SyncEngine
                     }
                     else
                     {
+                        // Queue-move already placed the leaf on disk. A stale Cloud listing
+                        // of the old queue path must not move the dest folder back.
+                        if (LocalPathExists(mapping, ren.Meta.RelativePath, ren.Meta.IsFolder)
+                            && AgentsRoleQueuePaths.LocalSiblingQueueLeafExists(
+                                mapping.LocalRootPath, ren.NewRelativePath)
+                            && !LocalPathExists(mapping, ren.NewRelativePath, ren.Meta.IsFolder))
+                            break;
                         var fromFull = ToFull(mapping.LocalRootPath, ren.Meta.RelativePath);
                         var toFull = ToFull(mapping.LocalRootPath, ren.NewRelativePath);
                         Directory.CreateDirectory(Path.GetDirectoryName(toFull)!);
@@ -1893,6 +1908,111 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>
+    /// Live PLRU: bound queue-task meta can stay on a gone queue path after AgentTeam
+    /// moves the leaf. Reparent the existing Cloud folder onto the unique on-disk sibling
+    /// and rewrite descendant binds so leftover dest rows are not left with empty RemoteIds.
+    /// Twin dest binds drop the gone source meta only — Force-prune wipe protect stays.
+    /// </summary>
+    private async Task<int> HealMappedQueueMovesAsync(
+        SyncMappingInfo mapping,
+        HashSet<string> dirty,
+        CancellationToken ct)
+    {
+        var applied = 0;
+        var sources = _store.GetAll(mapping.Id)
+            .Where(m => m.IsFolder && m.RemoteId != Guid.Empty)
+            .Where(m => AgentsRoleQueuePaths.TryParseQueueTaskFolder(
+                m.RelativePath ?? "", out _, out _, out _))
+            .OrderBy(m => SyncPathUtil.Normalize(m.RelativePath), StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var meta in sources)
+        {
+            ct.ThrowIfCancellationRequested();
+            var oldPath = SyncPathUtil.Normalize(meta.RelativePath ?? "");
+            if (LocalPathExists(mapping, oldPath, isFolder: true))
+                continue;
+
+            var destPath = AgentsRoleQueuePaths.TryFindLocalSiblingQueueLeafPath(
+                mapping.LocalRootPath, oldPath);
+            if (string.IsNullOrEmpty(destPath))
+                continue;
+            destPath = SyncPathUtil.Normalize(destPath);
+
+            var destParentPath = SyncPathUtil.ParentOf(destPath);
+            var newParentId = SyncMetaRemoteIdUniqueness.ResolveCreateParentId(
+                mapping.CloudFolderId, destParentPath, ResolveParentId(mapping, destParentPath));
+            if (newParentId == null)
+                continue;
+
+            var destBound = _store.GetAll(mapping.Id).FirstOrDefault(m =>
+                m.RemoteId != Guid.Empty
+                && SyncPathUtil.Normalize(m.RelativePath) == destPath);
+            if (destBound != null && destBound.RemoteId != meta.RemoteId)
+            {
+                DropGoneQueueMoveMeta(mapping, oldPath, dirty);
+                continue;
+            }
+
+            try
+            {
+                if (newParentId != meta.ParentRemoteId)
+                {
+                    await _api.RemoveParentAsync(meta.RemoteId, meta.ParentRemoteId);
+                    await _api.AddParentAsync(meta.RemoteId, newParentId.Value);
+                }
+
+                _store.Delete(mapping.Id, oldPath);
+                _store.Upsert(new SyncItemMeta
+                {
+                    MappingId = mapping.Id,
+                    RemoteId = meta.RemoteId,
+                    ParentRemoteId = newParentId.Value,
+                    RelativePath = destPath,
+                    IsFolder = true,
+                    SizeBytes = meta.SizeBytes,
+                    ContentHash = meta.ContentHash,
+                    RemoteUpdateTime = meta.RemoteUpdateTime
+                });
+                RewriteDescendantMetaPaths(mapping, oldPath, destPath, dirty);
+                dirty.Add(oldPath);
+                dirty.Add(destPath);
+                applied++;
+            }
+            catch (Exception ex) when (CloudFolderSynchronizer.IsAuthFailure(ex))
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException
+                                       or IOException
+                                       or UnauthorizedAccessException
+                                       or InvalidOperationException)
+            {
+                SyncRemoteDownload.LogMaterializeFailed(
+                    "HealMappedQueueMoves",
+                    oldPath,
+                    meta.RemoteId.ToString("D"),
+                    ex.Message);
+            }
+        }
+
+        return applied;
+    }
+
+    private void DropGoneQueueMoveMeta(SyncMappingInfo mapping, string oldPath, HashSet<string> dirty)
+    {
+        var prefix = SyncPathUtil.Normalize(oldPath);
+        foreach (var row in _store.GetAll(mapping.Id))
+        {
+            var path = SyncPathUtil.Normalize(row.RelativePath ?? "");
+            if (path != prefix && !path.StartsWith(prefix + "/", StringComparison.Ordinal))
+                continue;
+            _store.Delete(mapping.Id, path);
+            dirty.Add(path);
+        }
+    }
+
+    /// <summary>
     /// MSR1: PreferExisting WouldCollapse when another meta path claims the RemoteId but that
     /// local path is gone (ghost after rename/delete) — drop ghost rows so Adopt can proceed.
     /// Real dual-path locals stay protected (Skip / no same-name mint).
@@ -2156,6 +2276,8 @@ public sealed partial class SyncEngine
         if (!Directory.Exists(mapping.LocalRootPath))
             throw new SyncException($"Local path does not exist: {mapping.LocalRootPath}");
 
+        var forceDirty = new HashSet<string>(StringComparer.Ordinal);
+        await HealMappedQueueMovesAsync(mapping, forceDirty, ct).ConfigureAwait(false);
         var fs = SnapshotFs(mapping.LocalRootPath)
             .OrderBy(e => e.RelativePath.Count(c => c == '/'))
             .ThenBy(e => e.IsFolder ? 0 : 1)

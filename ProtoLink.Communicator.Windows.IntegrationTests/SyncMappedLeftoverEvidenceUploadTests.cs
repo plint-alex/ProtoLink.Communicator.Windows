@@ -203,6 +203,125 @@ public class SyncMappedLeftoverEvidenceUploadTests
     }
 
     [Fact]
+    public async Task Reconcile_QueueMove_LiveBoundSizeZeroUnboundDest_ReparentsAndBinds()
+    {
+        var fx = CreateQueueMoveFixture(bindNestedEvidence: true);
+        foreach (var row in fx.Store.GetAll(fx.Mapping.Id).ToList())
+        {
+            if (SyncPathUtil.Normalize(row.RelativePath)
+                .StartsWith("agents/roles/tester/todo/p1-move-test", StringComparison.Ordinal))
+            {
+                row.SizeBytes = 0;
+                fx.Store.Upsert(row);
+            }
+        }
+
+        var dest = Path.Combine(fx.Root, "Agents", "roles", "tester", "done", "P1-move-test");
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "done"));
+        Directory.Move(fx.TodoTaskDir, dest);
+        fx.Store.Upsert(new SyncItemMeta
+        {
+            MappingId = fx.Mapping.Id,
+            RemoteId = Guid.Empty,
+            ParentRemoteId = fx.Ids.DoneId,
+            RelativePath = "Agents/roles/tester/done/P1-move-test",
+            IsFolder = true,
+            SizeBytes = 20
+        });
+        fx.Store.Upsert(new SyncItemMeta
+        {
+            MappingId = fx.Mapping.Id,
+            RemoteId = Guid.Empty,
+            ParentRemoteId = Guid.Empty,
+            RelativePath = "Agents/roles/tester/done/P1-move-test/index.html",
+            IsFolder = false,
+            SizeBytes = 12
+        });
+        fx.Store.Upsert(new SyncItemMeta
+        {
+            MappingId = fx.Mapping.Id,
+            RemoteId = Guid.Empty,
+            ParentRemoteId = Guid.Empty,
+            RelativePath = "Agents/roles/tester/done/P1-move-test/evidence",
+            IsFolder = true,
+            SizeBytes = 8
+        });
+        fx.Store.Upsert(new SyncItemMeta
+        {
+            MappingId = fx.Mapping.Id,
+            RemoteId = Guid.Empty,
+            ParentRemoteId = Guid.Empty,
+            RelativePath = "Agents/roles/tester/done/P1-move-test/evidence/win-qs.png",
+            IsFolder = false,
+            SizeBytes = 8
+        });
+
+        var handler = new EvidenceHandler(fx);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+
+        await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+        Assert.Equal(fx.Ids.TaskId, RemoteIdOf(fx, "Agents/roles/tester/done/P1-move-test"));
+        Assert.Equal(fx.Ids.IndexId, RemoteIdOf(fx, "Agents/roles/tester/done/P1-move-test/index.html"));
+        Assert.Equal(fx.Ids.EvidencePngId, RemoteIdOf(fx, "Agents/roles/tester/done/P1-move-test/evidence/win-qs.png"));
+        Assert.DoesNotContain(fx.Store.GetAll(fx.Mapping.Id), m =>
+            SyncPathUtil.Normalize(m.RelativePath)
+                .StartsWith("agents/roles/tester/todo/p1-move-test", StringComparison.Ordinal));
+        Assert.True(handler.AddParentCount > 0, "live size-zero queue move must reparent the Cloud folder");
+        Assert.Contains(handler.KidsOf(fx.Ids.DoneId), id => id == fx.Ids.TaskId);
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
+    public async Task PushLocal_QueueMove_GoneBoundSourceUnboundDest_ReparentsBeforeSnapshotAdds()
+    {
+        var fx = CreateQueueMoveFixture(bindNestedEvidence: true);
+        var dest = Path.Combine(fx.Root, "Agents", "roles", "tester", "done", "P1-move-test");
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "done"));
+        Directory.Move(fx.TodoTaskDir, dest);
+        fx.Store.Upsert(new SyncItemMeta
+        {
+            MappingId = fx.Mapping.Id,
+            RemoteId = Guid.Empty,
+            ParentRemoteId = fx.Ids.DoneId,
+            RelativePath = "Agents/roles/tester/done/P1-move-test",
+            IsFolder = true,
+            SizeBytes = 20
+        });
+        fx.Store.Upsert(new SyncItemMeta
+        {
+            MappingId = fx.Mapping.Id,
+            RemoteId = Guid.Empty,
+            ParentRemoteId = Guid.Empty,
+            RelativePath = "Agents/roles/tester/done/P1-move-test/index.html",
+            IsFolder = false,
+            SizeBytes = 12
+        });
+
+        var handler = new EvidenceHandler(fx);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+
+        await engine.PushLocalChangesAsync(new[] { fx.Mapping });
+
+        Assert.Equal(fx.Ids.TaskId, RemoteIdOf(fx, "Agents/roles/tester/done/P1-move-test"));
+        Assert.Equal(fx.Ids.IndexId, RemoteIdOf(fx, "Agents/roles/tester/done/P1-move-test/index.html"));
+        Assert.Equal(fx.Ids.EvidencePngId, RemoteIdOf(fx, "Agents/roles/tester/done/P1-move-test/evidence/win-qs.png"));
+        Assert.True(handler.AddParentCount > 0, "AutoPush must reparent a gone bound queue leaf");
+        Assert.Contains(handler.KidsOf(fx.Ids.DoneId), id => id == fx.Ids.TaskId);
+        Assert.DoesNotContain(fx.Store.GetAll(fx.Mapping.Id), m =>
+            m.RemoteId == Guid.Empty
+            && SyncPathUtil.Normalize(m.RelativePath)
+                .StartsWith("agents/roles/tester/done/p1-move-test", StringComparison.Ordinal));
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
     public async Task Reconcile_LeftoverEmptyRemoteIdEvidence_BindsRealRemoteIdsAndStampsLastSync()
     {
         var fx = CreateBoundFolderFixture(includeEvidenceOnCloud: true);
