@@ -248,14 +248,18 @@ public class SyncMappedHideLocalConvergeTests
     {
         var root = RepoRoot();
         var sync = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "Services", "Cloud", "CloudFolderSynchronizer.cs"));
-        var pruneAt = sync.IndexOf("PruneHiddenMappedCloudFilesAsync", StringComparison.Ordinal);
-        var reconcileAt = sync.IndexOf("ReconcileAllAsync(mappings", StringComparison.Ordinal);
-        Assert.True(pruneAt >= 0, "SynchronizeAll must prune hidden mapped CloudFiles");
-        Assert.True(reconcileAt >= 0, "SynchronizeAll must run the per-root Reconcile pipeline");
-        Assert.True(pruneAt < reconcileAt, "AT-MHC: hide prune must run before leftover sibling Reconcile");
-        var pushBody = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.cs"));
-        var autoPushPrune = pushBody.IndexOf("AutoPushMaxBoundItems", StringComparison.Ordinal);
-        Assert.True(autoPushPrune >= 0, "AutoPush must by-id prune small mapped inventories after hide");
+        Assert.DoesNotContain("PruneHiddenMappedCloudFilesAsync", sync);
+        Assert.Contains("ReconcileAllAsync(list, cancellationToken)", sync);
+        var engine = File.ReadAllText(Path.Combine(root, "ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.cs"));
+        var coreAt = engine.IndexOf("ReconcileAllCoreAsync", StringComparison.Ordinal);
+        Assert.True(coreAt >= 0, "ReconcileAllCoreAsync must exist");
+        var localAt = engine.IndexOf("NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore)", coreAt, StringComparison.Ordinal);
+        var pruneAt = engine.IndexOf("PruneHiddenMappedByIdAsync", localAt, StringComparison.Ordinal);
+        var walkAt = engine.IndexOf("WalkRemoteAsync(mapping.CloudFolderId", pruneAt, StringComparison.Ordinal);
+        Assert.True(localAt >= 0, "LFB1 must emit local pipeline status");
+        Assert.True(pruneAt > localAt, "AT-MHC: this root hide prune runs after local status");
+        Assert.True(walkAt > pruneAt, "AT-MHC: hide prune must run before this root walk/upload");
+        Assert.Contains("AutoPushMaxBoundItems", engine);
     }
 
     [Fact]

@@ -362,6 +362,52 @@ public class MappedSyncPipelineLfb1Tests
         Assert.True(pushAt < 0 || fullAt < pushAt, "interval must not AutoPush instead of the pipeline");
     }
 
+    [Fact]
+    public void MappedFullSync_EmitsLocalStatusBeforeHidePrune()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? enginePath = null;
+        string? syncPath = null;
+        while (dir != null)
+        {
+            var engineCandidate = Path.Combine(
+                dir.FullName,
+                "ProtoLink.Communicator.Windows",
+                "Services",
+                "Sync",
+                "SyncEngine.cs");
+            var syncCandidate = Path.Combine(
+                dir.FullName,
+                "ProtoLink.Communicator.Windows",
+                "Services",
+                "Cloud",
+                "CloudFolderSynchronizer.cs");
+            if (File.Exists(engineCandidate) && File.Exists(syncCandidate))
+            {
+                enginePath = engineCandidate;
+                syncPath = syncCandidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+
+        Assert.False(string.IsNullOrEmpty(enginePath));
+        var engine = File.ReadAllText(enginePath!);
+        var coreAt = engine.IndexOf("ReconcileAllCoreAsync", StringComparison.Ordinal);
+        Assert.True(coreAt >= 0, "ReconcileAllCoreAsync must exist");
+        var localAt = engine.IndexOf(
+            "NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore)",
+            coreAt,
+            StringComparison.Ordinal);
+        var inventoryAt = engine.IndexOf("InventoryLocalIntoStore(mapping);", localAt, StringComparison.Ordinal);
+        var pruneAt = engine.IndexOf("PruneHiddenMappedByIdAsync", inventoryAt, StringComparison.Ordinal);
+        Assert.True(localAt >= 0 && inventoryAt > localAt, "local status must emit before disk inventory");
+        Assert.True(pruneAt > inventoryAt, "per-root hide prune must run after local status");
+        var sync = File.ReadAllText(syncPath!);
+        Assert.DoesNotContain("PruneHiddenMappedCloudFilesAsync", sync);
+        Assert.Contains("ReconcileAllAsync(list, cancellationToken)", sync);
+    }
+
     private static Fixture CreateFixture(string tag)
     {
         var root = Path.Combine(Path.GetTempPath(), "pl-lfb1-" + tag + "-" + Guid.NewGuid().ToString("N"));

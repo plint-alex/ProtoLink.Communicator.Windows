@@ -68,9 +68,10 @@ public sealed partial class SyncEngine
         {
             ct.ThrowIfCancellationRequested();
             _activityMapping = mapping;
+            // Emit local status before disk inventory so live UI/log leave generic Syncing….
+            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
             InventoryLocalIntoStore(mapping);
             _store.FlushBatchCheckpoint();
-            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
 
             var meta = _store.GetAll(mapping.Id);
             // Empty / folders-only / near-empty file inventory → seed remote inventory (no getFile).
@@ -78,8 +79,22 @@ public sealed partial class SyncEngine
                 await SeedInventoryFromRemoteAsync(mapping, ct);
 
             var remoteLocated = new List<RemoteLocated>();
-            await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
-                _store, _api, mapping, ToFull, ct);
+            // AT-MHC: prune this root after local status, before this root's walk/upload.
+            // Do not wait on sibling all-maps by-id prune (installed FAIL 1.2.96).
+            try
+            {
+                await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
+                    _store, _api, mapping, ToFull, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (!CloudFolderSynchronizer.IsAuthFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"LFB1 hide-prune soft-fail: {ex.GetType().Name}: {ex.Message}");
+            }
             await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
             await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
                 _store, _api, mapping, remoteLocated, ToFull, ct);

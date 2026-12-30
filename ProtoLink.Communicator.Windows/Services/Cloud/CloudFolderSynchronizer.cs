@@ -78,7 +78,9 @@ public class CloudFolderSynchronizer
                 CloudFolderName = Path.GetFileName(Path.GetFullPath(localPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             };
             ApplyPipelineHooks(reportStatus);
-            await PruneThenReconcileAsync(new[] { mapping }, cancellationToken);
+            // LFB1: per-root pipeline first. All-maps hide-prune before ReconcileAll
+            // left installed 1.2.96 on generic Syncing… with an empty Sync log.
+            await _engine.ReconcileAllAsync(new[] { mapping }, cancellationToken);
             SyncLog.AppendNote("Sync complete.");
             reportStatus("Sync complete.");
             return true;
@@ -123,7 +125,9 @@ public class CloudFolderSynchronizer
                 })
                 .ToList();
             ApplyPipelineHooks(reportStatus);
-            await PruneThenReconcileAsync(list, cancellationToken);
+            // LFB1: one root at a time. Do not by-id prune every mapped root
+            // (Protolink.ru ~20k) before the first local/cloud-meta/file-bytes status.
+            await _engine.ReconcileAllAsync(list, cancellationToken);
             SyncLog.AppendNote("Sync complete.");
             reportStatus("Sync complete.");
             return true;
@@ -267,31 +271,6 @@ public class CloudFolderSynchronizer
             reportFullError?.Invoke(ex);
             return false;
         }
-    }
-
-    /// <summary>
-    /// AT-MHC hide prune must not abort the LFB1 per-root pipeline (installed FAIL 1.2.94:
-    /// prune/network error left Sync log empty and AutoPush as the only live mapped Sync).
-    /// </summary>
-    private async Task PruneThenReconcileAsync(
-        IReadOnlyList<SyncMappingInfo> mappings,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _engine.PruneHiddenMappedCloudFilesAsync(mappings, cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (!IsAuthFailure(ex))
-        {
-            System.Diagnostics.Debug.WriteLine(
-                $"LFB1 hide-prune soft-fail: {ex.GetType().Name}: {ex.Message}");
-        }
-
-        await _engine.ReconcileAllAsync(mappings, cancellationToken);
     }
 
     private static SyncMappingInfo ToMappingInfo(CloudSyncMapping m) => new()
