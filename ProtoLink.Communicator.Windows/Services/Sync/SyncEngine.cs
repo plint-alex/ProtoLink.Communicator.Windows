@@ -71,11 +71,12 @@ public sealed partial class SyncEngine
         _reconcileMappings = mappings;
         try
         {
-        // data_changed full Sync can sit on Protolink.ru after UT1 already finished.
-        // Heal queue-moves and rematerialize small-map missing locals before that walk
-        // so a gone Cloud kid / moved leaf does not wait for the sibling root.
-        await HealAllMappedQueueMovesAsync(mappings, ct).ConfigureAwait(false);
-        await RematerializeSmallMapsMissingLocalsAsync(mappings, ct).ConfigureAwait(false);
+        // LFB1: first root must emit local status before any all-maps queue-move
+        // heal or rematerialize. Installed 1.2.102 cold start ran HealAll on
+        // Protolink.ru (~2891 Agents queue folders) first, so status stayed
+        // generic Syncing…, Sync log stayed empty, and metadata LastWrite froze.
+        // Per-root HealMappedQueueMoves still runs after that root's local status.
+        // Mid-walk drain still rematerializes small maps while a large sibling walk holds Sync.
         foreach (var mapping in mappings)
         {
             ct.ThrowIfCancellationRequested();
@@ -1589,7 +1590,10 @@ public sealed partial class SyncEngine
             var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
                          || stillVisible.Contains(row.RemoteId);
             if (!listed) continue;
-            await RematerializeMappedLocalAsync(mapping, row, dirty, ct, downloadBytes: true);
+            // LFB1: cloud-meta rematerialize restores folders/meta; file bytes wait for step 5
+            // so live status can name the download. AutoPush / mid-walk rematerialize still
+            // download immediately when a sibling walk holds the lane.
+            await RematerializeMappedLocalAsync(mapping, row, dirty, ct, downloadBytes: false);
         }
     }
 

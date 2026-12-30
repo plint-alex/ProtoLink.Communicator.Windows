@@ -148,6 +148,68 @@ public class MappedSyncPipelineLfb1Tests
     }
 
     [Fact]
+    public async Task Reconcile_TwoRoots_EmitsLocalStatusBeforeSiblingQueueHeal()
+    {
+        var a = CreateFixture("cold-a");
+        var bRoot = Path.Combine(Path.GetTempPath(), "pl-lfb1-cold-b-" + Guid.NewGuid().ToString("N"));
+        var dest = Path.Combine(bRoot, "Agents", "roles", "frontend-developer", "progress", "P1-cold-test");
+        Directory.CreateDirectory(Path.Combine(bRoot, "Agents", "roles", "frontend-developer", "todo"));
+        Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "index.html"), "cold-body");
+        var bId = Guid.NewGuid().ToString("N");
+        var bCloud = Guid.NewGuid();
+        var agentsId = Guid.NewGuid();
+        var rolesId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var todoId = Guid.NewGuid();
+        var progressId = Guid.NewGuid();
+        var movedId = Guid.NewGuid();
+        try
+        {
+            a.Mapping.CloudFolderName = "User_Test_1";
+            foreach (var row in new[]
+                     {
+                         FolderMeta(bId, bCloud, agentsId, "Agents"),
+                         FolderMeta(bId, agentsId, rolesId, "Agents/roles"),
+                         FolderMeta(bId, rolesId, roleId, "Agents/roles/frontend-developer"),
+                         FolderMeta(bId, roleId, todoId, "Agents/roles/frontend-developer/todo"),
+                         FolderMeta(bId, roleId, progressId, "Agents/roles/frontend-developer/progress"),
+                         FolderMeta(bId, todoId, movedId, "Agents/roles/frontend-developer/todo/P1-cold-test")
+                     })
+                a.Store.Upsert(row);
+
+            var bMapping = new SyncMappingInfo
+            {
+                Id = bId,
+                CloudFolderId = bCloud,
+                LocalRootPath = bRoot,
+                CloudFolderName = "Protolink.ru"
+            };
+            var handler = new CountingSyncHandler(a);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var firstStatusRequests = -1;
+            var engine = new SyncEngine(a.Store, new CloudApiService(http))
+            {
+                OnLiveStatus = _ =>
+                {
+                    if (firstStatusRequests < 0)
+                        firstStatusRequests = handler.RequestCount;
+                }
+            };
+
+            await engine.ReconcileAllAsync(new[] { a.Mapping, bMapping });
+
+            Assert.Equal(0, firstStatusRequests);
+            Assert.True(handler.RequestCount > 0, "pipeline must still talk to Cloud after local status");
+        }
+        finally
+        {
+            a.Cleanup();
+            try { Directory.Delete(bRoot, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
     public async Task Reconcile_TwoRoots_FinishesFirstRootBytesBeforeSecondWalk()
     {
         var a = CreateFixture("root-a");
@@ -475,6 +537,12 @@ public class MappedSyncPipelineLfb1Tests
         Assert.Contains("ReconcileOneRootAsync", engine);
         Assert.Contains("StampLastSyncAfterPipeline", engine);
         Assert.Contains("anyRootCompleted", engine);
+        var oneRootAt = engine.IndexOf("private async Task ReconcileOneRootAsync", coreAt, StringComparison.Ordinal);
+        Assert.True(oneRootAt > coreAt, "ReconcileOneRootAsync must follow ReconcileAllCoreAsync");
+        var coreBody = engine.Substring(coreAt, oneRootAt - coreAt);
+        Assert.DoesNotContain("HealAllMappedQueueMovesAsync", coreBody);
+        Assert.DoesNotContain("RematerializeSmallMapsMissingLocalsAsync", coreBody);
+        Assert.True(localAt > oneRootAt, "first local status lives inside the per-root loop");
         var sync = File.ReadAllText(syncPath!);
         Assert.DoesNotContain("PruneHiddenMappedCloudFilesAsync", sync);
         Assert.Contains("ReconcileAllAsync(list, cancellationToken)", sync);
@@ -576,6 +644,16 @@ public class MappedSyncPipelineLfb1Tests
         }
     }
 
+    private static SyncItemMeta FolderMeta(string mappingId, Guid parent, Guid id, string path) => new()
+    {
+        MappingId = mappingId,
+        RemoteId = id,
+        ParentRemoteId = parent,
+        RelativePath = path,
+        IsFolder = true,
+        SizeBytes = 0
+    };
+
     private sealed class CountingSyncHandler : HttpMessageHandler
     {
         private readonly Fixture[] _roots;
@@ -584,6 +662,7 @@ public class MappedSyncPipelineLfb1Tests
 
         public int GetFileCount { get; private set; }
         public int AddFileCount { get; private set; }
+        public int RequestCount { get; private set; }
         public List<string> Events { get; } = new();
         public bool EmptyLocalFileBytes { get; set; }
         public Guid? ThrowWalkCloudFolderId { get; set; }
@@ -592,6 +671,7 @@ public class MappedSyncPipelineLfb1Tests
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
+            RequestCount++;
             var path = request.RequestUri?.AbsolutePath ?? "";
             if (path.Contains("GetEntities", StringComparison.OrdinalIgnoreCase))
             {
