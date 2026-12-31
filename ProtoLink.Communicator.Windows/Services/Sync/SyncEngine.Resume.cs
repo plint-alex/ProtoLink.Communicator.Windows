@@ -6,6 +6,7 @@ public sealed partial class SyncEngine
 {
     private readonly MappedSyncResumeCursorStore _resumeStore;
     private MappedSyncResumeCursor? _activeCursor;
+    private bool _resumeUnfinishedCloudMeta;
 
     internal string? CurrentMappingId => _activityMapping?.Id;
 
@@ -28,9 +29,11 @@ public sealed partial class SyncEngine
         {
             _activeCursor = existing;
             RepairCursorForMapping(mapping);
+            _resumeUnfinishedCloudMeta = existing.Step == MappedSyncPipelineStep.CloudMeta;
             return;
         }
 
+        _resumeUnfinishedCloudMeta = false;
         _activeCursor = new MappedSyncResumeCursor
         {
             MappingId = mapping.Id,
@@ -44,6 +47,12 @@ public sealed partial class SyncEngine
 
     private bool ResumeSkipsLocalInventory() =>
         _activeCursor is { Complete: false } && _activeCursor.Step > MappedSyncPipelineStep.LocalStore;
+
+    /// <summary>
+    /// CloudMeta resume must reach WalkRemote after MSC3 inventory. Leftover ApplyLocal
+    /// of a large map (including leftover native) must not stall that walk.
+    /// </summary>
+    private bool ResumeUnfinishedCloudMeta() => _resumeUnfinishedCloudMeta;
 
     private bool ResumeSkipsCloudWalk() =>
         _activeCursor is { Complete: false } && _activeCursor.Step > MappedSyncPipelineStep.CloudMeta;

@@ -170,7 +170,10 @@ public sealed partial class SyncEngine
         // cloud meta on leftover live-verify/bin native; nested evidence stayed empty
         // RemoteId. Upload leftover after heal, before that prune. Small maps stay
         // walk-then-ApplyLocal. LastSync still refuses unbound files.
-        if (FileBytesEnabled && largeMap)
+        // Live 1.2.118: CloudMeta resume inventoried leftover native · local, then
+        // leftover ApplyLocal hung the pass before WalkRemote. Resume must reach
+        // the CloudMeta walk after MSC3 inventory; leftover still runs at FileBytes.
+        if (FileBytesEnabled && largeMap && !ResumeUnfinishedCloudMeta())
         {
             var leftoverDirty = new HashSet<string>(StringComparer.Ordinal);
             await ApplyLocalUntilSettledAsync(
@@ -2790,7 +2793,6 @@ public sealed partial class SyncEngine
         {
             var rel = SyncPathUtil.Normalize(Path.GetRelativePath(rootFull, file));
             if (skipRelativePath?.Invoke(rel) == true) continue;
-            onWalkFolder?.Invoke(SyncPathUtil.ParentOf(rel));
             try
             {
                 var info = new FileInfo(file);
