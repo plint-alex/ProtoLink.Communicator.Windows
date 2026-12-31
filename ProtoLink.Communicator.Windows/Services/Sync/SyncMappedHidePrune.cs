@@ -178,7 +178,14 @@ internal static class SyncMappedHidePrune
         // still skip prune when the last-sync hash no longer matches disk.
         if (string.IsNullOrEmpty(meta.ContentHash))
             return false;
-        var hashed = ContentHashUtil.TrySha256HexFile(full);
-        return hashed != null && ContentHashUtil.IsLocalContentChanged(meta.ContentHash, hashed);
+        try
+        {
+            var hashed = ContentHashUtil.TrySha256HexFile(full);
+            return hashed != null && ContentHashUtil.IsLocalContentChanged(meta.ContentHash, hashed);
+        }
+        catch (Exception ex) when (SyncLockedFile.IsLocked(ex))
+        {
+            return true;
+        }
     }
 }

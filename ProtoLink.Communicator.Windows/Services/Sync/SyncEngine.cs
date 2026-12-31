@@ -786,7 +786,15 @@ public sealed partial class SyncEngine
                 continue;
             }
 
-            var hashed = ContentHashUtil.TrySha256HexFile(full);
+            string? hashed;
+            try
+            {
+                hashed = ContentHashUtil.TrySha256HexFile(full);
+            }
+            catch (Exception ex) when (TrySoftFailMappedByteIo("SeedInventory", loc.RelativePath, full, ex))
+            {
+                continue;
+            }
             if (hashed == null)
             {
                 SyncMissingLocalPath.Log("SeedInventory", loc.RelativePath, full);
@@ -1282,6 +1290,10 @@ public sealed partial class SyncEngine
                 {
                     // Content convergence is owned by ApplyComparePhase (always hash-verify).
                     // Do not upload here — that overwrote unknown cloud content when download failed.
+                    // SLK1: keep last-sync SizeBytes while this file is deferred locked so the
+                    // later compare cannot skip-hash and leave the upload unsettled.
+                    if (_deferredLocked.Contains(updatedPath))
+                        continue;
                     u.Meta.SizeBytes = u.NewSize;
                     _store.Upsert(u.Meta);
                     continue;
@@ -1568,7 +1580,16 @@ public sealed partial class SyncEngine
                         else if (File.Exists(full))
                         {
                             // MSC3 leftover: Cloud-listed local file binds without getFile.
-                            var hashed = ContentHashUtil.TrySha256HexFile(full);
+                            string? hashed;
+                            try
+                            {
+                                hashed = ContentHashUtil.TrySha256HexFile(full);
+                            }
+                            catch (Exception ex) when (TrySoftFailMappedByteIo(
+                                "ApplyRemotePhase.Added", add.RelativePath, full, ex))
+                            {
+                                break;
+                            }
                             if (hashed == null)
                             {
                                 SyncMissingLocalPath.Log("ApplyRemotePhase.Added", add.RelativePath, full);
@@ -1818,7 +1839,16 @@ public sealed partial class SyncEngine
 
             if (File.Exists(full))
             {
-                var hashed = ContentHashUtil.TrySha256HexFile(full);
+                string? hashed;
+                try
+                {
+                    hashed = ContentHashUtil.TrySha256HexFile(full);
+                }
+                catch (Exception ex) when (TrySoftFailMappedByteIo(
+                    "MaterializeTransferring", meta.RelativePath, full, ex))
+                {
+                    continue;
+                }
                 if (hashed != null)
                 {
                     // Walk bind writes Transferring before getFile. Local leftover files whose
@@ -2682,7 +2712,16 @@ public sealed partial class SyncEngine
                 string hash = "";
                 if (computeContentHashes)
                 {
-                    var hashed = ContentHashUtil.TrySha256HexFile(file);
+                    string? hashed;
+                    try
+                    {
+                        hashed = ContentHashUtil.TrySha256HexFile(file);
+                    }
+                    catch (Exception ex) when (SyncLockedFile.IsLocked(ex))
+                    {
+                        SyncLockedFile.LogDeferred("SnapshotFs", rel, file, ex);
+                        continue;
+                    }
                     if (hashed == null)
                     {
                         SyncMissingLocalPath.Log("SnapshotFs", rel, file);
@@ -2743,7 +2782,14 @@ public sealed partial class SyncEngine
         var hash = contentHash ?? "";
         if (hash.Length == 0)
         {
-            hash = ContentHashUtil.TrySha256HexFile(full) ?? "";
+            try
+            {
+                hash = ContentHashUtil.TrySha256HexFile(full) ?? "";
+            }
+            catch (Exception ex) when (TrySoftFailMappedByteIo("BindLocalFileMeta", relativePath, full, ex))
+            {
+                hash = "";
+            }
             if (hash.Length == 0)
                 SyncMissingLocalPath.Log("BindLocalFileMeta", relativePath, full);
         }

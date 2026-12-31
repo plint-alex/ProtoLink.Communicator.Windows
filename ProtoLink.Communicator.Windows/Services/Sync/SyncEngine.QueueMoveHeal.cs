@@ -344,7 +344,14 @@ public sealed partial class SyncEngine
             if (!kid.IsFolder && localFile)
             {
                 size = new FileInfo(childFull).Length;
-                hash = ContentHashUtil.TrySha256HexFile(childFull) ?? "";
+                try
+                {
+                    hash = ContentHashUtil.TrySha256HexFile(childFull) ?? "";
+                }
+                catch (Exception ex) when (SyncLockedFile.IsLocked(ex))
+                {
+                    hash = "";
+                }
             }
 
             _store.Upsert(new SyncItemMeta

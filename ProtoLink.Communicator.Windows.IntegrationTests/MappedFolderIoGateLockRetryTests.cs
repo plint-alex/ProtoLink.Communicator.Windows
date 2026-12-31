@@ -112,6 +112,70 @@ public class MappedFolderIoGateLockRetryTests
     }
 
     [Fact]
+    public void TrySha256HexFile_ExclusiveLock_StillLocked_SleepsFourAttempts()
+    {
+        var root = NewRoot("hash-bound");
+        var path = Path.Combine(root, "locked.bin");
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+        try
+        {
+            using var hold = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var sw = Stopwatch.StartNew();
+            Assert.ThrowsAny<Exception>(() => ContentHashUtil.TrySha256HexFile(path));
+            sw.Stop();
+            Assert.True(
+                sw.ElapsedMilliseconds >= 1600,
+                "exclusive upload hash must use sleeps 250+500+1000 ms (4 I/O attempts), not throw on the first lock");
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task TrySha256HexFile_ExclusiveLock_ReleasedWithinBound_Hashes()
+    {
+        var root = NewRoot("hash-release");
+        var path = Path.Combine(root, "locked.bin");
+        var bytes = new byte[] { 4, 5, 6 };
+        File.WriteAllBytes(path, bytes);
+        try
+        {
+            var hold = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var release = Task.Run(async () =>
+            {
+                await Task.Delay(320);
+                hold.Dispose();
+            });
+
+            var sw = Stopwatch.StartNew();
+            var hash = ContentHashUtil.TrySha256HexFile(path);
+            sw.Stop();
+            await release;
+            Assert.True(sw.ElapsedMilliseconds >= 200, "locked hash must sleep before retry");
+            Assert.Equal(ContentHashUtil.Sha256Hex(bytes), hash);
+        }
+        finally
+        {
+            TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void TrySha256HexFile_MissingPath_DoesNotSleepAsLock()
+    {
+        var missing = Path.Combine(
+            Path.GetTempPath(),
+            "pl-slk1-hash-miss-" + Guid.NewGuid().ToString("N"),
+            "gone.bin");
+        var sw = Stopwatch.StartNew();
+        Assert.Null(ContentHashUtil.TrySha256HexFile(missing));
+        sw.Stop();
+        Assert.True(sw.ElapsedMilliseconds < 200, "missing path hash must not sleep-retry as a lock");
+    }
+
+    [Fact]
     public void FormatStatus_LockedWait_KeepsSps1LineAndNamesFile()
     {
         var live = new MappedSyncLiveStatus(

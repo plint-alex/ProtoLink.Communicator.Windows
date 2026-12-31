@@ -143,6 +143,14 @@ public static class MappedFolderIoGate
         new(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
     /// <summary>
+    /// SLK1: mapped hash/read uses the same 4-attempt lock bound as upload/download.
+    /// Exclusive FileShare.None throws sharing on the first OpenSharedRead.
+    /// </summary>
+    public static FileStream OpenSharedReadWithLockRetry(string fullPath) =>
+        RetryLockedAsync(fullPath, CancellationToken.None, () =>
+            Task.FromResult(OpenSharedRead(fullPath))).GetAwaiter().GetResult();
+
+    /// <summary>
     /// Retry sharing-lock IO outside the mapped mutex so Notes save is not blocked during the sleep.
     /// Missing-path and non-lock failures throw immediately.
     /// </summary>
