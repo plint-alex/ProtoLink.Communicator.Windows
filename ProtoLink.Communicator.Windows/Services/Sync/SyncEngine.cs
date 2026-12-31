@@ -623,9 +623,9 @@ public sealed partial class SyncEngine
                 continue;
 
             var path = SyncPathUtil.Normalize(meta.RelativePath);
-            if (ShouldSkipSettledItem(path))
+            if (ShouldSkipSettledItem(mapping.Id, path))
                 continue;
-            MarkItemEntered(path);
+            MarkItemEntered(mapping.Id, path);
             var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
             try
             {
@@ -1987,7 +1987,7 @@ public sealed partial class SyncEngine
         HashSet<string>? seenPaths = null,
         Action<IReadOnlyList<RemoteLocated>>? onFolderListed = null)
     {
-        if (_activityMapping != null)
+        if (_activityMapping != null && _activityMapping.Id == mappingId)
         {
             _activityStep = MappedSyncPipelineStep.CloudMeta;
             EmitWalkFolder(relativeParent);
@@ -2023,8 +2023,9 @@ public sealed partial class SyncEngine
         IReadOnlyDictionary<Guid, SyncItemMeta> metaByRemoteId,
         Action<IReadOnlyList<RemoteLocated>>? onFolderListed = null)
     {
-        EmitWalkFolder(relativeParent);
-        if (ShouldSkipSettledWalkFolder(relativeParent))
+        if (_activityMapping != null && _activityMapping.Id == mappingId)
+            EmitWalkFolder(relativeParent);
+        if (ShouldSkipSettledWalkFolder(mappingId, relativeParent))
         {
             var settledKids = new List<(Guid Id, string Rel, bool Settled)>();
             lock (gate)
@@ -2040,7 +2041,7 @@ public sealed partial class SyncEngine
             return;
         }
 
-        MarkWalkFolderEntered(relativeParent);
+        MarkWalkFolderEntered(mappingId, relativeParent);
         // Cold bootstrap (empty meta): IncludeValues listing per folder.
         // Warm reconcile: structure-only first; if every CloudFile/Folder child is already in meta,
         // reuse RelativePath names (MyNotesFolder ~3.5k folders stay cheap). Any unknown child →
@@ -2160,7 +2161,7 @@ public sealed partial class SyncEngine
                 .ConfigureAwait(false);
         }
 
-        MarkWalkFolderSettled(relativeParent);
+        MarkWalkFolderSettled(mappingId, relativeParent);
         if (subfolders.Count == 0) return;
         await Task.WhenAll(subfolders.Select(sf => WalkRemoteParallelAsync(
             sf.Id, mappingId, sf.Rel, outList, ct, visitedIds, seenPaths, gate, throttle, metaByRemoteId,

@@ -66,27 +66,33 @@ public sealed partial class SyncEngine
         PersistActiveCursor();
     }
 
-    private void MarkWalkFolderEntered(string relativeParent)
+    private bool ActiveCursorOwns(string mappingId) =>
+        _activeCursor != null
+        && string.Equals(_activeCursor.MappingId, mappingId, StringComparison.Ordinal);
+
+    private void MarkWalkFolderEntered(string mappingId, string relativeParent)
     {
-        if (_activeCursor == null)
+        if (!ActiveCursorOwns(mappingId))
             return;
-        _activeCursor.Step = MappedSyncPipelineStep.CloudMeta;
+        _activeCursor!.Step = MappedSyncPipelineStep.CloudMeta;
         _activeCursor.RelativePath = SyncPathUtil.Normalize(relativeParent);
         PersistActiveCursor();
     }
 
-    private void MarkWalkFolderSettled(string relativeParent)
+    private void MarkWalkFolderSettled(string mappingId, string relativeParent)
     {
-        if (_activeCursor == null)
+        if (!ActiveCursorOwns(mappingId))
             return;
         var path = SyncPathUtil.Normalize(relativeParent);
-        if (!_activeCursor.SettledFolders.Contains(path, StringComparer.Ordinal))
+        if (!_activeCursor!.SettledFolders.Contains(path, StringComparer.Ordinal))
             _activeCursor.SettledFolders.Add(path);
         PersistActiveCursor();
     }
 
-    private bool ShouldSkipSettledWalkFolder(string relativeParent)
+    private bool ShouldSkipSettledWalkFolder(string mappingId, string relativeParent)
     {
+        if (!ActiveCursorOwns(mappingId))
+            return false;
         if (_activeCursor is not { Complete: false })
             return false;
         if (_activeCursor.Step < MappedSyncPipelineStep.CloudMeta)
@@ -137,7 +143,8 @@ public sealed partial class SyncEngine
             outList.Add(located);
             if (meta.IsFolder)
             {
-                var settled = _activeCursor?.SettledFolders.Contains(rel, StringComparer.Ordinal) == true
+                var settled = ActiveCursorOwns(mappingId)
+                              && _activeCursor?.SettledFolders.Contains(rel, StringComparer.Ordinal) == true
                               && !string.Equals(
                                   rel,
                                   SyncPathUtil.Normalize(_activeCursor.RelativePath),
@@ -204,8 +211,10 @@ public sealed partial class SyncEngine
         }
     }
 
-    private bool ShouldSkipSettledItem(string relativePath)
+    private bool ShouldSkipSettledItem(string mappingId, string relativePath)
     {
+        if (!ActiveCursorOwns(mappingId))
+            return false;
         if (_activeCursor is not { Complete: false })
             return false;
         if (_activeCursor.Step != MappedSyncPipelineStep.FileBytes)
@@ -214,21 +223,21 @@ public sealed partial class SyncEngine
         return _activeCursor.SettledItems.Contains(path, StringComparer.Ordinal);
     }
 
-    private void MarkItemEntered(string relativePath)
+    private void MarkItemEntered(string mappingId, string relativePath)
     {
-        if (_activeCursor == null)
+        if (!ActiveCursorOwns(mappingId))
             return;
-        _activeCursor.Step = MappedSyncPipelineStep.FileBytes;
+        _activeCursor!.Step = MappedSyncPipelineStep.FileBytes;
         _activeCursor.Item = SyncPathUtil.Normalize(relativePath);
         PersistActiveCursor();
     }
 
-    private void MarkItemSettled(string relativePath)
+    private void MarkItemSettled(string mappingId, string relativePath)
     {
-        if (_activeCursor == null)
+        if (!ActiveCursorOwns(mappingId))
             return;
         var path = SyncPathUtil.Normalize(relativePath);
-        if (!_activeCursor.SettledItems.Contains(path, StringComparer.Ordinal))
+        if (!_activeCursor!.SettledItems.Contains(path, StringComparer.Ordinal))
             _activeCursor.SettledItems.Add(path);
         PersistActiveCursor();
     }
