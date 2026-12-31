@@ -282,6 +282,14 @@ public class MappedSyncAutopushStarveTests
         public override bool AnyMappingNeedsRemoteBootstrap(IEnumerable<CloudSyncMapping> mappings) =>
             ReportNeedsRemoteBootstrap;
 
+        public override void PrimeColdStartLocalStatus(
+            IEnumerable<CloudSyncMapping> mappings,
+            Action<string> reportStatus)
+        {
+            _ = mappings;
+            _ = reportStatus;
+        }
+
         public override async Task<int> PushLocalChangesAllAsync(
             IEnumerable<CloudSyncMapping> mappings,
             Action<string> reportStatus,

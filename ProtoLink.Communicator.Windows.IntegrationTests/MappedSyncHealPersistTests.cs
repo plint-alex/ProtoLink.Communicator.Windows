@@ -220,6 +220,9 @@ public class MappedSyncHealPersistTests
         public int SynchronizeAllCount { get; private set; }
         public bool AllowPushToCompleteImmediately { get; set; }
 
+        public override bool AnyMappingNeedsRemoteBootstrap(IEnumerable<CloudSyncMapping> mappings) =>
+            false;
+
         public override async Task<int> PushLocalChangesAllAsync(
             IEnumerable<CloudSyncMapping> mappings,
             Action<string> reportStatus,
@@ -243,6 +246,14 @@ public class MappedSyncHealPersistTests
             }
 
             return 0;
+        }
+
+        public override void PrimeColdStartLocalStatus(
+            IEnumerable<CloudSyncMapping> mappings,
+            Action<string> reportStatus)
+        {
+            _ = mappings;
+            _ = reportStatus;
         }
 
         public override Task<bool> SynchronizeAllAsync(

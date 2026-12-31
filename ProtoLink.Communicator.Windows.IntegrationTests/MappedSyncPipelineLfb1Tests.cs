@@ -546,6 +546,23 @@ public class MappedSyncPipelineLfb1Tests
         var sync = File.ReadAllText(syncPath!);
         Assert.DoesNotContain("PruneHiddenMappedCloudFilesAsync", sync);
         Assert.Contains("ReconcileAllAsync(list, cancellationToken)", sync);
+        Assert.Contains("PrimeColdStartLocalStatus", sync);
+        Assert.Contains("EmitColdStartLocalStatus", engine);
+        var coordinatorPath = Path.Combine(
+            Path.GetDirectoryName(syncPath!)!,
+            "CloudMappedSyncCoordinator.cs");
+        var coordinator = File.ReadAllText(coordinatorPath);
+        var fullSyncAt = coordinator.IndexOf("RequestFullSyncCoreAsync", StringComparison.Ordinal);
+        Assert.True(fullSyncAt >= 0, "RequestFullSyncCoreAsync must exist");
+        var primeAt = coordinator.IndexOf("PrimeColdStartLocalStatus", fullSyncAt, StringComparison.Ordinal);
+        var healAt = coordinator.IndexOf("HealSameNamedMappingsAsync(CancellationToken.None)", fullSyncAt, StringComparison.Ordinal);
+        Assert.True(primeAt >= 0 && healAt > primeAt, "cold start must prime first-root local status before same-named heal");
+        var healRunnerPath = Path.Combine(
+            Path.GetDirectoryName(Path.GetDirectoryName(syncPath!)!)!,
+            "Sync",
+            "SameNamedCloudFolderHealRunner.cs");
+        var healRunner = File.ReadAllText(healRunnerPath);
+        Assert.Contains("cancellationToken: cancellationToken", healRunner);
     }
 
     private static DateTime? ReadLastSyncUtc(Fixture fx, string? mappingId = null)

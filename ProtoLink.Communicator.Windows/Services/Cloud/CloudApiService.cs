@@ -70,20 +70,24 @@ public class CloudApiService
         Guid[]? parentIds,
         bool includeValues = true,
         int maxPages = int.MaxValue,
-        int? pageSize = null)
+        int? pageSize = null,
+        CancellationToken cancellationToken = default)
     {
         return await GetEntitiesPagedAsync(new GetEntitiesContract
         {
             ParentIds = parentIds,
             IncludeValues = includeValues
-        }, maxPages, pageSize);
+        }, maxPages, pageSize, cancellationToken);
     }
 
     /// <summary>
     /// My CloudRoots after Code=name: AND(root kind, folder kind, owning user).
     /// Legacy Code=CloudRoot under-user rows are merged by callers.
     /// </summary>
-    public async Task<List<GetEntitiesResult>> GetMyCloudRootsAsync(Guid userId, bool includeValues = false)
+    public async Task<List<GetEntitiesResult>> GetMyCloudRootsAsync(
+        Guid userId,
+        bool includeValues = false,
+        CancellationToken cancellationToken = default)
     {
         if (userId == Guid.Empty) return new List<GetEntitiesResult>();
         return await GetEntitiesPagedAsync(new GetEntitiesContract
@@ -96,7 +100,7 @@ public class CloudApiService
             },
             ParentIdsMatchAny = false,
             IncludeValues = includeValues
-        });
+        }, cancellationToken: cancellationToken);
     }
 
     /// <summary>S6 Shared with me: caller's direct share roots (AT-S17).</summary>
@@ -121,19 +125,23 @@ public class CloudApiService
     }
 
     /// <summary>Immediate parents of <paramref name="entityId"/> (API <c>IdsToFindParents</c>).</summary>
-    public async Task<List<GetEntitiesResult>> GetParentEntitiesAsync(Guid entityId, bool includeValues = true)
+    public async Task<List<GetEntitiesResult>> GetParentEntitiesAsync(
+        Guid entityId,
+        bool includeValues = true,
+        CancellationToken cancellationToken = default)
     {
         return await GetEntitiesPagedAsync(new GetEntitiesContract
         {
             IdsToFindParents = new[] { entityId },
             IncludeValues = includeValues
-        });
+        }, cancellationToken: cancellationToken);
     }
 
     private async Task<List<GetEntitiesResult>> GetEntitiesPagedAsync(
         GetEntitiesContract template,
         int maxPages = int.MaxValue,
-        int? pageSize = null)
+        int? pageSize = null,
+        CancellationToken cancellationToken = default)
     {
         var take = pageSize is > 0 and <= GetEntitiesPageSize ? pageSize.Value : GetEntitiesPageSize;
         var all = new List<GetEntitiesResult>();
@@ -142,6 +150,7 @@ public class CloudApiService
         var limit = maxPages < 1 ? 1 : maxPages;
         while (pages < limit)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var response = await _http.PostAsJsonAsync("api/Entities/GetEntities", new GetEntitiesContract
             {
                 Ids = template.Ids,
@@ -154,9 +163,9 @@ public class CloudApiService
                 ConversationGroupId = template.ConversationGroupId,
                 Skip = skip,
                 Take = take
-            });
+            }, cancellationToken);
             await EnsureSuccessAsync(response);
-            var list = await response.Content.ReadFromJsonAsync<List<GetEntitiesResult>>()
+            var list = await response.Content.ReadFromJsonAsync<List<GetEntitiesResult>>(cancellationToken)
                        ?? new List<GetEntitiesResult>();
             all.AddRange(list);
             pages++;
@@ -690,15 +699,20 @@ public class CloudApiService
     }
 
     /// <summary>GetEntity card for paste-ID resolve (share-sheet-ux §4). Null when not found.</summary>
-    public async Task<GetEntityCardResult?> GetEntityCardAsync(Guid id, bool fromCache = true)
+    public async Task<GetEntityCardResult?> GetEntityCardAsync(
+        Guid id,
+        bool fromCache = true,
+        CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync($"api/Entities/GetEntity/{id:D}?fromCache={fromCache.ToString().ToLowerInvariant()}");
+        var response = await _http.GetAsync(
+            $"api/Entities/GetEntity/{id:D}?fromCache={fromCache.ToString().ToLowerInvariant()}",
+            cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         if (response.StatusCode == HttpStatusCode.Forbidden)
             return null;
         await EnsureSuccessAsync(response);
-        return await response.Content.ReadFromJsonAsync<GetEntityCardResult>();
+        return await response.Content.ReadFromJsonAsync<GetEntityCardResult>(cancellationToken);
     }
 
     /// <summary>

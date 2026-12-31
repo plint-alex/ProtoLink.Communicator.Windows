@@ -54,6 +54,29 @@ public class CloudFolderSynchronizer
         _engine.OnRootPipelineStepAsync = (_, _) => Task.CompletedTask;
     }
 
+    /// <summary>
+    /// LFB1: paint <c>Syncing {root} · local</c> (sidecar + Sync log) before same-named heal HTTP.
+    /// </summary>
+    public virtual void PrimeColdStartLocalStatus(
+        IEnumerable<CloudSyncMapping> mappings,
+        Action<string> reportStatus)
+    {
+        var first = mappings
+            .Where(m => !string.IsNullOrWhiteSpace(m.LocalPath) && Directory.Exists(m.LocalPath))
+            .Select(m => new SyncMappingInfo
+            {
+                Id = m.CloudFolderId.ToString("N"),
+                CloudFolderId = m.CloudFolderId,
+                LocalRootPath = Path.GetFullPath(m.LocalPath),
+                CloudFolderName = m.CloudFolderName ?? ""
+            })
+            .FirstOrDefault();
+        if (first == null)
+            return;
+        ApplyPipelineHooks(reportStatus);
+        _engine.EmitColdStartLocalStatus(first);
+    }
+
     public virtual async Task<bool> SynchronizeAsync(
         Guid cloudFolderId,
         string localPath,
@@ -71,7 +94,6 @@ public class CloudFolderSynchronizer
 
         try
         {
-            reportStatus("Syncing…");
             var mapping = new SyncMappingInfo
             {
                 Id = cloudFolderId.ToString("N"),
@@ -80,6 +102,7 @@ public class CloudFolderSynchronizer
                 CloudFolderName = Path.GetFileName(Path.GetFullPath(localPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             };
             ApplyPipelineHooks(reportStatus);
+            _engine.EmitColdStartLocalStatus(mapping);
             // LFB1: per-root pipeline first. All-maps hide-prune before ReconcileAll
             // left installed 1.2.96 on generic Syncing… with an empty Sync log.
             await _engine.ReconcileAllAsync(new[] { mapping }, cancellationToken);
@@ -115,7 +138,6 @@ public class CloudFolderSynchronizer
     {
         try
         {
-            reportStatus("Syncing…");
             var list = mappings
                 .Where(m => !string.IsNullOrWhiteSpace(m.LocalPath) && Directory.Exists(m.LocalPath))
                 .Select(m => new SyncMappingInfo
@@ -127,6 +149,10 @@ public class CloudFolderSynchronizer
                 })
                 .ToList();
             ApplyPipelineHooks(reportStatus);
+            if (list.Count > 0)
+                _engine.EmitColdStartLocalStatus(list[0]);
+            else
+                reportStatus("Syncing…");
             // LFB1: one root at a time. Do not by-id prune every mapped root
             // (Protolink.ru ~20k) before the first local/cloud-meta/file-bytes status.
             await _engine.ReconcileAllAsync(list, cancellationToken);

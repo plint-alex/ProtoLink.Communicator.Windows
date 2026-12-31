@@ -266,6 +266,17 @@ public sealed partial class SyncEngine
         }
     }
 
+    /// <summary>
+    /// LFB1 cold start: emit first-root local status/sidecar/log before same-named heal HTTP.
+    /// Installed 1.2.107/1.2.109 stayed generic Syncing… while heal GetEntities ignored the 12s bound.
+    /// </summary>
+    internal void EmitColdStartLocalStatus(SyncMappingInfo mapping)
+    {
+        _activityMapping = mapping;
+        _activityStep = MappedSyncPipelineStep.LocalStore;
+        EmitLive(mapping, MappedSyncPipelineStep.LocalStore, fileName: null, MappedSyncByteDirection.None, relativePath: "");
+    }
+
     private async Task NotifyRootPipelineStepAsync(SyncMappingInfo mapping, MappedSyncPipelineStep step)
     {
         _activityMapping = mapping;

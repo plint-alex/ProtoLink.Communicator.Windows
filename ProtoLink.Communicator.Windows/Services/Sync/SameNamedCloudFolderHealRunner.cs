@@ -38,13 +38,19 @@ public class SameNamedCloudFolderHealRunner
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var parents = await _api.GetParentEntitiesAsync(m.CloudFolderId, includeValues: false)
+                var parents = await _api.GetParentEntitiesAsync(
+                        m.CloudFolderId, includeValues: false, cancellationToken)
                     .ConfigureAwait(false);
                 Guid? mainParentId = null;
                 try
                 {
-                    var card = await _api.GetEntityCardAsync(m.CloudFolderId).ConfigureAwait(false);
+                    var card = await _api.GetEntityCardAsync(m.CloudFolderId, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
                     mainParentId = card?.MainParentId;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch
                 {
@@ -60,9 +66,14 @@ public class SameNamedCloudFolderHealRunner
                 {
                     try
                     {
-                        var parentParents = await _api.GetParentEntitiesAsync(parent.Id, includeValues: false)
+                        var parentParents = await _api.GetParentEntitiesAsync(
+                                parent.Id, includeValues: false, cancellationToken)
                             .ConfigureAwait(false);
                         parentIsTree = parentParents.Any(p => p.Id == CloudEntityCodes.RootKindEntityId);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
                     }
                     catch
                     {
@@ -78,6 +89,10 @@ public class SameNamedCloudFolderHealRunner
                     ancestorRootByMapped[m.CloudFolderId] = root.Id;
                 else if (CloudEntityClassify.IsCloudRootCode(parent.Code) || parentIsTree)
                     ancestorRootByMapped[m.CloudFolderId] = parent.Id;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {
@@ -152,6 +167,10 @@ public class SameNamedCloudFolderHealRunner
         {
             roots = await LoadUserCloudRootsRawAsync(userId, cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch
         {
             roots = Array.Empty<SameNamedCloudFolderHeal.Sibling>();
@@ -174,6 +193,10 @@ public class SameNamedCloudFolderHealRunner
                 fromRoots.AddRange(
                     await LoadChildFolderSiblingsRawAsync(rootId, cancellationToken).ConfigureAwait(false));
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch
             {
                 // soft-fail root
@@ -193,7 +216,8 @@ public class SameNamedCloudFolderHealRunner
             return Array.Empty<SameNamedCloudFolderHeal.Sibling>();
 
         cancellationToken.ThrowIfCancellationRequested();
-        var children = await _api.GetEntitiesAsync(new[] { parentId }, includeValues: true)
+        var children = await _api.GetEntitiesAsync(
+                new[] { parentId }, includeValues: true, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         var outList = new List<SameNamedCloudFolderHeal.Sibling>();
         foreach (var e in children)
@@ -213,17 +237,23 @@ public class SameNamedCloudFolderHealRunner
         if (userId == Guid.Empty) return Array.Empty<SameNamedCloudFolderHeal.Sibling>();
         cancellationToken.ThrowIfCancellationRequested();
         var byId = new Dictionary<Guid, SameNamedCloudFolderHeal.Sibling>();
-        var children = await _api.GetEntitiesAsync(new[] { userId }, includeValues: true)
+        var children = await _api.GetEntitiesAsync(
+                new[] { userId }, includeValues: true, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         foreach (var e in children.Where(e => CloudEntityClassify.IsCloudRootCode(e.Code)))
             byId[e.Id] = ToSibling(e);
         try
         {
-            foreach (var e in await _api.GetMyCloudRootsAsync(userId, includeValues: true).ConfigureAwait(false))
+            foreach (var e in await _api.GetMyCloudRootsAsync(userId, includeValues: true, cancellationToken)
+                         .ConfigureAwait(false))
             {
                 if (e.Id == Guid.Empty || byId.ContainsKey(e.Id)) continue;
                 byId[e.Id] = ToSibling(e);
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -264,10 +294,15 @@ public class SameNamedCloudFolderHealRunner
             var files = 0;
             try
             {
-                var kids = await _api.GetEntitiesAsync(new[] { s.Id }, includeValues: false)
+                var kids = await _api.GetEntitiesAsync(
+                        new[] { s.Id }, includeValues: false, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
                 folders = CloudInteractiveListing.FolderChildCount(kids);
                 files = CloudInteractiveListing.FileChildCount(kids);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {

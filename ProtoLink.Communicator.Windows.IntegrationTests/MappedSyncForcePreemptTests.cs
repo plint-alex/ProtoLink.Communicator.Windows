@@ -466,6 +466,14 @@ public class MappedSyncForcePreemptTests
         public override bool AnyMappingNeedsRemoteBootstrap(IEnumerable<CloudSyncMapping> mappings) =>
             false;
 
+        public override void PrimeColdStartLocalStatus(
+            IEnumerable<CloudSyncMapping> mappings,
+            Action<string> reportStatus)
+        {
+            _ = mappings;
+            _ = reportStatus;
+        }
+
         public override async Task<bool> SynchronizeAllAsync(
             IEnumerable<CloudSyncMapping> mappings,
             Action<string> reportStatus,

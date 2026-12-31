@@ -57,6 +57,12 @@ public sealed class CloudMappedSyncCoordinator
     /// <summary>Bound wait for Force to win the exclusive lane after preempt (Android acquireForForce).</summary>
     internal static readonly TimeSpan ForceAcquireTimeout = TimeSpan.FromSeconds(120);
 
+    /// <summary>LFB1: same-named heal must not hold cold-start mapped Sync past this bound.</summary>
+    internal static readonly TimeSpan SameNamedHealTimeout = TimeSpan.FromSeconds(12);
+
+    /// <summary>Test hook: shorten heal bound without changing the live 12s default.</summary>
+    internal TimeSpan SameNamedHealTimeoutForTests { get; set; } = SameNamedHealTimeout;
+
     public CloudMappedSyncCoordinator(
         CloudFolderSynchronizer folderSynchronizer,
         CloudApiService api,
@@ -341,7 +347,19 @@ public sealed class CloudMappedSyncCoordinator
     private async Task RequestFullSyncCoreAsync()
     {
         if (EnsureAuthenticatedForSync())
+        {
+            // LFB1: first-root local status before same-named heal HTTP. Installed 1.2.107
+            // cold start stayed generic Syncing… with an empty Sync log while heal GetEntities
+            // ignored the 12s CancelAfter and ran for minutes.
+            if (Volatile.Read(ref _forcePreferred) == 0 && Volatile.Read(ref _syncActive) == 0)
+            {
+                _folderSynchronizer.PrimeColdStartLocalStatus(
+                    _syncMappings.ToList(),
+                    msg => { _ = MarshalFireAndForget(() => _setStatus(msg)); });
+            }
+
             await HealSameNamedMappingsAsync(CancellationToken.None).ConfigureAwait(false);
+        }
 
         if (Volatile.Read(ref _forcePreferred) != 0)
         {
@@ -789,7 +807,7 @@ public sealed class CloudMappedSyncCoordinator
             var snapshot = _syncMappings.ToList();
             using var healCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             // Installed 1.2.99 cold start stayed generic Syncing… ~90s before the first root.
-            healCts.CancelAfter(TimeSpan.FromSeconds(12));
+            healCts.CancelAfter(SameNamedHealTimeoutForTests);
             var result = await _healRunner.TryHealAsync(snapshot, userId, healCts.Token).ConfigureAwait(false);
             if (result is null) return;
             var healed = result.Value.Healed.ToList();
