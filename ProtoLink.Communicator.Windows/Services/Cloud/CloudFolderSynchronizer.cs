@@ -26,6 +26,12 @@ public class CloudFolderSynchronizer
     /// <summary>LFB1 AT-LFB1-8: recent pipeline/file lines for the Sync log popup.</summary>
     public MappedSyncLog SyncLog { get; }
 
+    /// <summary>SRC1: mapping id of the mapped root currently walking, if any.</summary>
+    public virtual string? CurrentMappingId => _engine.CurrentMappingId;
+
+    /// <summary>SRC1: persist unfinished mapped-root cursor on shutdown / Cancel.</summary>
+    public virtual void FlushResumeCursor() => _engine.FlushResumeCursor();
+
     public CloudFolderSynchronizer(
         CloudApiService api,
         JsonSyncMetadataStore? store = null,

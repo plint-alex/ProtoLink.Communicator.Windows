@@ -1,0 +1,242 @@
+using System.IO;
+
+namespace ProtoLink.Communicator.Windows.Services.Sync;
+
+public sealed partial class SyncEngine
+{
+    private readonly MappedSyncResumeCursorStore _resumeStore;
+    private MappedSyncResumeCursor? _activeCursor;
+
+    internal string? CurrentMappingId => _activityMapping?.Id;
+
+    /// <summary>SRC1: flush the in-flight mapped-root cursor (shutdown / Cancel / Force).</summary>
+    internal void FlushResumeCursor()
+    {
+        if (_activeCursor == null || _activeCursor.Complete)
+        {
+            _resumeStore.Flush();
+            return;
+        }
+
+        PersistActiveCursor();
+    }
+
+    private void BeginRootCursor(SyncMappingInfo mapping)
+    {
+        var existing = _resumeStore.TryGetUnsettled(mapping.Id);
+        if (existing != null)
+        {
+            _activeCursor = existing;
+            return;
+        }
+
+        _activeCursor = new MappedSyncResumeCursor
+        {
+            MappingId = mapping.Id,
+            Step = MappedSyncPipelineStep.LocalStore,
+            RelativePath = "",
+            Item = "",
+            Complete = false
+        };
+        PersistActiveCursor();
+    }
+
+    private bool ResumeSkipsLocalInventory() =>
+        _activeCursor is { Complete: false } && _activeCursor.Step > MappedSyncPipelineStep.LocalStore;
+
+    private bool ResumeSkipsCloudWalk() =>
+        _activeCursor is { Complete: false } && _activeCursor.Step > MappedSyncPipelineStep.CloudMeta;
+
+    private void PersistActiveCursor()
+    {
+        if (_activeCursor == null)
+            return;
+        _resumeStore.Save(_activeCursor);
+    }
+
+    private void SetCursorStep(MappedSyncPipelineStep step, string? relativePath = null, string? item = null)
+    {
+        if (_activeCursor == null)
+            return;
+        _activeCursor.Step = step;
+        if (relativePath != null)
+            _activeCursor.RelativePath = SyncPathUtil.Normalize(relativePath);
+        if (item != null)
+            _activeCursor.Item = SyncPathUtil.Normalize(item);
+        PersistActiveCursor();
+    }
+
+    private void MarkWalkFolderEntered(string relativeParent)
+    {
+        if (_activeCursor == null)
+            return;
+        _activeCursor.Step = MappedSyncPipelineStep.CloudMeta;
+        _activeCursor.RelativePath = SyncPathUtil.Normalize(relativeParent);
+        PersistActiveCursor();
+    }
+
+    private void MarkWalkFolderSettled(string relativeParent)
+    {
+        if (_activeCursor == null)
+            return;
+        var path = SyncPathUtil.Normalize(relativeParent);
+        if (!_activeCursor.SettledFolders.Contains(path, StringComparer.Ordinal))
+            _activeCursor.SettledFolders.Add(path);
+        PersistActiveCursor();
+    }
+
+    private bool ShouldSkipSettledWalkFolder(string relativeParent)
+    {
+        if (_activeCursor is not { Complete: false })
+            return false;
+        if (_activeCursor.Step < MappedSyncPipelineStep.CloudMeta)
+            return false;
+        var path = SyncPathUtil.Normalize(relativeParent);
+        if (!_activeCursor.SettledFolders.Contains(path, StringComparer.Ordinal))
+            return false;
+        // Interrupted folder may re-list; settled siblings stay skipped.
+        var interrupted = SyncPathUtil.Normalize(_activeCursor.RelativePath);
+        return !string.Equals(path, interrupted, StringComparison.Ordinal);
+    }
+
+    private void HydrateSettledWalkFolder(
+        Guid folderId,
+        string mappingId,
+        string relativeParent,
+        List<RemoteLocated> outList,
+        HashSet<Guid> visitedIds,
+        HashSet<string> seenPaths,
+        List<(Guid Id, string Rel, bool Settled)> children)
+    {
+        var parent = SyncPathUtil.Normalize(relativeParent);
+        foreach (var meta in _store.GetAll(mappingId))
+        {
+            if (meta.RemoteId == Guid.Empty)
+                continue;
+            var rel = SyncPathUtil.Normalize(meta.RelativePath);
+            if (!string.Equals(SyncPathUtil.ParentOf(rel), parent, StringComparison.Ordinal)
+                && !(string.IsNullOrEmpty(parent) && string.IsNullOrEmpty(SyncPathUtil.ParentOf(rel))))
+                continue;
+            if (!seenPaths.Add(rel))
+                continue;
+            visitedIds.Add(meta.RemoteId);
+            var located = new RemoteLocated
+            {
+                Entry = new RemoteEntryInfo
+                {
+                    Id = meta.RemoteId,
+                    ParentId = folderId,
+                    Name = SyncPathUtil.NameOf(rel),
+                    IsFolder = meta.IsFolder,
+                    SizeBytes = meta.SizeBytes,
+                    UpdateTime = meta.RemoteUpdateTime
+                },
+                MappingId = mappingId,
+                RelativePath = rel
+            };
+            outList.Add(located);
+            if (meta.IsFolder)
+            {
+                var settled = _activeCursor?.SettledFolders.Contains(rel, StringComparer.Ordinal) == true
+                              && !string.Equals(
+                                  rel,
+                                  SyncPathUtil.Normalize(_activeCursor.RelativePath),
+                                  StringComparison.Ordinal);
+                children.Add((meta.RemoteId, rel, settled));
+            }
+        }
+    }
+
+    private void PersistWalkListing(string mappingId, RemoteLocated located)
+    {
+        var rel = SyncPathUtil.Normalize(located.RelativePath);
+        var existing = _store.GetAll(mappingId)
+            .FirstOrDefault(m =>
+                SyncPathUtil.Normalize(m.RelativePath) == rel
+                || m.RemoteId == located.Entry.Id);
+        if (existing != null)
+        {
+            if (existing.RemoteId == Guid.Empty)
+            {
+                existing.RemoteId = located.Entry.Id;
+                existing.ParentRemoteId = located.Entry.ParentId;
+                existing.IsFolder = located.Entry.IsFolder;
+                _store.Upsert(existing);
+            }
+
+            return;
+        }
+
+        _store.Upsert(new SyncItemMeta
+        {
+            MappingId = mappingId,
+            RemoteId = located.Entry.Id,
+            ParentRemoteId = located.Entry.ParentId,
+            RelativePath = rel,
+            IsFolder = located.Entry.IsFolder,
+            SizeBytes = located.Entry.SizeBytes ?? 0,
+            ContentHash = "",
+            RemoteUpdateTime = located.Entry.UpdateTime
+        });
+    }
+
+    private void ReconstructRemoteFromStore(SyncMappingInfo mapping, List<RemoteLocated> outList)
+    {
+        foreach (var meta in _store.GetAll(mapping.Id))
+        {
+            if (meta.RemoteId == Guid.Empty)
+                continue;
+            var rel = SyncPathUtil.Normalize(meta.RelativePath);
+            outList.Add(new RemoteLocated
+            {
+                Entry = new RemoteEntryInfo
+                {
+                    Id = meta.RemoteId,
+                    ParentId = meta.ParentRemoteId,
+                    Name = SyncPathUtil.NameOf(rel),
+                    IsFolder = meta.IsFolder,
+                    SizeBytes = meta.SizeBytes,
+                    UpdateTime = meta.RemoteUpdateTime
+                },
+                MappingId = mapping.Id,
+                RelativePath = rel
+            });
+        }
+    }
+
+    private bool ShouldSkipSettledItem(string relativePath)
+    {
+        if (_activeCursor is not { Complete: false })
+            return false;
+        if (_activeCursor.Step != MappedSyncPipelineStep.FileBytes)
+            return false;
+        var path = SyncPathUtil.Normalize(relativePath);
+        return _activeCursor.SettledItems.Contains(path, StringComparer.Ordinal);
+    }
+
+    private void MarkItemEntered(string relativePath)
+    {
+        if (_activeCursor == null)
+            return;
+        _activeCursor.Step = MappedSyncPipelineStep.FileBytes;
+        _activeCursor.Item = SyncPathUtil.Normalize(relativePath);
+        PersistActiveCursor();
+    }
+
+    private void MarkItemSettled(string relativePath)
+    {
+        if (_activeCursor == null)
+            return;
+        var path = SyncPathUtil.Normalize(relativePath);
+        if (!_activeCursor.SettledItems.Contains(path, StringComparer.Ordinal))
+            _activeCursor.SettledItems.Add(path);
+        PersistActiveCursor();
+    }
+
+    private void CompleteRootCursor(string mappingId)
+    {
+        _resumeStore.Clear(mappingId);
+        if (_activeCursor != null && _activeCursor.MappingId == mappingId)
+            _activeCursor = null;
+    }
+}

@@ -185,6 +185,7 @@ public sealed class CloudMappedSyncCoordinator
         try { _intervalCts?.Cancel(); } catch { /* ignore */ }
         _intervalCts?.Dispose();
         _intervalCts = null;
+        try { _folderSynchronizer.FlushResumeCursor(); } catch { /* shutdown best-effort */ }
     }
 
     /// <summary>
@@ -234,6 +235,7 @@ public sealed class CloudMappedSyncCoordinator
         Interlocked.Exchange(ref _deferredFullSync, 0);
         Interlocked.Exchange(ref _deferredFolderSync, 0);
         Interlocked.Exchange(ref _forcePreferred, 0);
+        try { _folderSynchronizer.FlushResumeCursor(); } catch { /* persist then cancel */ }
         await CancelAndWaitIdleAsync(timeout).ConfigureAwait(false);
     }
 
@@ -278,9 +280,16 @@ public sealed class CloudMappedSyncCoordinator
 
         if (Volatile.Read(ref _syncActive) != 0)
         {
-            // User asked for THIS mapping. Do not escalate to SynchronizeAll — on 1.0.76
-            // cancel+all-maps WalkRemote across ~15 roots never stamped LastSync within 15m
-            // (EndBatch meta churn without SetLastSyncUtc).
+            // SRC1: same mapped root already running — coalesce, do not cancel+restart.
+            if (SameMappedRootIsRunning(syncId, syncPath))
+            {
+                QueueDeferredFolder(syncId, syncPath);
+                return;
+            }
+
+            // User asked for a different mapping. Persist happens on exclusive cancel;
+            // do not escalate to SynchronizeAll — on 1.0.76 cancel+all-maps WalkRemote
+            // across ~15 roots never stamped LastSync within 15m.
             RequestDeferredFolderAndCancelExclusiveWork(syncId, syncPath);
             return;
         }
@@ -406,10 +415,28 @@ public sealed class CloudMappedSyncCoordinator
         Interlocked.Exchange(ref _deferredFolderSync, 1);
     }
 
+    private bool SameMappedRootIsRunning(Guid folderId, string localPath)
+    {
+        var current = _folderSynchronizer.CurrentMappingId;
+        if (string.IsNullOrWhiteSpace(current))
+            return false;
+        if (string.Equals(current, folderId.ToString("N"), StringComparison.OrdinalIgnoreCase))
+            return true;
+        var match = _syncMappings.FirstOrDefault(m =>
+            !string.IsNullOrWhiteSpace(m.LocalPath)
+            && string.Equals(
+                Path.GetFullPath(m.LocalPath),
+                Path.GetFullPath(localPath),
+                StringComparison.OrdinalIgnoreCase));
+        return match != null
+               && string.Equals(current, match.CloudFolderId.ToString("N"), StringComparison.OrdinalIgnoreCase);
+    }
+
     private void RequestDeferredFolderAndCancelExclusiveWork(Guid folderId, string localPath)
     {
         QueueDeferredFolder(folderId, localPath);
-        // Cancel push OR slow all-maps so the requested folder can run and stamp LastSync.
+        // SRC1: persist interrupted cursor via exclusive cancel; requested root runs next.
+        _folderSynchronizer.FlushResumeCursor();
         CancelExclusiveWork();
     }
 
@@ -429,6 +456,7 @@ public sealed class CloudMappedSyncCoordinator
     private void PreemptExclusiveForForce()
     {
         Interlocked.Exchange(ref _forcePreferred, 1);
+        try { _folderSynchronizer.FlushResumeCursor(); } catch { /* persist then preempt */ }
         CancelExclusiveWork();
     }
 

@@ -33,6 +33,7 @@ public sealed partial class SyncEngine
         _store = store;
         _api = api;
         _liveStatusStore = new MappedSyncLiveStatusStore(store.DirectoryPath);
+        _resumeStore = new MappedSyncResumeCursorStore(store.DirectoryPath);
     }
 
     public Task ReconcileAllAsync(
@@ -90,10 +91,12 @@ public sealed partial class SyncEngine
             }
             catch (OperationCanceledException)
             {
+                FlushResumeCursor();
                 throw;
             }
             catch (Exception ex) when (CloudFolderSynchronizer.IsAuthFailure(ex))
             {
+                FlushResumeCursor();
                 throw;
             }
             catch (Exception ex)
@@ -103,6 +106,7 @@ public sealed partial class SyncEngine
                 lastRootError = ex;
                 System.Diagnostics.Debug.WriteLine(
                     $"LFB1 root soft-fail {MappedSyncStatusFormat.FolderLabel(mapping)}: {ex.GetType().Name}: {ex.Message}");
+                FlushResumeCursor();
                 await StampLastSyncAfterPipelineAsync(mapping, ct).ConfigureAwait(false);
                 _store.FlushBatchCheckpoint();
             }
@@ -126,10 +130,23 @@ public sealed partial class SyncEngine
     {
         _activityMapping = mapping;
         _deferredLocked.Clear();
+        BeginRootCursor(mapping);
+        try
+        {
         // Emit local status before disk inventory so live UI/log leave generic Syncing….
-        await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
-        InventoryLocalIntoStore(mapping);
-        _store.FlushBatchCheckpoint();
+        if (!ResumeSkipsLocalInventory())
+        {
+            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
+            InventoryLocalIntoStore(mapping);
+            _store.FlushBatchCheckpoint();
+            SetCursorStep(MappedSyncPipelineStep.CloudMeta, relativePath: "");
+        }
+        else
+        {
+            var resumeStep = _activeCursor?.Step ?? MappedSyncPipelineStep.CloudMeta;
+            await NotifyRootPipelineStepAsync(mapping, resumeStep);
+            EmitWalkFolder(_activeCursor?.RelativePath);
+        }
         // MSC3 live PLRU: AgentTeam queue moves must reparent before the Cloud walk.
         // Walk of Protolink.ru can outlive the tester wait / AutoPush budget, which
         // left bound meta on the old queue while dest inventory stayed unbound.
@@ -182,17 +199,27 @@ public sealed partial class SyncEngine
                 .ConfigureAwait(false);
         }
 
-        await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
-        await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
-            _store, _api, mapping, remoteLocated, ToFull, ct);
-        await EnrichRemoteSizesAsync(remoteLocated, ct);
+        if (!ResumeSkipsCloudWalk())
+        {
+            SetCursorStep(MappedSyncPipelineStep.CloudMeta, _activeCursor?.RelativePath ?? "");
+            await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
+            await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
+                _store, _api, mapping, remoteLocated, ToFull, ct);
+            await EnrichRemoteSizesAsync(remoteLocated, ct);
+
+            var dirtyAfterWalk = new HashSet<string>(StringComparer.Ordinal);
+            // Cloud materialize of missing remote children before bytes (1.0.71 / CMS1).
+            await ApplyRemotePhaseAsync(mapping, byId, remoteLocated, dirtyAfterWalk, ct);
+            _store.FlushBatchCheckpoint();
+            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.CloudMeta);
+            SetCursorStep(MappedSyncPipelineStep.FileBytes, relativePath: "", item: "");
+        }
+        else
+        {
+            ReconstructRemoteFromStore(mapping, remoteLocated);
+        }
 
         var dirty = new HashSet<string>(StringComparer.Ordinal);
-        // Cloud materialize of missing remote children before bytes (1.0.71 / CMS1).
-        await ApplyRemotePhaseAsync(mapping, byId, remoteLocated, dirty, ct);
-        _store.FlushBatchCheckpoint();
-        await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.CloudMeta);
-
         if (FileBytesEnabled)
         {
             await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.FileBytes);
@@ -209,8 +236,28 @@ public sealed partial class SyncEngine
                 ct);
         }
 
+        if (_activeCursor != null)
+        {
+            _activeCursor.Complete = true;
+            PersistActiveCursor();
+        }
+
         await StampLastSyncAfterPipelineAsync(mapping, ct).ConfigureAwait(false);
+        if (_store.GetLastSyncUtc(mapping.Id) != null)
+            CompleteRootCursor(mapping.Id);
+        else if (_activeCursor != null)
+        {
+            _activeCursor.Complete = false;
+            PersistActiveCursor();
+        }
+
         _store.FlushBatchCheckpoint();
+        }
+        catch (OperationCanceledException)
+        {
+            FlushResumeCursor();
+            throw;
+        }
     }
 
     /// <summary>
@@ -561,6 +608,9 @@ public sealed partial class SyncEngine
                 continue;
 
             var path = SyncPathUtil.Normalize(meta.RelativePath);
+            if (ShouldSkipSettledItem(path))
+                continue;
+            MarkItemEntered(path);
             var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
             try
             {
@@ -1959,6 +2009,23 @@ public sealed partial class SyncEngine
         Action<IReadOnlyList<RemoteLocated>>? onFolderListed = null)
     {
         EmitWalkFolder(relativeParent);
+        if (ShouldSkipSettledWalkFolder(relativeParent))
+        {
+            var settledKids = new List<(Guid Id, string Rel, bool Settled)>();
+            lock (gate)
+            {
+                HydrateSettledWalkFolder(
+                    folderId, mappingId, relativeParent, outList, visitedIds, seenPaths, settledKids);
+            }
+
+            if (settledKids.Count == 0) return;
+            await Task.WhenAll(settledKids.Select(sf => WalkRemoteParallelAsync(
+                sf.Id, mappingId, sf.Rel, outList, ct, visitedIds, seenPaths, gate, throttle, metaByRemoteId,
+                onFolderListed)));
+            return;
+        }
+
+        MarkWalkFolderEntered(relativeParent);
         // Cold bootstrap (empty meta): IncludeValues listing per folder.
         // Warm reconcile: structure-only first; if every CloudFile/Folder child is already in meta,
         // reuse RelativePath names (MyNotesFolder ~3.5k folders stay cheap). Any unknown child →
@@ -2051,6 +2118,7 @@ public sealed partial class SyncEngine
                 var located = new RemoteLocated { Entry = entry, MappingId = mappingId, RelativePath = rel };
                 outList.Add(located);
                 listedHere?.Add(located);
+                PersistWalkListing(mappingId, located);
                 if (isFolder)
                     subfolders.Add((child.Id, rel));
             }
@@ -2077,6 +2145,7 @@ public sealed partial class SyncEngine
                 .ConfigureAwait(false);
         }
 
+        MarkWalkFolderSettled(relativeParent);
         if (subfolders.Count == 0) return;
         await Task.WhenAll(subfolders.Select(sf => WalkRemoteParallelAsync(
             sf.Id, mappingId, sf.Rel, outList, ct, visitedIds, seenPaths, gate, throttle, metaByRemoteId,
@@ -2920,6 +2989,8 @@ public sealed partial class SyncEngine
     /// </summary>
     private async Task StampLastSyncAfterPipelineAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
+        if (_resumeStore.IsUnsettled(mapping.Id))
+            return;
         if (!MappedLocalPathsAreBound(mapping))
             return;
         if (HasDeferredLockedBytes())
