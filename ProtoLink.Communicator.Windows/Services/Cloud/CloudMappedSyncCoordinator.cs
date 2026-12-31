@@ -119,7 +119,8 @@ public sealed class CloudMappedSyncCoordinator
         _getUserId = getUserId ?? (() => null);
         _onAuthRequired = onAuthRequired;
         _onSyncCompleted = onSyncCompleted;
-        _folderSynchronizer.OnPipelineUiRefreshAsync = () => ReloadCurrentFolderIfForceIdleAsync();
+        // LDS1: Sync writes store + bytes only. UI observes the store; pipeline must not marshal LoadCurrent.
+        _folderSynchronizer.OnPipelineUiRefreshAsync = null;
         if (startInterval)
             StartAutoSyncInterval();
     }
@@ -472,7 +473,6 @@ public sealed class CloudMappedSyncCoordinator
         Interlocked.Exchange(ref _syncActive, 1);
         var workCts = new CancellationTokenSource();
         Volatile.Write(ref _exclusiveWorkCts, workCts);
-        var reloadAfterRelease = false;
         try
         {
             try
@@ -487,8 +487,7 @@ public sealed class CloudMappedSyncCoordinator
             // Force finished — allow deferred Sync drains on this hold (Android clearForcePreferred then deferredFull).
             Interlocked.Exchange(ref _forcePreferred, 0);
             await DrainDeferredWhileHoldingExclusiveAsync().ConfigureAwait(false);
-            // Folder paint after Force+drain release (bodies no longer reload while holding).
-            reloadAfterRelease = true;
+            // LDS1: Force writes store + bytes; UI later paints the store. Do not LoadCurrent here.
         }
         finally
         {
@@ -498,9 +497,6 @@ public sealed class CloudMappedSyncCoordinator
             Interlocked.Exchange(ref _syncActive, 0);
             _syncMutex.Release();
         }
-
-        if (reloadAfterRelease)
-            await ReloadCurrentFolderIfForceIdleAsync().ConfigureAwait(false);
     }
 
     private async Task<bool> TryAcquireMutexForForceAsync()
@@ -537,7 +533,6 @@ public sealed class CloudMappedSyncCoordinator
         var budgeted = budget is { } b0 && b0 > TimeSpan.Zero;
         if (budgeted)
             Interlocked.Exchange(ref _budgetedExclusive, 1);
-        var reloadAfterRelease = false;
         try
         {
             var ct = workCts.Token;
@@ -562,8 +557,7 @@ public sealed class CloudMappedSyncCoordinator
                 return;
 
             await DrainDeferredWhileHoldingExclusiveAsync().ConfigureAwait(false);
-            // Folder listing after the lane is free — never hold exclusive across GetEntities paint.
-            reloadAfterRelease = Volatile.Read(ref _forcePreferred) == 0;
+            // LDS1 AT-LDS1-3: exclusive Sync must not marshal LoadCurrent / tree rebuild.
         }
         finally
         {
@@ -575,9 +569,6 @@ public sealed class CloudMappedSyncCoordinator
             Interlocked.Exchange(ref _syncActive, 0);
             _syncMutex.Release();
         }
-
-        if (reloadAfterRelease)
-            await ReloadCurrentFolderIfForceIdleAsync().ConfigureAwait(false);
     }
 
     /// <summary>

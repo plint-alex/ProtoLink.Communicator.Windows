@@ -17,7 +17,9 @@ public class CloudFolderSynchronizer
     /// <summary>LFB1: default bytes-on. Metadata-only Sync when false.</summary>
     public Func<bool> FileBytesEnabled { get; set; } = () => true;
 
-    /// <summary>LFB1: reload UI from local store after local and after cloud-meta steps.</summary>
+    /// <summary>
+    /// LDS1: unused as a Sync pipeline step. UI observes the store; Sync must not marshal listing reload.
+    /// </summary>
     public Func<Task>? OnPipelineUiRefreshAsync { get; set; }
 
     /// <summary>LFB1 AT-LFB1-8: recent pipeline/file lines for the Sync log popup.</summary>
@@ -43,13 +45,7 @@ public class CloudFolderSynchronizer
             _liveStatusSink?.Invoke(MappedSyncStatusFormat.FormatStatus(live));
             SyncLog.Append(live);
         };
-        _engine.OnRootPipelineStepAsync = async (_, step) =>
-        {
-            if (OnPipelineUiRefreshAsync == null)
-                return;
-            if (step is MappedSyncPipelineStep.LocalStore or MappedSyncPipelineStep.CloudMeta)
-                await OnPipelineUiRefreshAsync().ConfigureAwait(false);
-        };
+        _engine.OnRootPipelineStepAsync = (_, _) => Task.CompletedTask;
     }
 
     public virtual async Task<bool> SynchronizeAsync(

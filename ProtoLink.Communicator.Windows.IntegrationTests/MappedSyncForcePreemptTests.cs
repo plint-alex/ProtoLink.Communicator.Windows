@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Net.Http;
+using System.Threading;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Services;
 using Xunit;
@@ -248,12 +249,11 @@ public class MappedSyncForcePreemptTests
     }
 
     /// <summary>
-    /// Live FAIL 1.0.87 FORCE_NO_PROGRESS: post-push folder reload held the exclusive lane
-    /// (MyNotesFolder GetEntities paint). Force waited on lock, then listing Ready unmasked
-    /// Waiting for network…. Reload must run after release so Force acquires during paint.
+    /// LDS1: exclusive push must not marshal listing reload. Force still acquires after the lane is free
+    /// (1.0.87 FORCE_NO_PROGRESS class — paint must not hold the mutex).
     /// </summary>
     [Fact]
-    public async Task StartForcePull_DuringPostPushReload_AcquiresWithoutWaitingOnReload()
+    public async Task StartForcePull_AfterLocalPush_AcquiresWithoutListingReload()
     {
         var root = Path.Combine(Path.GetTempPath(), "pl-force-reload-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -267,18 +267,17 @@ public class MappedSyncForcePreemptTests
                 CloudFolderName = "test-map"
             };
             var mappings = new ObservableCollection<CloudSyncMapping> { mapping };
-            var reloadEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var releaseReload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reloadCount = 0;
             var statuses = new List<string>();
 
             var coordinator = new CloudMappedSyncCoordinator(
                 fake,
                 new CloudApiService(new HttpClient()),
                 mappings,
-                reloadCurrentFolderAsync: async () =>
+                reloadCurrentFolderAsync: () =>
                 {
-                    reloadEntered.TrySetResult();
-                    await releaseReload.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    Interlocked.Increment(ref reloadCount);
+                    return Task.CompletedTask;
                 },
                 setStatus: s => { lock (statuses) statuses.Add(s); },
                 syncFullErrorReporter: null,
@@ -289,9 +288,8 @@ public class MappedSyncForcePreemptTests
                 onSyncCompleted: null,
                 startInterval: false);
 
-            var pushTask = coordinator.RequestLocalPushAsync();
-            await reloadEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            // Lane must already be free while listing paint is still blocked.
+            await coordinator.RequestLocalPushAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.Equal(0, reloadCount);
             Assert.False(coordinator.IsSyncActiveForTests);
 
             coordinator.StartForcePull(mapping);
@@ -303,10 +301,9 @@ public class MappedSyncForcePreemptTests
                 Assert.Contains(statuses, s => s.Contains("Force download", StringComparison.OrdinalIgnoreCase));
             }
 
-            releaseReload.TrySetResult();
-            await pushTask.WaitAsync(TimeSpan.FromSeconds(10));
             await WaitUntilAsync(() => !coordinator.IsSyncActiveForTests, TimeSpan.FromSeconds(10));
             Assert.False(coordinator.IsForcePreferredForTests);
+            Assert.Equal(0, reloadCount);
         }
         finally
         {

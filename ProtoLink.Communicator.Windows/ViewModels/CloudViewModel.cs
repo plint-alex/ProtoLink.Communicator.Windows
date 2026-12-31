@@ -140,6 +140,8 @@ public partial class CloudViewModel : ViewModelBase
             onSyncCompleted: () =>
             {
                 try { onAfterMappedSync?.Invoke(); } catch { /* ignore */ }
+                // LDS1: UI observes store writes and paints without awaiting GetEntities.
+                _ = PaintListedFolderFromStoreAsync();
             },
             syncStore: _syncStore,
             healRunner: new Services.Sync.SameNamedCloudFolderHealRunner(syncApi, _listingMetaStore));
@@ -1137,13 +1139,15 @@ public partial class CloudViewModel : ViewModelBase
         // Supersede any in-flight values hydrate so Refresh cannot stack IncludeValues Take with listing.
         _listingHydrateGeneration++;
 
-        // LFB1: paint listing-cache / Soft Ready / mapped disk before GetEntities so nav stays usable.
+        // LFB1/LDS1: paint listing-cache / Soft Ready from the local store so nav stays usable.
         if (!CloudVirtualNodes.IsVirtual(folderId))
         {
             TryPaintListingFromDisk(folderId, selectedId, reset: folderChanged);
             TryPaintFolderTreeAsap();
             await YieldForChromePaintAsync();
             if (loadGen != _listingLoadGeneration || ListedFolderId != folderId) return;
+            if (TryCompleteStoreFirstNav(folderId, selectedId, folderChanged, loadGen))
+                return;
         }
 
         if (!quiet && !IsForceProgressStatus(_statusText))
@@ -1183,7 +1187,9 @@ public partial class CloudViewModel : ViewModelBase
                         && !_knownCloudRootIds.Contains(folderId)
                         && TryResolveLocalOnlyDirectory(folderId, out _, out _, out _)))
                 {
-                    fresh = BuildLocalOnlyListing(folderId);
+                    // LDS1: paint last store listing; disk scan fills the store in background.
+                    fresh = BuildListingCacheItems(folderId);
+                    ScheduleLocalFolderScanBackground(folderId, selectedId, loadGen);
                 }
                 // CML1: provisional local-only folder under a map — skip GetEntities (not an Api id).
                 else if (CloudInteractiveListing.IsProvisionalLocalId(folderId))
@@ -1759,7 +1765,8 @@ public partial class CloudViewModel : ViewModelBase
         var fresh = TryBuildSoftReadyItems(folderId);
         if (fresh is not { Count: > 0 })
             return false;
-        if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId))
+        if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId)
+            && UiLocalDbSyncLds1.ShouldScanMappedDiskOnClickPath(storeHasFolder: true))
             fresh = ApplyMappedLocalUnion(folderId, fresh);
         ApplyCheapItemSizes(fresh);
         CoalesceCombinedListingRows(folderId, fresh);
@@ -1850,12 +1857,12 @@ public partial class CloudViewModel : ViewModelBase
             return false;
 
         var fresh = BuildListingCacheItems(folderId);
-        // Soft Only Soft Ready FIC1: cache paint skipped CML1 union — disk-present mapped
-        // kids (at_fic1_*) never reached Soft Ready contents a11y on LastOpen UT1.
-        if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId))
+        // LDS1: store-first paint does not walk mapped disk on the click path.
+        if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId)
+            && UiLocalDbSyncLds1.ShouldScanMappedDiskOnClickPath(storeHasFolder: true))
             fresh = ApplyMappedLocalUnion(folderId, fresh);
         AppendUnmappedLocalRootRows(folderId, fresh);
-        if (fresh.Count == 0) return false;
+        // Known-empty listing-cache is a store hit (AT-LDS1-2).
         ApplyCheapItemSizes(fresh);
         PaintListingThroughLook(fresh, selectedId, reset: reset);
         return true;

@@ -1,4 +1,3 @@
-using System.IO;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
@@ -48,21 +47,7 @@ public partial class CloudViewModel
                 return (c.RemoteId, name, c.IsFolder);
             }));
 
-        var diskHasFolders = false;
-        if (TryGetFolderTreeLocalDirectory(parentId, out var localDir)
-            && !string.IsNullOrWhiteSpace(localDir))
-        {
-            try
-            {
-                diskHasFolders = Directory.Exists(localDir)
-                    && Directory.EnumerateDirectories(localDir).Any();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // NFR-SYNC-1: missing/locked path → skip disk, continue other sources.
-            }
-        }
-
+        // LDS1 AT-LDS1-4: mapped disk enum is background store fill, not the expand click path.
         IReadOnlyList<CloudFolderTree.Node> storeKids;
         if (!FolderTreeLocalStore.TryResolveFolderKids(
                 listingPresent,
@@ -72,9 +57,7 @@ public partial class CloudViewModel
                 diskFolderKids: null,
                 out storeKids))
         {
-            if (!diskHasFolders)
-                return false;
-            storeKids = Array.Empty<CloudFolderTree.Node>();
+            return false;
         }
 
         _folderTreeChildren.TryGetValue(parentId, out var priorKids);
@@ -88,7 +71,8 @@ public partial class CloudViewModel
             .Where(n => !string.IsNullOrWhiteSpace(n))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        if (IsFolderTreeParentUnderMap(parentId))
+        if (IsFolderTreeParentUnderMap(parentId)
+            && UiLocalDbSyncLds1.ShouldScanMappedDiskOnClickPath(storeHasFolder: true))
             folderKids = ApplyMappedLocalUnionToFolderTreeKids(parentId, folderKids, cloudLeafNames);
 
         folderKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, folderKids);

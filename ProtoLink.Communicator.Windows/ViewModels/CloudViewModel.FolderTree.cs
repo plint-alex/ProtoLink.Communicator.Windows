@@ -1607,7 +1607,8 @@ public partial class CloudViewModel
                 && !_knownCloudRootIds.Contains(parentId)
                 && TryResolveLocalOnlyDirectory(parentId, out _, out _, out _)))
         {
-            var qslKids = BuildQuickStoreLocalOnlyFolderTreeKids(parentId);
+            var qslKids = TryFolderTreeKidsFromListingCache(parentId);
+            ScheduleLocalFolderTreeScanBackground(parentId);
             qslKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, qslKids);
             _folderTreeFolderCount += qslKids.Count(
                 n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
@@ -1621,7 +1622,8 @@ public partial class CloudViewModel
         // CTV1: provisional local-only tree folder — no Api id; list nested local folders only.
         if (CloudInteractiveListing.IsProvisionalLocalId(parentId))
         {
-            var localOnlyKids = BuildMappedLocalOnlyFolderTreeKids(parentId);
+            var localOnlyKids = TryFolderTreeKidsFromListingCache(parentId);
+            ScheduleLocalFolderTreeScanBackground(parentId);
             localOnlyKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, localOnlyKids);
             _folderTreeFolderCount += localOnlyKids.Count(
                 n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
