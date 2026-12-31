@@ -96,7 +96,10 @@ public sealed class CloudListingDiskCache
         }
     }
 
-    public void SaveAsap(Guid folderId, IEnumerable<CachedListingItem> items)
+    public void SaveAsap(
+        Guid folderId,
+        IEnumerable<CachedListingItem> items,
+        FolderChrome? folderChrome = null)
     {
         if (folderId == Guid.Empty) return;
         if (!PreferOnlineUiCache.ShouldWriteCacheAsap(onlineFetchSucceeded: true)) return;
@@ -105,22 +108,19 @@ public sealed class CloudListingDiskCache
             try
             {
                 Directory.CreateDirectory(_root);
+                TryReadFileUnlocked(folderId, quarantineCorrupt: false, out var prior);
+                var priorById = (prior?.Items ?? new List<ItemDto>())
+                    .Where(i => i.Id != Guid.Empty)
+                    .GroupBy(i => i.Id)
+                    .ToDictionary(g => g.Key, g => g.First());
                 var dto = new ListingFile
                 {
                     FolderId = folderId,
                     SavedUtc = DateTime.UtcNow,
+                    Chrome = MergeChrome(prior?.Chrome, folderChrome) ?? new ChromeDto { KidsKnown = true },
                     Items = items
                         .Where(i => i.Id != Guid.Empty)
-                        .Select(i => new ItemDto
-                        {
-                            Id = i.Id,
-                            Name = i.Name ?? "",
-                            IsFolder = i.IsFolder,
-                            MimeType = i.MimeType,
-                            UpdateTimeUtc = i.UpdateTimeUtc.Kind == DateTimeKind.Utc
-                                ? i.UpdateTimeUtc
-                                : i.UpdateTimeUtc.ToUniversalTime()
-                        })
+                        .Select(i => MergeItem(i, priorById.GetValueOrDefault(i.Id)))
                         .ToList()
                 };
                 File.WriteAllText(PathFor(folderId), JsonSerializer.Serialize(dto, JsonOptions));
@@ -128,6 +128,42 @@ public sealed class CloudListingDiskCache
             catch
             {
                 // Best-effort.
+            }
+        }
+    }
+
+    /// <summary>LDS1: folder-level stored chrome (presence / kids-known / status / hash / content-kind).</summary>
+    public bool TryGetFolderChrome(Guid folderId, out FolderChrome chrome)
+    {
+        chrome = default;
+        if (folderId == Guid.Empty) return false;
+        lock (_io)
+        {
+            if (!TryReadFileUnlocked(folderId, quarantineCorrupt: true, out var dto)
+                || dto?.Chrome == null)
+                return false;
+            chrome = ToFolderChrome(dto.Chrome);
+            return true;
+        }
+    }
+
+    /// <summary>LDS1: background fill writes folder chrome without dropping listing items.</summary>
+    public void SaveFolderChrome(Guid folderId, FolderChrome chrome)
+    {
+        if (folderId == Guid.Empty) return;
+        lock (_io)
+        {
+            try
+            {
+                if (!TryReadFileUnlocked(folderId, quarantineCorrupt: true, out var dto) || dto == null)
+                    return;
+                dto.SavedUtc = DateTime.UtcNow;
+                dto.Chrome = MergeChrome(dto.Chrome, chrome);
+                File.WriteAllText(PathFor(folderId), JsonSerializer.Serialize(dto, JsonOptions));
+            }
+            catch
+            {
+                // Best-effort NFR-SYNC-1.
             }
         }
     }
@@ -196,32 +232,13 @@ public sealed class CloudListingDiskCache
         items = Array.Empty<CachedListingItem>();
         try
         {
-            var path = PathFor(folderId);
-            if (!File.Exists(path)) return false;
-            var text = File.ReadAllText(path);
-            if (string.IsNullOrWhiteSpace(text) || text.IndexOf('\0') >= 0)
-            {
-                if (quarantineCorrupt) QuarantineCorruptUnlocked(path);
+            if (!TryReadFileUnlocked(folderId, quarantineCorrupt, out var dto)
+                || dto?.Items == null)
                 return false;
-            }
-
-            var dto = JsonSerializer.Deserialize<ListingFile>(text, JsonOptions);
-            if (dto?.Items == null || dto.FolderId != folderId)
-            {
-                if (quarantineCorrupt) QuarantineCorruptUnlocked(path);
-                return false;
-            }
 
             items = dto.Items
                 .Where(i => i.Id != Guid.Empty)
-                .Select(i => new CachedListingItem(
-                    i.Id,
-                    string.IsNullOrWhiteSpace(i.Name) ? i.Id.ToString("D") : i.Name,
-                    i.IsFolder,
-                    i.MimeType,
-                    i.UpdateTimeUtc.Kind == DateTimeKind.Utc
-                        ? i.UpdateTimeUtc
-                        : i.UpdateTimeUtc.ToUniversalTime()))
+                .Select(ToCachedItem)
                 .ToList();
             return true;
         }
@@ -264,6 +281,81 @@ public sealed class CloudListingDiskCache
         return Guid.TryParseExact(name[prefix.Length..], "N", out folderId);
     }
 
+    private bool TryReadFileUnlocked(Guid folderId, bool quarantineCorrupt, out ListingFile? dto)
+    {
+        dto = null;
+        var path = PathFor(folderId);
+        if (!File.Exists(path)) return false;
+        var text = File.ReadAllText(path);
+        if (string.IsNullOrWhiteSpace(text) || text.IndexOf('\0') >= 0)
+        {
+            if (quarantineCorrupt) QuarantineCorruptUnlocked(path);
+            return false;
+        }
+
+        dto = JsonSerializer.Deserialize<ListingFile>(text, JsonOptions);
+        if (dto?.Items == null || dto.FolderId != folderId)
+        {
+            if (quarantineCorrupt) QuarantineCorruptUnlocked(path);
+            dto = null;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static CachedListingItem ToCachedItem(ItemDto i) =>
+        new(
+            i.Id,
+            string.IsNullOrWhiteSpace(i.Name) ? i.Id.ToString("D") : i.Name,
+            i.IsFolder,
+            i.MimeType,
+            i.UpdateTimeUtc.Kind == DateTimeKind.Utc
+                ? i.UpdateTimeUtc
+                : i.UpdateTimeUtc.ToUniversalTime(),
+            i.Presence,
+            i.KidsKnown,
+            i.Status,
+            i.ContentHash,
+            i.ContentKind);
+
+    private static ItemDto MergeItem(CachedListingItem incoming, ItemDto? prior) =>
+        new()
+        {
+            Id = incoming.Id,
+            Name = incoming.Name ?? "",
+            IsFolder = incoming.IsFolder,
+            MimeType = incoming.MimeType,
+            UpdateTimeUtc = incoming.UpdateTimeUtc.Kind == DateTimeKind.Utc
+                ? incoming.UpdateTimeUtc
+                : incoming.UpdateTimeUtc.ToUniversalTime(),
+            Presence = FirstNonEmpty(incoming.Presence, prior?.Presence),
+            KidsKnown = incoming.KidsKnown ?? prior?.KidsKnown,
+            Status = FirstNonEmpty(incoming.Status, prior?.Status),
+            ContentHash = FirstNonEmpty(incoming.ContentHash, prior?.ContentHash),
+            ContentKind = FirstNonEmpty(incoming.ContentKind, prior?.ContentKind)
+        };
+
+    private static ChromeDto? MergeChrome(ChromeDto? prior, FolderChrome? incoming)
+    {
+        if (incoming is not { } next)
+            return prior;
+        return new ChromeDto
+        {
+            Presence = FirstNonEmpty(next.Presence, prior?.Presence),
+            KidsKnown = next.KidsKnown ?? prior?.KidsKnown,
+            Status = FirstNonEmpty(next.Status, prior?.Status),
+            ContentHash = FirstNonEmpty(next.ContentHash, prior?.ContentHash),
+            ContentKind = FirstNonEmpty(next.ContentKind, prior?.ContentKind)
+        };
+    }
+
+    private static FolderChrome ToFolderChrome(ChromeDto dto) =>
+        new(dto.Presence, dto.KidsKnown, dto.Status, dto.ContentHash, dto.ContentKind);
+
+    private static string? FirstNonEmpty(string? preferred, string? fallback) =>
+        string.IsNullOrWhiteSpace(preferred) ? fallback : preferred;
+
     private string PathFor(Guid folderId) =>
         Path.Combine(_root, $"listing-{folderId:N}.json");
 
@@ -272,13 +364,35 @@ public sealed class CloudListingDiskCache
         string Name,
         bool IsFolder,
         string? MimeType,
-        DateTime UpdateTimeUtc);
+        DateTime UpdateTimeUtc,
+        string? Presence = null,
+        bool? KidsKnown = null,
+        string? Status = null,
+        string? ContentHash = null,
+        string? ContentKind = null);
+
+    public readonly record struct FolderChrome(
+        string? Presence = null,
+        bool? KidsKnown = null,
+        string? Status = null,
+        string? ContentHash = null,
+        string? ContentKind = null);
 
     private sealed class ListingFile
     {
         public Guid FolderId { get; set; }
         public DateTime SavedUtc { get; set; }
+        public ChromeDto? Chrome { get; set; }
         public List<ItemDto>? Items { get; set; }
+    }
+
+    private sealed class ChromeDto
+    {
+        public string? Presence { get; set; }
+        public bool? KidsKnown { get; set; }
+        public string? Status { get; set; }
+        public string? ContentHash { get; set; }
+        public string? ContentKind { get; set; }
     }
 
     private sealed class ItemDto
@@ -288,5 +402,10 @@ public sealed class CloudListingDiskCache
         public bool IsFolder { get; set; }
         public string? MimeType { get; set; }
         public DateTime UpdateTimeUtc { get; set; }
+        public string? Presence { get; set; }
+        public bool? KidsKnown { get; set; }
+        public string? Status { get; set; }
+        public string? ContentHash { get; set; }
+        public string? ContentKind { get; set; }
     }
 }

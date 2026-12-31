@@ -8,7 +8,7 @@ using Xunit;
 
 namespace ProtoLink.Communicator.Windows.IntegrationTests;
 
-/// <summary>LDS1 AT-LDS1-1…4 + 6 offline: Sync writes store; UI paints store.</summary>
+/// <summary>LDS1 AT-LDS1-1…6 offline: Sync writes store; UI paints store; chrome is stored.</summary>
 [Trait("Category", "Offline")]
 public class UiLocalDbSyncLds1Tests
 {
@@ -128,6 +128,25 @@ public class UiLocalDbSyncLds1Tests
         {
             try { Directory.Delete(root, recursive: true); } catch { /* ignore */ }
         }
+    }
+
+    [Fact]
+    public void StoredChrome_PaintAndClick_DoNotRecalcWhenStoreHasRow()
+    {
+        Assert.False(UiLocalDbSyncLds1.ShouldRecalcStoredChromeOnPaint(storeHasField: true));
+        Assert.True(UiLocalDbSyncLds1.ShouldRecalcStoredChromeOnPaint(storeHasField: false));
+        Assert.False(UiLocalDbSyncLds1.ShouldProbeDiskForStoredChromeOnClick(storeHasRow: true));
+        Assert.False(UiLocalDbSyncLds1.ShouldProbeDiskForStoredChromeOnClick(storeHasRow: false));
+        Assert.False(UiLocalDbSyncLds1.ShouldRehashOnPaint(storeHasHash: true));
+        Assert.True(FolderTreeStoredChrome.TryParsePresence(
+            "Both", out var presence));
+        Assert.Equal(CloudInteractiveListing.CloudPresenceKind.Both, presence);
+        Assert.True(FolderTreeStoredChrome.TryParseContentKind(
+            "NoteMixed", out var kind));
+        Assert.Equal(CloudInteractiveListing.FolderContentKind.NoteMixed, kind);
+        Assert.Equal(
+            QuickStoreNotesPaneMode.Both,
+            FolderTreeStoredChrome.NotesModeFromContentKind(kind));
     }
 
     [Fact]

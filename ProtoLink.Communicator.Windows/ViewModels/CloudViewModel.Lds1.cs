@@ -183,12 +183,8 @@ public partial class CloudViewModel
     {
         _listingDiskCache.SaveAsap(
             folderId,
-            fresh.Select(i => new CloudListingDiskCache.CachedListingItem(
-                i.Id,
-                i.Name,
-                i.IsFolder,
-                i.MimeType,
-                i.UpdateTime.Kind == DateTimeKind.Utc ? i.UpdateTime : i.UpdateTime.ToUniversalTime())));
+            fresh.Select(ToCachedListingItem),
+            FolderChromeForListedFolder(folderId));
     }
 
     private static Task InvokeOnUiAsync(Action action)

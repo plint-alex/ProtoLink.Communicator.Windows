@@ -168,6 +168,7 @@ public partial class CloudViewModel
 
         // Paint tree selection immediately — never wait on ancestry GetEntities first.
         ApplyOptimisticFolderTreeSelection(row.Id);
+        HydrateFolderTreeChromeFromStore(row.Id);
 
         // QSL1: local-only root → same OpenLocalOnlyRootAsync path as Add (Explorer listing).
         if (QuickStoreLocalRoot.IsLocalRootId(row.Id)
@@ -237,6 +238,7 @@ public partial class CloudViewModel
 
         // Commit expand intent before await so overlapping RefreshFolderTreeAsync cannot
         // snapshot-wipe this row after load settles (1.0.97 expand→load→collapse regress).
+        HydrateFolderTreeChromeFromStore(row.Id);
         _folderTreeLoading.Add(row.Id);
         _folderTreeExpanded.Add(row.Id);
         RebuildFolderTreeRows();
@@ -2440,34 +2442,6 @@ public partial class CloudViewModel
     }
 
     /// <summary>
-    /// RSC1: QS1 Decide → content kind for lasting tree glyph. Missing/Cloud-only path → Plain
-    /// (NFR-SYNC-1 soft continue).
-    /// </summary>
-    private CloudInteractiveListing.FolderContentKind ResolveFolderTreeContentKindUncached(Guid folderId)
-    {
-        if (folderId == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(folderId))
-            return CloudInteractiveListing.FolderContentKind.Plain;
-
-        if (!TryGetFolderTreeLocalDirectory(folderId, out var localDir)
-            || string.IsNullOrWhiteSpace(localDir))
-            return CloudInteractiveListing.FolderContentKind.Plain;
-
-        try
-        {
-            var mode = QuickStoreNotesPaneVisibility.Decide(localDir);
-            return CloudInteractiveListing.FolderContentKindFromQuickStoreMode(mode);
-        }
-        catch (IOException)
-        {
-            return CloudInteractiveListing.FolderContentKind.Plain;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return CloudInteractiveListing.FolderContentKind.Plain;
-        }
-    }
-
-    /// <summary>
     /// LCO2: presence-filter folder-tree kids before DFS projection (Combined = identity).
     /// Startup placeholders always kept so ▸ loading chrome stays honest.
     /// </summary>
@@ -2550,6 +2524,13 @@ public partial class CloudViewModel
             return;
         }
 
+        if (_folderTreePresence.ContainsKey(id)
+            && _folderTreePresence[id] != CloudInteractiveListing.CloudPresenceKind.Unknown
+            && !UiLocalDbSyncLds1.ShouldRecalcStoredChromeOnPaint(storeHasField: true))
+        {
+            return;
+        }
+
         if (!_folderTreePresence.ContainsKey(id)
             || _folderTreePresence[id] == CloudInteractiveListing.CloudPresenceKind.Unknown)
         {
@@ -2572,6 +2553,7 @@ public partial class CloudViewModel
         _folderTreeLoaded.Clear();
         _folderTreeLoading.Clear();
         _folderTreeContentKind.Clear();
+        _folderTreeContentKindFillQueued.Clear();
         _folderTreeFolderCount = 0;
     }
 

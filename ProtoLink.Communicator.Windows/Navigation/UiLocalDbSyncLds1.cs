@@ -29,4 +29,16 @@ public static class UiLocalDbSyncLds1
     /// <summary>AT-LDS1-2: known-empty listing-cache is a store hit (paint empty, no GetEntities).</summary>
     public static bool StoreKnowsListing(bool listingCachePresent, bool metaKnown) =>
         listingCachePresent || metaKnown;
+
+    /// <summary>AT-LDS1-5: paint displays stored chrome; do not recalc when the store has the field.</summary>
+    public static bool ShouldRecalcStoredChromeOnPaint(bool storeHasField) =>
+        FolderTreeStoredChrome.ShouldRecalcOnPaint(storeHasField);
+
+    /// <summary>AT-LDS1-5: click does not re-probe disk when the store has the row.</summary>
+    public static bool ShouldProbeDiskForStoredChromeOnClick(bool storeHasRow) =>
+        FolderTreeStoredChrome.ShouldProbeDiskOnClick(storeHasRow);
+
+    /// <summary>AT-LDS1-5: do not rehash on paint when the store already has the hash.</summary>
+    public static bool ShouldRehashOnPaint(bool storeHasHash) =>
+        FolderTreeStoredChrome.ShouldRehashOnPaint(storeHasHash);
 }

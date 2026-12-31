@@ -349,6 +349,10 @@ public partial class CloudViewModel : ViewModelBase
             OnPropertyChanged(nameof(ListedFolderId));
             NotifyHeaderAndInfoChanged();
             BeginFilePreview();
+            if (CurrentEntity is { IsFolder: true } notesFolder)
+                HydrateFolderTreeChromeFromStore(notesFolder.Id);
+            else if (CurrentEntity?.ParentId is { } notesParent)
+                HydrateFolderTreeChromeFromStore(notesParent);
             RefreshQuickStoreNotesPane();
             CommandManager.InvalidateRequerySuggested();
         }
@@ -1838,7 +1842,12 @@ public partial class CloudViewModel : ViewModelBase
                     MimeType = c.MimeType,
                     UpdateTime = c.UpdateTimeUtc
                 };
-                ApplyItemSyncPhase(item);
+                if (FolderTreeStoredChrome.TryParsePresence(c.Presence, out var storedPresence))
+                    item.Presence = storedPresence;
+                if (!string.IsNullOrWhiteSpace(c.Status))
+                    item.SyncPhase = c.Status;
+                else
+                    ApplyItemSyncPhase(item);
                 return item;
             })
             .OrderByDescending(x => x.IsFolder)
@@ -1877,12 +1886,48 @@ public partial class CloudViewModel : ViewModelBase
                 .Where(i => !i.IsVirtualEntry && !i.IsLocalProvisional
                     && !CloudInteractiveListing.IsProvisionalLocalId(i.Id)
                     && !QuickStoreLocalRoot.IsLocalBrowseId(i.Id))
-                .Select(i => new CloudListingDiskCache.CachedListingItem(
-                    i.Id,
-                    i.Name,
-                    i.IsFolder,
-                    i.MimeType,
-                    i.UpdateTime.Kind == DateTimeKind.Utc ? i.UpdateTime : i.UpdateTime.ToUniversalTime())));
+                .Select(ToCachedListingItem),
+            FolderChromeForListedFolder(folderId));
+    }
+
+    private CloudListingDiskCache.CachedListingItem ToCachedListingItem(CloudItemViewModel i)
+    {
+        var meta = i.Id == Guid.Empty ? null : _listingMetaStore.FindByRemoteId(i.Id);
+        var hash = meta?.ContentHash;
+        var kidsKnown = i.IsFolder && _listingDiskCache.HasSavedListing(i.Id);
+        _folderTreeContentKind.TryGetValue(i.Id, out var kind);
+        return new CloudListingDiskCache.CachedListingItem(
+            i.Id,
+            i.Name,
+            i.IsFolder,
+            i.MimeType,
+            i.UpdateTime.Kind == DateTimeKind.Utc ? i.UpdateTime : i.UpdateTime.ToUniversalTime(),
+            Presence: i.Presence == CloudInteractiveListing.CloudPresenceKind.Unknown
+                ? null
+                : FolderTreeStoredChrome.FormatPresence(i.Presence),
+            KidsKnown: i.IsFolder ? kidsKnown : null,
+            Status: string.IsNullOrWhiteSpace(i.SyncPhase) ? meta?.SyncPhase : i.SyncPhase,
+            ContentHash: hash,
+            ContentKind: _folderTreeContentKind.ContainsKey(i.Id)
+                ? FolderTreeStoredChrome.FormatContentKind(kind)
+                : null);
+    }
+
+    private CloudListingDiskCache.FolderChrome FolderChromeForListedFolder(Guid folderId)
+    {
+        _folderTreePresence.TryGetValue(folderId, out var presence);
+        _folderTreeContentKind.TryGetValue(folderId, out var kind);
+        var meta = _listingMetaStore.FindByRemoteId(folderId);
+        return new CloudListingDiskCache.FolderChrome(
+            Presence: presence == CloudInteractiveListing.CloudPresenceKind.Unknown
+                ? null
+                : FolderTreeStoredChrome.FormatPresence(presence),
+            KidsKnown: true,
+            Status: meta?.SyncPhase,
+            ContentHash: meta?.ContentHash,
+            ContentKind: _folderTreeContentKind.ContainsKey(folderId)
+                ? FolderTreeStoredChrome.FormatContentKind(kind)
+                : null);
     }
 
     /// <summary>

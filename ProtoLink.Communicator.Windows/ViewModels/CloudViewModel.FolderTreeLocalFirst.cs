@@ -1,3 +1,4 @@
+using System.IO;
 using ProtoLink.Communicator.Windows.Core;
 using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
@@ -94,6 +95,10 @@ public partial class CloudViewModel
             _folderTreeCodes.TryAdd(n.Id, CloudEntityCodes.CloudFolder);
         }
 
+        HydrateFolderTreeChromeFromStore(parentId, listing, metaKnown);
+        foreach (var n in folderKids)
+            HydrateFolderTreeChromeFromStore(n.Id);
+
         _folderTreeFolderCount += folderKids.Count(
             n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
         _folderTreeChildren[parentId] = folderKids;
@@ -103,12 +108,124 @@ public partial class CloudViewModel
         return true;
     }
 
+    /// <summary>LDS1: paint uses stored content-kind; disk Decide is background fill only.</summary>
     private CloudInteractiveListing.FolderContentKind CachedFolderTreeContentKind(Guid folderId)
     {
         if (_folderTreeContentKind.TryGetValue(folderId, out var cached))
             return cached;
-        var kind = ResolveFolderTreeContentKindUncached(folderId);
-        _folderTreeContentKind[folderId] = kind;
-        return kind;
+
+        _folderTreeContentKind[folderId] = CloudInteractiveListing.FolderContentKind.Plain;
+        ScheduleFolderTreeContentKindFill(folderId);
+        return CloudInteractiveListing.FolderContentKind.Plain;
+    }
+
+    private bool FolderTreeStoreHasRow(Guid folderId) =>
+        folderId != Guid.Empty
+        && (_listingDiskCache.HasSavedListing(folderId)
+            || _listingMetaStore.IsParentKnown(folderId)
+            || _folderTreePresence.ContainsKey(folderId)
+            || _folderTreeLoaded.Contains(folderId));
+
+    private bool TryGetStoredFolderContentKind(
+        Guid folderId,
+        out CloudInteractiveListing.FolderContentKind kind)
+    {
+        kind = CloudInteractiveListing.FolderContentKind.Plain;
+        if (_listingDiskCache.TryGetFolderChrome(folderId, out var chrome)
+            && FolderTreeStoredChrome.TryParseContentKind(chrome.ContentKind, out kind))
+            return true;
+        return false;
+    }
+
+    private void HydrateFolderTreeChromeFromStore(
+        Guid folderId,
+        IReadOnlyList<CloudListingDiskCache.CachedListingItem>? listing = null,
+        bool? metaKnown = null)
+    {
+        if (folderId == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(folderId))
+            return;
+
+        listing ??= _listingDiskCache.HasSavedListing(folderId)
+            ? _listingDiskCache.TryLoad(folderId)
+            : Array.Empty<CloudListingDiskCache.CachedListingItem>();
+        var parentKnown = metaKnown ?? _listingMetaStore.IsParentKnown(folderId);
+        var listingPresent = listing.Count > 0 || _listingDiskCache.HasSavedListing(folderId);
+
+        if (_listingDiskCache.TryGetFolderChrome(folderId, out var chrome))
+        {
+            if (FolderTreeStoredChrome.TryParsePresence(chrome.Presence, out var presence))
+                _folderTreePresence[folderId] = presence;
+            if (FolderTreeStoredChrome.TryParseContentKind(chrome.ContentKind, out var kind))
+                _folderTreeContentKind[folderId] = kind;
+            if (chrome.KidsKnown == true || listingPresent || parentKnown)
+                _folderTreeLoaded.Add(folderId);
+        }
+        else if (listingPresent || parentKnown)
+        {
+            _folderTreeLoaded.Add(folderId);
+        }
+
+        foreach (var item in listing)
+        {
+            if (!item.IsFolder || item.Id == Guid.Empty) continue;
+            if (FolderTreeStoredChrome.TryParsePresence(item.Presence, out var kidPresence))
+                _folderTreePresence[item.Id] = kidPresence;
+            if (FolderTreeStoredChrome.TryParseContentKind(item.ContentKind, out var kidKind))
+                _folderTreeContentKind[item.Id] = kidKind;
+            if (item.KidsKnown == true)
+                _folderTreeLoaded.Add(item.Id);
+        }
+    }
+
+    private readonly HashSet<Guid> _folderTreeContentKindFillQueued = new();
+
+    private void ScheduleFolderTreeContentKindFill(Guid folderId)
+    {
+        if (folderId == Guid.Empty || CloudFolderTree.IsStartupLoadingPlaceholder(folderId))
+            return;
+        if (!_folderTreeContentKindFillQueued.Add(folderId))
+            return;
+        if (!TryGetFolderTreeLocalDirectory(folderId, out var localDir)
+            || string.IsNullOrWhiteSpace(localDir))
+        {
+            _folderTreeContentKindFillQueued.Remove(folderId);
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            CloudInteractiveListing.FolderContentKind kind;
+            try
+            {
+                kind = CloudInteractiveListing.FolderContentKindFromQuickStoreMode(
+                    QuickStoreNotesPaneVisibility.Decide(localDir));
+            }
+            catch (IOException)
+            {
+                kind = CloudInteractiveListing.FolderContentKind.Plain;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                kind = CloudInteractiveListing.FolderContentKind.Plain;
+            }
+
+            _listingDiskCache.SaveFolderChrome(
+                folderId,
+                new CloudListingDiskCache.FolderChrome(
+                    ContentKind: FolderTreeStoredChrome.FormatContentKind(kind),
+                    KidsKnown: true));
+            return kind;
+        }).ContinueWith(
+            t =>
+            {
+                _ = InvokeOnUiAsync(() =>
+                {
+                    _folderTreeContentKindFillQueued.Remove(folderId);
+                    if (t.Status != TaskStatus.RanToCompletion) return;
+                    _folderTreeContentKind[folderId] = t.Result;
+                    RebuildFolderTreeRows();
+                });
+            },
+            TaskScheduler.Default);
     }
 }

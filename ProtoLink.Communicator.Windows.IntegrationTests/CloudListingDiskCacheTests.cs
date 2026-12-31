@@ -140,4 +140,52 @@ public class CloudListingDiskCacheTests : IDisposable
         Assert.Equal(keep, kids[0].Id);
         Assert.Empty(_cache.TryLoad(gone));
     }
+
+    [Fact]
+    public void Listing_StoredChrome_RoundTripsAndSurvivesPlainSave()
+    {
+        var folder = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        _cache.SaveAsap(folder, new[]
+        {
+            new CloudListingDiskCache.CachedListingItem(
+                child,
+                "Notes",
+                IsFolder: true,
+                MimeType: null,
+                UpdateTimeUtc: DateTime.UtcNow,
+                Presence: "Both",
+                KidsKnown: true,
+                Status: "Synced",
+                ContentHash: "abc123",
+                ContentKind: "Note")
+        }, new CloudListingDiskCache.FolderChrome(
+            Presence: "Both",
+            KidsKnown: true,
+            Status: "Synced",
+            ContentHash: "",
+            ContentKind: "NoteMixed"));
+
+        var loaded = _cache.TryLoad(folder);
+        Assert.Single(loaded);
+        Assert.Equal("Both", loaded[0].Presence);
+        Assert.True(loaded[0].KidsKnown);
+        Assert.Equal("Synced", loaded[0].Status);
+        Assert.Equal("abc123", loaded[0].ContentHash);
+        Assert.Equal("Note", loaded[0].ContentKind);
+        Assert.True(_cache.TryGetFolderChrome(folder, out var chrome));
+        Assert.True(chrome.KidsKnown);
+        Assert.Equal("NoteMixed", chrome.ContentKind);
+
+        _cache.SaveAsap(folder, new[]
+        {
+            new CloudListingDiskCache.CachedListingItem(
+                child, "Notes", IsFolder: true, MimeType: null, UpdateTimeUtc: DateTime.UtcNow)
+        });
+        var merged = _cache.TryLoad(folder);
+        Assert.Equal("Both", merged[0].Presence);
+        Assert.Equal("abc123", merged[0].ContentHash);
+        Assert.True(_cache.TryGetFolderChrome(folder, out var kept));
+        Assert.Equal("NoteMixed", kept.ContentKind);
+    }
 }

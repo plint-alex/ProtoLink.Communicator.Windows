@@ -166,7 +166,30 @@ public partial class CloudViewModel
             local = parentDir;
         }
 
-        var mode = QuickStoreNotesPaneVisibility.Decide(local);
+        var folderId = CurrentEntity is { IsFolder: true } openFolder
+            ? openFolder.Id
+            : CurrentEntity?.ParentId ?? Guid.Empty;
+        QuickStoreNotesPaneMode mode;
+        if (folderId != Guid.Empty
+            && TryGetStoredFolderContentKind(folderId, out var storedKind)
+            && !UiLocalDbSyncLds1.ShouldProbeDiskForStoredChromeOnClick(storeHasRow: true))
+        {
+            mode = FolderTreeStoredChrome.NotesModeFromContentKind(storedKind);
+        }
+        else if (folderId != Guid.Empty
+                 && FolderTreeStoreHasRow(folderId)
+                 && !UiLocalDbSyncLds1.ShouldProbeDiskForStoredChromeOnClick(storeHasRow: true))
+        {
+            mode = _folderTreeContentKind.TryGetValue(folderId, out var cachedKind)
+                ? FolderTreeStoredChrome.NotesModeFromContentKind(cachedKind)
+                : QuickStoreNotesPaneMode.HideNotes;
+            ScheduleFolderTreeContentKindFill(folderId);
+        }
+        else
+        {
+            mode = QuickStoreNotesPaneVisibility.Decide(local);
+        }
+
         var path = QuickStoreNotesPaneVisibility.ShowNotesPane(mode) ? local : null;
         if (!string.IsNullOrWhiteSpace(path))
         {
