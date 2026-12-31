@@ -878,6 +878,7 @@ public partial class CloudViewModel : ViewModelBase
         if (!painted && PreferOnlineUiCache.ShouldClearChromeForLoad(hasCachedPayloadForTarget: false)
             && Items.Count > 0)
             Items.Clear();
+        NotifyListingChrome();
         TryPaintFolderTreeAsap();
         // Do not mask Force lock-wait / download (live FAIL 1.0.87 FORCE_NO_PROGRESS)
         // or LFB1 pipeline Syncing {root} · step (installed FAIL 1.2.94).
@@ -1151,7 +1152,10 @@ public partial class CloudViewModel : ViewModelBase
             await YieldForChromePaintAsync();
             if (loadGen != _listingLoadGeneration || ListedFolderId != folderId) return;
             if (TryCompleteStoreFirstNav(folderId, selectedId, folderChanged, loadGen))
+            {
+                NotifyListingChrome();
                 return;
+            }
         }
 
         if (!quiet && !IsForceProgressStatus(_statusText))
@@ -2262,6 +2266,9 @@ public partial class CloudViewModel : ViewModelBase
             if (!ReferenceEquals(SelectedItem, sel))
                 SelectedItem = sel;
         }
+
+        // AT-LDS1-2: CloudView ListBox stays hidden while IsEmpty is true.
+        NotifyListingChrome();
     }
 
     private void ReportCaughtException(Exception ex, bool asNetworkFailure = false)

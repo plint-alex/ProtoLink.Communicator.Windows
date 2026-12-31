@@ -41,4 +41,10 @@ public static class UiLocalDbSyncLds1
     /// <summary>AT-LDS1-5: do not rehash on paint when the store already has the hash.</summary>
     public static bool ShouldRehashOnPaint(bool storeHasHash) =>
         FolderTreeStoredChrome.ShouldRehashOnPaint(storeHasHash);
+
+    /// <summary>
+    /// AT-LDS1-2: after a store listing paint, settle contents IsEmpty chrome.
+    /// CloudView hides the ListBox while IsEmpty is true.
+    /// </summary>
+    public static bool MustSettleEmptyChromeAfterStorePaint => true;
 }

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using ProtoLink.Communicator.Windows.Models;
 using ProtoLink.Communicator.Windows.Navigation;
 using ProtoLink.Communicator.Windows.Services;
@@ -155,6 +156,48 @@ public class UiLocalDbSyncLds1Tests
         var missing = Path.Combine(Path.GetTempPath(), "pl-lds1-missing-" + Guid.NewGuid().ToString("N"));
         var kids = CloudInteractiveListing.TryListLocalChildren(missing);
         Assert.Empty(kids);
+    }
+
+    [Fact]
+    public void ContentsList_HiddenWhileIsEmpty()
+    {
+        var xaml = ReadRepoFile("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
+        Assert.Contains(
+            "Visibility=\"{Binding IsEmpty, Converter={StaticResource BooleanToVisibilityConverter}, ConverterParameter=Inverse}\"",
+            xaml,
+            StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"CloudListBox\"", xaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StorePaint_SettlesEmptyChromeAfterListingMerge()
+    {
+        Assert.True(UiLocalDbSyncLds1.MustSettleEmptyChromeAfterStorePaint);
+        var vm = ReadRepoFile("ProtoLink.Communicator.Windows", "ViewModels", "CloudViewModel.cs");
+        var merge = Regex.Match(
+            vm,
+            @"private void MergeListing\(List<CloudItemViewModel> fresh, Guid\? selectedId, bool reset\)\s*\{(?<body>.*?)\n    \}",
+            RegexOptions.Singleline);
+        Assert.True(merge.Success, "MergeListing body missing");
+        Assert.Contains("NotifyListingChrome()", merge.Groups["body"].Value, StringComparison.Ordinal);
+        Assert.Contains(
+            "if (TryCompleteStoreFirstNav(folderId, selectedId, folderChanged, loadGen))",
+            vm,
+            StringComparison.Ordinal);
+    }
+
+    private static string ReadRepoFile(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            var probe = Path.Combine(dir.FullName, "ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
+            if (File.Exists(probe))
+                return File.ReadAllText(Path.Combine(new[] { dir.FullName }.Concat(parts).ToArray()));
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Could not locate Communicator.Windows repo root from " + AppContext.BaseDirectory);
     }
 
     private sealed class Lds1SyncFake : CloudFolderSynchronizer
