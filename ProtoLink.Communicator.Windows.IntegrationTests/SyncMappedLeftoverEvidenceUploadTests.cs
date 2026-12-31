@@ -641,6 +641,95 @@ public class SyncMappedLeftoverEvidenceUploadTests
     }
 
     [Fact]
+    public void HealMappedQueueMoves_LargeMap_SkipsBindLeftoverBeforeLeftoverApplyLocal()
+    {
+        var healPath = FindRepoFile("ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.QueueMoveHeal.cs");
+        var heal = File.ReadAllText(healPath);
+        var healAt = heal.IndexOf("private async Task<int> HealMappedQueueMovesAsync", StringComparison.Ordinal);
+        Assert.True(healAt >= 0, "HealMappedQueueMovesAsync must exist");
+        var nextAt = heal.IndexOf("private async Task<int> AdoptUnboundQueueTaskFoldersAsync", healAt, StringComparison.Ordinal);
+        Assert.True(nextAt > healAt, "AdoptUnbound must follow HealMappedQueueMoves");
+        var body = heal.Substring(healAt, nextAt - healAt);
+        Assert.Contains("AutoPushMaxBoundItems", body);
+        var bindAt = body.IndexOf("BindLeftoverQueueTaskFilesAsync", StringComparison.Ordinal);
+        Assert.True(bindAt >= 0, "small-map heal still binds leftover queue files");
+        var largeAt = body.IndexOf("AutoPushMaxBoundItems", StringComparison.Ordinal);
+        Assert.True(largeAt >= 0 && largeAt < bindAt,
+            "large-map heal must skip BindLeftoverQueueTaskFiles before leftover ApplyLocal");
+
+        var enginePath = FindSyncEngineSource();
+        var src = File.ReadAllText(enginePath);
+        var oneRootAt = src.IndexOf("private async Task ReconcileOneRootAsync", StringComparison.Ordinal);
+        var inventoryAt = src.IndexOf("private void InventoryLocalIntoStore", oneRootAt, StringComparison.Ordinal);
+        var oneRoot = src.Substring(oneRootAt, inventoryAt - oneRootAt);
+        Assert.Contains("InventoryLocalIntoStore(mapping);", oneRoot);
+        var leftoverAt = oneRoot.IndexOf("ApplyLocalUntilSettledAsync", StringComparison.Ordinal);
+        var bindAfterAt = oneRoot.IndexOf("BindLeftoverQueueTaskFilesAsync", StringComparison.Ordinal);
+        var walkAt = oneRoot.IndexOf("WalkRemoteAsync", StringComparison.Ordinal);
+        Assert.True(leftoverAt >= 0 && walkAt > leftoverAt,
+            "ApplyLocal leftover must run before WalkRemoteAsync on the large map");
+        Assert.True(bindAfterAt > leftoverAt,
+            "large-map leftover ApplyLocal must run before BindLeftoverQueueTaskFiles");
+
+        var resumeSkipAt = oneRoot.IndexOf("ResumeSkipsLocalInventory", StringComparison.Ordinal);
+        var inventoryCallAt = oneRoot.IndexOf("InventoryLocalIntoStore(mapping);", StringComparison.Ordinal);
+        Assert.True(resumeSkipAt >= 0 && inventoryCallAt > resumeSkipAt,
+            "SRC1 resume must still inventory new local paths");
+    }
+
+    [Fact]
+    public async Task Reconcile_LargeMap_ResumeCloudMeta_QueueMove_ReparentsAndUploadsNestedEvidence()
+    {
+        var fx = CreateQueueMoveFixture();
+        var dest = Path.Combine(fx.Root, "Agents", "roles", "tester", "progress", "P1-move-test");
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        Directory.Move(fx.TodoTaskDir, dest);
+        var handler = new EvidenceHandler(fx);
+        for (var i = 0; i < 501; i++)
+        {
+            var name = $"bulk-{i:D3}.txt";
+            File.WriteAllText(Path.Combine(fx.Root, name), "x");
+            var id = Guid.NewGuid();
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = fx.Mapping.Id,
+                RemoteId = id,
+                ParentRemoteId = fx.Ids.CloudFolderId,
+                RelativePath = name,
+                IsFolder = false,
+                SizeBytes = 1,
+                ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("x"))
+            });
+            handler.SeedChild(fx.Ids.CloudFolderId, id, CloudEntityCodes.TypeCloudFileId, name);
+        }
+
+        new MappedSyncResumeCursorStore(fx.MetaDir).Save(new MappedSyncResumeCursor
+        {
+            MappingId = fx.Mapping.Id,
+            Step = MappedSyncPipelineStep.CloudMeta,
+            RelativePath = "",
+            SettledFolders = new List<string>(),
+            Complete = false
+        });
+
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+        await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+        Assert.Equal(fx.Ids.TaskId, RemoteIdOf(fx, "Agents/roles/tester/progress/P1-move-test"));
+        AssertBound(fx, "Agents/roles/tester/progress/P1-move-test/index.html");
+        AssertBound(fx, "Agents/roles/tester/progress/P1-move-test/evidence");
+        AssertBound(fx, "Agents/roles/tester/progress/P1-move-test/evidence/win-qs.png");
+        Assert.DoesNotContain(fx.Store.GetAll(fx.Mapping.Id), m =>
+            SyncPathUtil.Normalize(m.RelativePath)
+                .StartsWith("agents/roles/tester/todo/p1-move-test", StringComparison.Ordinal));
+        Assert.True(handler.AddParentCount > 0, "resume CloudMeta must still reparent the gone todo leaf");
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
     public void Classify_QueueMove_KeepsUnsetEvidenceFilesAsAdded()
     {
         var folderId = Guid.NewGuid();
@@ -870,23 +959,21 @@ public class SyncMappedLeftoverEvidenceUploadTests
         try { Directory.Delete(path, recursive: true); } catch { /* ignore */ }
     }
 
-    private static string FindSyncEngineSource()
+    private static string FindSyncEngineSource() =>
+        FindRepoFile("ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.cs");
+
+    private static string FindRepoFile(params string[] parts)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null)
         {
-            var candidate = Path.Combine(
-                dir.FullName,
-                "ProtoLink.Communicator.Windows",
-                "Services",
-                "Sync",
-                "SyncEngine.cs");
+            var candidate = Path.Combine(new[] { dir.FullName }.Concat(parts).ToArray());
             if (File.Exists(candidate))
                 return candidate;
             dir = dir.Parent;
         }
 
-        throw new FileNotFoundException("SyncEngine.cs");
+        throw new FileNotFoundException(string.Join("/", parts));
     }
 
     private sealed class EvidenceIds

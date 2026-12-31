@@ -125,8 +125,15 @@ public sealed partial class SyncEngine
 
         applied += await AdoptUnboundQueueTaskFoldersAsync(mapping, dirty, siblingCache, ct)
             .ConfigureAwait(false);
-        applied += await BindLeftoverQueueTaskFilesAsync(mapping, dirty, siblingCache, ct)
-            .ConfigureAwait(false);
+        // Live 1.2.114: large-map BindLeftover listed Cloud for every bound queue folder
+        // with unbound descendants before leftover ApplyLocal. Protolink.ru CloudMeta
+        // stalled at the root and nested progress evidence never uploaded.
+        if (_store.GetAll(mapping.Id).Count <= SyncMappedHidePrune.AutoPushMaxBoundItems)
+        {
+            applied += await BindLeftoverQueueTaskFilesAsync(mapping, dirty, siblingCache, ct)
+                .ConfigureAwait(false);
+        }
+
         return applied;
     }
 

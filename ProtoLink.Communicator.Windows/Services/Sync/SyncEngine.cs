@@ -134,12 +134,11 @@ public sealed partial class SyncEngine
         try
         {
         // Emit local status before disk inventory so live UI/log leave generic Syncing….
+        // SRC1 resume must still inventory: live 1.2.114 skipped inventory on unfinished
+        // CloudMeta, so a roles progress leaf that moved todo→progress never entered meta.
         if (!ResumeSkipsLocalInventory())
         {
             await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
-            InventoryLocalIntoStore(mapping);
-            _store.FlushBatchCheckpoint();
-            SetCursorStep(MappedSyncPipelineStep.CloudMeta, relativePath: "");
         }
         else
         {
@@ -147,6 +146,11 @@ public sealed partial class SyncEngine
             await NotifyRootPipelineStepAsync(mapping, resumeStep);
             EmitWalkFolder(_activeCursor?.RelativePath);
         }
+
+        InventoryLocalIntoStore(mapping);
+        _store.FlushBatchCheckpoint();
+        if (!ResumeSkipsLocalInventory())
+            SetCursorStep(MappedSyncPipelineStep.CloudMeta, relativePath: "");
         // MSC3 live PLRU: AgentTeam queue moves must reparent before the Cloud walk.
         // Walk of Protolink.ru can outlive the tester wait / AutoPush budget, which
         // left bound meta on the old queue while dest inventory stayed unbound.
@@ -197,6 +201,7 @@ public sealed partial class SyncEngine
                     remoteInMapping: new List<RemoteLocated>(),
                     ct)
                 .ConfigureAwait(false);
+            _store.FlushBatchCheckpoint();
         }
 
         if (!ResumeSkipsCloudWalk())
@@ -210,6 +215,16 @@ public sealed partial class SyncEngine
             var dirtyAfterWalk = new HashSet<string>(StringComparer.Ordinal);
             // Cloud materialize of missing remote children before bytes (1.0.71 / CMS1).
             await ApplyRemotePhaseAsync(mapping, byId, remoteLocated, dirtyAfterWalk, ct);
+            if (_store.GetAll(mapping.Id).Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
+            {
+                await BindLeftoverQueueTaskFilesAsync(
+                        mapping,
+                        dirtyAfterWalk,
+                        new Dictionary<Guid, List<RemoteEntryInfo>>(),
+                        ct)
+                    .ConfigureAwait(false);
+            }
+
             _store.FlushBatchCheckpoint();
             await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.CloudMeta);
             SetCursorStep(MappedSyncPipelineStep.FileBytes, relativePath: "", item: "");
