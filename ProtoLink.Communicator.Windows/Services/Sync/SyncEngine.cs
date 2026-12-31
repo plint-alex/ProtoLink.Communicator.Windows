@@ -165,6 +165,23 @@ public sealed partial class SyncEngine
         if (_store.GetAll(mapping.Id).Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
             await MaterializeSmallMapsCloudKidsAsync(ct).ConfigureAwait(false);
 
+        // Live 1.2.110: LFB1 inventory wrote empty RemoteIds, then Protolink.ru CloudMeta
+        // walked ~5k folders before ApplyLocal. Tester leftover progress stayed Cloud-absent.
+        // Upload unbound leftover after heal / hide-prune, before that walk. Small maps
+        // stay walk-then-ApplyLocal. LastSync still refuses unbound files.
+        if (FileBytesEnabled
+            && _store.GetAll(mapping.Id).Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
+        {
+            var leftoverDirty = new HashSet<string>(StringComparer.Ordinal);
+            await ApplyLocalUntilSettledAsync(
+                    mapping,
+                    leftoverDirty,
+                    skipSizeUpdates: true,
+                    remoteInMapping: new List<RemoteLocated>(),
+                    ct)
+                .ConfigureAwait(false);
+        }
+
         await WalkRemoteAsync(mapping.CloudFolderId, mapping.Id, "", remoteLocated, ct);
         await SyncMappedHidePrune.PruneOmittedHiddenAfterWalkAsync(
             _store, _api, mapping, remoteLocated, ToFull, ct);
