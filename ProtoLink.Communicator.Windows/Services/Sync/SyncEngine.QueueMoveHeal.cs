@@ -9,8 +9,9 @@ public sealed partial class SyncEngine
 {
     /// <summary>
     /// Live PLRU walk holds the Sync lane, so AutoPush cannot heal a queue-move that
-    /// happens after the root-start pass. AutoPush and the large-walk drain heal every
-    /// mapped root; LFB1 full Sync heals each root after that root's local status.
+    /// happens after the root-start pass. AutoPush heals every mapped root; large-map
+    /// walk heals once at the root listing; LFB1 full Sync heals each root after that
+    /// root's local status, and ApplyLocal heals again after the walk.
     /// </summary>
     private async Task<int> HealAllMappedQueueMovesAsync(
         IReadOnlyList<SyncMappingInfo> mappings,

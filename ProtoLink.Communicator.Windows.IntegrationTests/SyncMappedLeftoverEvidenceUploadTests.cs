@@ -459,6 +459,100 @@ public class SyncMappedLeftoverEvidenceUploadTests
     }
 
     [Fact]
+    public void WalkRemote_LargeMap_HealsQueueMovesOnceAtRootListing()
+    {
+        var enginePath = FindSyncEngineSource();
+        var src = File.ReadAllText(enginePath);
+        var walkAt = src.IndexOf("private async Task WalkRemoteParallelAsync", StringComparison.Ordinal);
+        Assert.True(walkAt >= 0, "WalkRemoteParallelAsync must exist");
+        var nextAt = src.IndexOf("private Guid? ResolveParentId", walkAt, StringComparison.Ordinal);
+        Assert.True(nextAt > walkAt, "ResolveParentId must follow WalkRemoteParallelAsync");
+        var body = src.Substring(walkAt, nextAt - walkAt);
+        var healAt = body.IndexOf("HealAllMappedQueueMovesAsync", StringComparison.Ordinal);
+        Assert.True(healAt >= 0, "large-map walk must still heal queue-moves");
+        var rootGuardAt = body.LastIndexOf("string.IsNullOrEmpty(relativeParent)", healAt, StringComparison.Ordinal);
+        Assert.True(rootGuardAt >= 0 && rootGuardAt < healAt,
+            "HealAllMappedQueueMoves must run at the large-map root listing, not after every folder");
+        Assert.Equal(healAt, body.IndexOf("HealAllMappedQueueMovesAsync", healAt, StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            "HealAllMappedQueueMovesAsync",
+            body.Substring(healAt + "HealAllMappedQueueMovesAsync".Length));
+    }
+
+    [Fact]
+    public async Task Reconcile_LargeMap_LeftoverEmptyRemoteId_BindsWithoutPerFolderHealAll()
+    {
+        var fx = CreateBoundFolderFixture(includeEvidenceOnCloud: true);
+        fx.Store.Upsert(new SyncItemMeta
+        {
+            MappingId = fx.Mapping.Id,
+            RemoteId = Guid.Empty,
+            ParentRemoteId = Guid.Empty,
+            RelativePath = "Agents/roles/devops/done/P1-install-test/evidence",
+            IsFolder = true,
+            SizeBytes = 8
+        });
+        fx.Store.Upsert(new SyncItemMeta
+        {
+            MappingId = fx.Mapping.Id,
+            RemoteId = Guid.Empty,
+            ParentRemoteId = Guid.Empty,
+            RelativePath = "Agents/roles/devops/done/P1-install-test/evidence/win-qs.png",
+            IsFolder = false,
+            SizeBytes = 8
+        });
+
+        var handler = new EvidenceHandler(fx);
+        for (var i = 0; i < 501; i++)
+        {
+            var name = $"bulk-{i:D3}.txt";
+            File.WriteAllText(Path.Combine(fx.Root, name), "x");
+            var id = Guid.NewGuid();
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = fx.Mapping.Id,
+                RemoteId = id,
+                ParentRemoteId = fx.Ids.CloudFolderId,
+                RelativePath = name,
+                IsFolder = false,
+                SizeBytes = 1,
+                ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("x"))
+            });
+            handler.SeedChild(fx.Ids.CloudFolderId, id, CloudEntityCodes.TypeCloudFileId, name);
+        }
+
+        for (var i = 0; i < 12; i++)
+        {
+            var leaf = $"P1-left-{i:D2}";
+            var dir = Path.Combine(fx.Root, "Agents", "roles", "devops", "done", leaf);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "index.html"), "left");
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = fx.Mapping.Id,
+                RemoteId = Guid.Empty,
+                ParentRemoteId = fx.Ids.DoneId,
+                RelativePath = $"Agents/roles/devops/done/{leaf}",
+                IsFolder = true,
+                SizeBytes = 4
+            });
+        }
+
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+        await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+        Assert.Equal(fx.Ids.EvidenceFolderId, RemoteIdOf(fx, "Agents/roles/devops/done/P1-install-test/evidence"));
+        Assert.Equal(fx.Ids.EvidencePngId, RemoteIdOf(fx, "Agents/roles/devops/done/P1-install-test/evidence/win-qs.png"));
+        Assert.True(
+            handler.GetEntitiesCount < 400,
+            $"per-folder HealAll must not explode GetEntities (count={handler.GetEntitiesCount})");
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
     public void Classify_QueueMove_KeepsUnsetEvidenceFilesAsAdded()
     {
         var folderId = Guid.NewGuid();
@@ -680,6 +774,25 @@ public class SyncMappedLeftoverEvidenceUploadTests
         try { Directory.Delete(path, recursive: true); } catch { /* ignore */ }
     }
 
+    private static string FindSyncEngineSource()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            var candidate = Path.Combine(
+                dir.FullName,
+                "ProtoLink.Communicator.Windows",
+                "Services",
+                "Sync",
+                "SyncEngine.cs");
+            if (File.Exists(candidate))
+                return candidate;
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException("SyncEngine.cs");
+    }
+
     private sealed class EvidenceIds
     {
         public Guid CloudFolderId { get; } = Guid.NewGuid();
@@ -714,8 +827,12 @@ public class SyncMappedLeftoverEvidenceUploadTests
         public int AddFileCount { get; private set; }
         public int AddParentCount { get; private set; }
         public int GetFileCount { get; private set; }
+        public int GetEntitiesCount { get; private set; }
         public int DeleteEntityCount { get; private set; }
         public bool HangGetFile { get; init; }
+
+        public void SeedChild(Guid parent, Guid id, Guid type, string code) =>
+            Seed(parent, id, type, code);
 
         public IReadOnlyList<Guid> KidsOf(Guid parent) =>
             _kids.TryGetValue(parent, out var list)
@@ -773,7 +890,10 @@ public class SyncMappedLeftoverEvidenceUploadTests
         {
             var path = request.RequestUri?.AbsolutePath ?? "";
             if (path.Contains("GetEntities", StringComparison.OrdinalIgnoreCase))
+            {
+                GetEntitiesCount++;
                 return await GetEntitiesAsync(request, cancellationToken).ConfigureAwait(false);
+            }
             if (path.Contains("DeleteEntity", StringComparison.OrdinalIgnoreCase))
             {
                 DeleteEntityCount++;
@@ -940,6 +1060,13 @@ public class SyncMappedLeftoverEvidenceUploadTests
                 && parents.ValueKind == JsonValueKind.Array
                 && parents.GetArrayLength() > 0)
                 parentId = parents[0].GetGuid();
+            if (parentId == null
+                && doc.RootElement.TryGetProperty("ParentIds", out var parents2)
+                && parents2.ValueKind == JsonValueKind.Array
+                && parents2.GetArrayLength() > 0)
+                parentId = parents2[0].GetGuid();
+            var skip = ReadInt(doc.RootElement, "skip", "Skip");
+            var take = ReadInt(doc.RootElement, "take", "Take");
             if (doc.RootElement.TryGetProperty("ids", out var idsEl)
                 && idsEl.ValueKind == JsonValueKind.Array
                 && idsEl.GetArrayLength() > 0)
@@ -958,10 +1085,26 @@ public class SyncMappedLeftoverEvidenceUploadTests
             var list = new List<object>();
             if (parentId is Guid pid && _kids.TryGetValue(pid, out var kids))
             {
-                foreach (var kid in kids)
+                IEnumerable<(Guid Id, Guid Type, string Code)> page = kids;
+                if (skip > 0)
+                    page = page.Skip(skip);
+                if (take > 0)
+                    page = page.Take(take);
+                foreach (var kid in page)
                     list.Add(Entity(kid.Id, kid.Type, kid.Code));
             }
             return Json(list);
+        }
+
+        private static int ReadInt(JsonElement root, string camel, string pascal)
+        {
+            if (root.TryGetProperty(camel, out var el) || root.TryGetProperty(pascal, out el))
+            {
+                if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var n))
+                    return n;
+            }
+
+            return 0;
         }
 
         private static object Entity(Guid id, Guid typeId, string code) => new

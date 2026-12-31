@@ -2002,18 +2002,21 @@ public sealed partial class SyncEngine
             onFolderListed!(listedHere);
 
         // Large-map walk (Protolink.ru) can outlive the tester rematerialize wait.
-        // Drain queue-move heal + small-map missing locals between folder listings so a
-        // gone UT1 kid rematerializes and a moved leaf reparents without waiting for
-        // the sibling root to finish.
+        // Heal queue-moves once at the map-root listing. Per-folder HealAll enumerated
+        // every live Agents queue leaf (~2944) after each Cloud listing and left
+        // installed 1.2.107 stuck at "agents · cloud meta" with leftover empty RemoteIds.
+        // ApplyLocal still heals after the walk. Small-map rematerialize stays per listing.
         if (_reconcileMappings != null
             && _store.GetAll(mappingId).Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
         {
-            await HealAllMappedQueueMovesAsync(_reconcileMappings, ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(relativeParent))
+            {
+                await HealAllMappedQueueMovesAsync(_reconcileMappings, ct).ConfigureAwait(false);
+                await MaterializeSmallMapsCloudKidsAsync(ct).ConfigureAwait(false);
+            }
+
             await RematerializeSmallMapsMissingLocalsAsync(_reconcileMappings, ct)
                 .ConfigureAwait(false);
-            // First materialize once at the large-map root listing, not after every folder.
-            if (string.IsNullOrEmpty(relativeParent))
-                await MaterializeSmallMapsCloudKidsAsync(ct).ConfigureAwait(false);
         }
 
         if (subfolders.Count == 0) return;
