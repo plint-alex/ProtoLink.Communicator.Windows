@@ -678,6 +678,167 @@ public class SyncMappedLeftoverEvidenceUploadTests
     }
 
     [Fact]
+    public void ReconcileOneRoot_LargeMap_LeftoverApplyLocalBeforeByIdHidePrune()
+    {
+        var enginePath = FindSyncEngineSource();
+        var src = File.ReadAllText(enginePath);
+        var oneRootAt = src.IndexOf("private async Task ReconcileOneRootAsync", StringComparison.Ordinal);
+        Assert.True(oneRootAt >= 0, "ReconcileOneRootAsync must exist");
+        var nextAt = src.IndexOf("private void InventoryLocalIntoStore", oneRootAt, StringComparison.Ordinal);
+        Assert.True(nextAt > oneRootAt, "InventoryLocalIntoStore must follow ReconcileOneRootAsync");
+        var body = src.Substring(oneRootAt, nextAt - oneRootAt);
+        var leftoverAt = body.IndexOf("ApplyLocalUntilSettledAsync", StringComparison.Ordinal);
+        var pruneAt = body.IndexOf("PruneHiddenMappedByIdAsync", StringComparison.Ordinal);
+        var walkAt = body.IndexOf("WalkRemoteAsync", StringComparison.Ordinal);
+        Assert.True(leftoverAt >= 0, "large-map Reconcile must ApplyLocal leftover");
+        Assert.True(pruneAt > leftoverAt,
+            "large-map leftover ApplyLocal must run before by-id hide prune of every bound row");
+        Assert.True(walkAt > leftoverAt, "ApplyLocal leftover must run before WalkRemoteAsync on the large map");
+        Assert.Contains("AutoPushMaxBoundItems", body);
+    }
+
+    [Fact]
+    public async Task Reconcile_LargeMap_LeftoverNativePath_BindsBeforeByIdHidePrune()
+    {
+        var fx = CreateBoundFolderFixture(includeEvidenceOnCloud: true);
+        var testerRoleId = Guid.NewGuid();
+        var doneId = Guid.NewGuid();
+        var progressId = Guid.NewGuid();
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "done"));
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "progress"));
+        var nativeDir = Path.Combine(
+            fx.Root, "Agents", "roles", "tester", "done", "P1-leftover-native",
+            "live-verify", "bin", "release", "native");
+        Directory.CreateDirectory(nativeDir);
+        File.WriteAllBytes(Path.Combine(nativeDir, "webview2loader.dll"), new byte[] { 1, 2, 3, 4 });
+        var leftoverDir = Path.Combine(
+            fx.Root, "Agents", "roles", "tester", "progress", "P1-leftover-progress");
+        var leftoverEvidence = Path.Combine(leftoverDir, "evidence");
+        Directory.CreateDirectory(leftoverEvidence);
+        File.WriteAllText(Path.Combine(leftoverDir, "index.html"), "leftover-body");
+        File.WriteAllText(Path.Combine(leftoverEvidence, "win-qs.png"), "png-bytes");
+
+        fx.Store.Upsert(Folder(fx.Mapping.Id, fx.Ids.RolesId, testerRoleId, "Agents/roles/tester"));
+        fx.Store.Upsert(Folder(fx.Mapping.Id, testerRoleId, doneId, "Agents/roles/tester/done"));
+        fx.Store.Upsert(Folder(fx.Mapping.Id, testerRoleId, progressId, "Agents/roles/tester/progress"));
+
+        var handler = new EvidenceHandler(fx) { HangById = true };
+        handler.SeedChild(fx.Ids.RolesId, testerRoleId, CloudEntityCodes.TypeCloudFolderId, "tester");
+        handler.SeedChild(testerRoleId, doneId, CloudEntityCodes.TypeCloudFolderId, "done");
+        handler.SeedChild(testerRoleId, progressId, CloudEntityCodes.TypeCloudFolderId, "progress");
+        for (var i = 0; i < 501; i++)
+        {
+            var name = $"bulk-{i:D3}.txt";
+            File.WriteAllText(Path.Combine(fx.Root, name), "x");
+            var id = Guid.NewGuid();
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = fx.Mapping.Id,
+                RemoteId = id,
+                ParentRemoteId = fx.Ids.CloudFolderId,
+                RelativePath = name,
+                IsFolder = false,
+                SizeBytes = 1,
+                ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("x"))
+            });
+            handler.SeedChild(fx.Ids.CloudFolderId, id, CloudEntityCodes.TypeCloudFileId, name);
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+        try
+        {
+            await engine.ReconcileAllAsync(new[] { fx.Mapping }, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // By-id hide prune may still hang after leftover bind; leftover must already be bound.
+        }
+
+        Assert.True(handler.GetEntitiesByIdCount == 0 || RemoteIdOrEmpty(
+                fx, "Agents/roles/tester/progress/P1-leftover-progress/evidence/win-qs.png") != Guid.Empty,
+            "nested progress evidence must bind even when large-map by-id hide prune hangs");
+        AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress");
+        AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress/index.html");
+        AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress/evidence/win-qs.png");
+        AssertBound(fx, "Agents/roles/tester/done/P1-leftover-native/live-verify/bin/release/native/webview2loader.dll");
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
+    public async Task Reconcile_LargeMap_PollutedSiblingCursor_StillUploadsLeftoverNativeAndEvidence()
+    {
+        var fx = CreateBoundFolderFixture(includeEvidenceOnCloud: true);
+        var testerRoleId = Guid.NewGuid();
+        var progressId = Guid.NewGuid();
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "progress"));
+        var leftoverDir = Path.Combine(
+            fx.Root, "Agents", "roles", "tester", "progress", "P1-leftover-progress");
+        var leftoverEvidence = Path.Combine(leftoverDir, "evidence");
+        Directory.CreateDirectory(leftoverEvidence);
+        File.WriteAllText(Path.Combine(leftoverDir, "index.html"), "leftover-body");
+        File.WriteAllText(Path.Combine(leftoverEvidence, "win-qs.png"), "png-bytes");
+        var nativeDir = Path.Combine(
+            fx.Root, "Agents", "roles", "tester", "progress", "P1-leftover-progress",
+            "live-verify", "bin", "native");
+        Directory.CreateDirectory(nativeDir);
+        File.WriteAllBytes(Path.Combine(nativeDir, "webview2loader.dll"), new byte[] { 9, 8, 7 });
+
+        fx.Store.Upsert(Folder(fx.Mapping.Id, fx.Ids.RolesId, testerRoleId, "Agents/roles/tester"));
+        fx.Store.Upsert(Folder(fx.Mapping.Id, testerRoleId, progressId, "Agents/roles/tester/progress"));
+
+        var handler = new EvidenceHandler(fx);
+        handler.SeedChild(fx.Ids.RolesId, testerRoleId, CloudEntityCodes.TypeCloudFolderId, "tester");
+        handler.SeedChild(testerRoleId, progressId, CloudEntityCodes.TypeCloudFolderId, "progress");
+        for (var i = 0; i < 501; i++)
+        {
+            var name = $"bulk-{i:D3}.txt";
+            File.WriteAllText(Path.Combine(fx.Root, name), "x");
+            var id = Guid.NewGuid();
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = fx.Mapping.Id,
+                RemoteId = id,
+                ParentRemoteId = fx.Ids.CloudFolderId,
+                RelativePath = name,
+                IsFolder = false,
+                SizeBytes = 1,
+                ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("x"))
+            });
+            handler.SeedChild(fx.Ids.CloudFolderId, id, CloudEntityCodes.TypeCloudFileId, name);
+        }
+
+        new MappedSyncResumeCursorStore(fx.MetaDir).Save(new MappedSyncResumeCursor
+        {
+            MappingId = fx.Mapping.Id,
+            Step = MappedSyncPipelineStep.CloudMeta,
+            RelativePath = "at-msc3-agents-test-sibling",
+            SettledFolders = new List<string> { "", "at-msc3-agents-test-sibling", "child_user_test_1" },
+            Complete = false
+        });
+
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http));
+        await engine.ReconcileAllAsync(new[] { fx.Mapping });
+
+        AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress/evidence/win-qs.png");
+        AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress/live-verify/bin/native/webview2loader.dll");
+        var cursor = new MappedSyncResumeCursorStore(fx.MetaDir).TryGetUnsettled(fx.Mapping.Id);
+        if (cursor != null)
+        {
+            Assert.DoesNotContain("at-msc3-agents-test-sibling", cursor.SettledFolders);
+            Assert.DoesNotContain("child_user_test_1", cursor.SettledFolders);
+            Assert.DoesNotContain("at-msc3-agents-test-sibling", cursor.RelativePath);
+        }
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
     public async Task Reconcile_LargeMap_ResumeCloudMeta_QueueMove_ReparentsAndUploadsNestedEvidence()
     {
         var fx = CreateQueueMoveFixture();
@@ -1011,8 +1172,10 @@ public class SyncMappedLeftoverEvidenceUploadTests
         public int AddParentCount { get; private set; }
         public int GetFileCount { get; private set; }
         public int GetEntitiesCount { get; private set; }
+        public int GetEntitiesByIdCount { get; private set; }
         public int DeleteEntityCount { get; private set; }
         public bool HangGetFile { get; init; }
+        public bool HangById { get; init; }
 
         public void SeedChild(Guid parent, Guid id, Guid type, string code) =>
             Seed(parent, id, type, code);
@@ -1254,6 +1417,9 @@ public class SyncMappedLeftoverEvidenceUploadTests
                 && idsEl.ValueKind == JsonValueKind.Array
                 && idsEl.GetArrayLength() > 0)
             {
+                GetEntitiesByIdCount++;
+                if (HangById)
+                    await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
                 var listById = new List<object>();
                 foreach (var idEl in idsEl.EnumerateArray())
                 {

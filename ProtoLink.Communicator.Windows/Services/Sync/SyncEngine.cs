@@ -163,35 +163,19 @@ public sealed partial class SyncEngine
             await SeedInventoryFromRemoteAsync(mapping, ct);
 
         var remoteLocated = new List<RemoteLocated>();
-        // AT-MHC: prune this root after local status, before this root's walk/upload.
-        // Do not wait on sibling all-maps by-id prune (installed FAIL 1.2.96).
-        try
-        {
-            await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
-                _store, _api, mapping, ToFull, ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (!CloudFolderSynchronizer.IsAuthFailure(ex))
-        {
-            System.Diagnostics.Debug.WriteLine(
-                $"LFB1 hide-prune soft-fail: {ex.GetType().Name}: {ex.Message}");
-        }
-
+        var largeMap = _store.GetAll(mapping.Id).Count > SyncMappedHidePrune.AutoPushMaxBoundItems;
         // Live first materialize: a Cloud-only kid planted while Protolink.ru holds Sync
         // has no meta row, so missing-local rematerialize cannot see it. Walk small maps
         // before this root's Cloud listing when this root is the large map.
-        if (_store.GetAll(mapping.Id).Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
+        if (largeMap)
             await MaterializeSmallMapsCloudKidsAsync(ct).ConfigureAwait(false);
 
-        // Live 1.2.110: LFB1 inventory wrote empty RemoteIds, then Protolink.ru CloudMeta
-        // walked ~5k folders before ApplyLocal. Tester leftover progress stayed Cloud-absent.
-        // Upload unbound leftover after heal / hide-prune, before that walk. Small maps
-        // stay walk-then-ApplyLocal. LastSync still refuses unbound files.
-        if (FileBytesEnabled
-            && _store.GetAll(mapping.Id).Count > SyncMappedHidePrune.AutoPushMaxBoundItems)
+        // Live 1.2.116: leftover ApplyLocal waited behind by-id hide prune of every
+        // bound Protolink.ru row not listed at the map root (~27k). Status stayed
+        // cloud meta on leftover live-verify/bin native; nested evidence stayed empty
+        // RemoteId. Upload leftover after heal, before that prune. Small maps stay
+        // walk-then-ApplyLocal. LastSync still refuses unbound files.
+        if (FileBytesEnabled && largeMap)
         {
             var leftoverDirty = new HashSet<string>(StringComparer.Ordinal);
             await ApplyLocalUntilSettledAsync(
@@ -202,6 +186,27 @@ public sealed partial class SyncEngine
                     ct)
                 .ConfigureAwait(false);
             _store.FlushBatchCheckpoint();
+        }
+
+        // AT-MHC: small maps by-id prune after local status, before walk/upload.
+        // Large maps skip this pre-walk confirm of ~27k rows; after-walk omitted
+        // listing prune still runs. Do not wait on sibling all-maps by-id prune.
+        if (!largeMap)
+        {
+            try
+            {
+                await SyncMappedHidePrune.PruneHiddenMappedByIdAsync(
+                    _store, _api, mapping, ToFull, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (!CloudFolderSynchronizer.IsAuthFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"LFB1 hide-prune soft-fail: {ex.GetType().Name}: {ex.Message}");
+            }
         }
 
         if (!ResumeSkipsCloudWalk())

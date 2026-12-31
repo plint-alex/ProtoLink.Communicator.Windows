@@ -20,7 +20,8 @@ internal static class SyncMappedVisibleConfirm
             ct.ThrowIfCancellationRequested();
             var chunk = list.Skip(i).Take(CloudApiService.GetEntitiesPageSize).ToArray();
             if (chunk.Length == 0) continue;
-            var rows = await api.GetEntitiesByIdsAsync(chunk, includeValues: false).ConfigureAwait(false);
+            var rows = await api.GetEntitiesByIdsAsync(chunk, includeValues: false, ct)
+                .ConfigureAwait(false);
             foreach (var row in rows)
             {
                 if (!row.Hidden)

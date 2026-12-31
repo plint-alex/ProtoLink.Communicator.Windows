@@ -114,14 +114,17 @@ public class CloudApiService
     }
 
     /// <summary>Fetch entities by id (empty list when none are visible / gone).</summary>
-    public async Task<List<GetEntitiesResult>> GetEntitiesByIdsAsync(Guid[] ids, bool includeValues = true)
+    public async Task<List<GetEntitiesResult>> GetEntitiesByIdsAsync(
+        Guid[] ids,
+        bool includeValues = true,
+        CancellationToken cancellationToken = default)
     {
         if (ids.Length == 0) return new List<GetEntitiesResult>();
         return await GetEntitiesPagedAsync(new GetEntitiesContract
         {
             Ids = ids,
             IncludeValues = includeValues
-        });
+        }, cancellationToken: cancellationToken);
     }
 
     /// <summary>Immediate parents of <paramref name="entityId"/> (API <c>IdsToFindParents</c>).</summary>

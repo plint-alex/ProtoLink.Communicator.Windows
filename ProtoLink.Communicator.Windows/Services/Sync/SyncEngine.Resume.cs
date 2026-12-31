@@ -27,6 +27,7 @@ public sealed partial class SyncEngine
         if (existing != null)
         {
             _activeCursor = existing;
+            RepairCursorForMapping(mapping);
             return;
         }
 
@@ -69,6 +70,54 @@ public sealed partial class SyncEngine
     private bool ActiveCursorOwns(string mappingId) =>
         _activeCursor != null
         && string.Equals(_activeCursor.MappingId, mappingId, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Keep-data 1.2.115 left Protolink.ru settledFolders as User_Test_1 paths,
+    /// including the map root. Drop paths that are not on this mapping so resume
+    /// cannot skip this root listing or stall CloudMeta on a leftover native folder.
+    /// </summary>
+    private void RepairCursorForMapping(SyncMappingInfo mapping)
+    {
+        if (_activeCursor == null)
+            return;
+
+        var kept = new List<string>();
+        foreach (var folder in _activeCursor.SettledFolders)
+        {
+            var path = SyncPathUtil.Normalize(folder);
+            if (!CursorPathBelongsToMapping(mapping, path))
+                continue;
+            if (!kept.Contains(path, StringComparer.Ordinal))
+                kept.Add(path);
+        }
+
+        _activeCursor.SettledFolders = kept;
+        if (!CursorPathBelongsToMapping(mapping, _activeCursor.RelativePath))
+            _activeCursor.RelativePath = "";
+        if (!string.IsNullOrEmpty(_activeCursor.Item)
+            && !CursorPathBelongsToMapping(mapping, _activeCursor.Item))
+            _activeCursor.Item = "";
+        PersistActiveCursor();
+    }
+
+    private bool CursorPathBelongsToMapping(SyncMappingInfo mapping, string? relativePath)
+    {
+        var path = SyncPathUtil.Normalize(relativePath ?? "");
+        if (string.IsNullOrEmpty(path))
+            return true;
+        if (LocalPathExists(mapping, path, isFolder: true)
+            || LocalPathExists(mapping, path, isFolder: false))
+            return true;
+        var prefix = path + "/";
+        foreach (var row in _store.GetAll(mapping.Id))
+        {
+            var rel = SyncPathUtil.Normalize(row.RelativePath);
+            if (rel == path || rel.StartsWith(prefix, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
 
     private void MarkWalkFolderEntered(string mappingId, string relativeParent)
     {
