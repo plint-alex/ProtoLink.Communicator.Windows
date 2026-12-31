@@ -359,7 +359,7 @@ public sealed partial class SyncEngine
                 SyncPhase = CloudItemSyncStatus.PhaseSynced
             });
             if (!kid.IsFolder && localFile && FileBytesEnabled)
-                await TryUploadLocalBytesAsync(kid.Id, childFull, kid.Name, ct).ConfigureAwait(false);
+                await TryUploadLocalBytesAsync(kid.Id, childFull, childRel, ct).ConfigureAwait(false);
             dirty.Add(childRel);
             applied++;
 

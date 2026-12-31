@@ -12,6 +12,7 @@ public class CloudFolderSynchronizer
     private readonly CloudApiService _api;
     private readonly JsonSyncMetadataStore _store;
     private readonly SyncEngine _engine;
+    private readonly MappedSyncLiveStatusStore _liveStatusStore;
     private Action<string>? _liveStatusSink;
 
     /// <summary>LFB1: default bytes-on. Metadata-only Sync when false.</summary>
@@ -33,6 +34,7 @@ public class CloudFolderSynchronizer
         _api = api;
         _store = store ?? new JsonSyncMetadataStore();
         _engine = new SyncEngine(_store, _api);
+        _liveStatusStore = new MappedSyncLiveStatusStore(_store.DirectoryPath);
         SyncLog = syncLog ?? new MappedSyncLog();
     }
 
@@ -42,7 +44,10 @@ public class CloudFolderSynchronizer
         _engine.FileBytesEnabled = FileBytesEnabled();
         _engine.OnLiveStatus = live =>
         {
-            _liveStatusSink?.Invoke(MappedSyncStatusFormat.FormatStatus(live));
+            // LDS1 / SPS1: UI paints the sidecar StatusText. Cheap dispatcher status-text paint only.
+            var painted = _liveStatusStore.ReadStatusText()
+                          ?? MappedSyncStatusFormat.FormatStatus(live);
+            _liveStatusSink?.Invoke(painted);
             SyncLog.Append(live);
         };
         _engine.OnRootPipelineStepAsync = (_, _) => Task.CompletedTask;

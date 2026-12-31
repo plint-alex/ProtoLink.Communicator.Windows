@@ -28,8 +28,12 @@ public sealed class JsonSyncMetadataStore
             "ProtoLinkCommunicator");
         Directory.CreateDirectory(dir);
         _filePath = Path.Combine(dir, "cloud-sync-metadata.json");
+        DirectoryPath = dir;
         // Defer Load() until first read/write — MainWindow ctor must not parse multi‑MB meta before Show (P0 visible window).
     }
+
+    /// <summary>SPS1: sidecar live status lives next to this store, not inside the 10 MB meta JSON.</summary>
+    internal string DirectoryPath { get; }
 
     /// <summary>LFB1: parse the JSON store off the UI thread so expand does not block on first 9.7MB load.</summary>
     public void WarmLoad() => EnsureLoaded();

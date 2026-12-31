@@ -26,11 +26,13 @@ public sealed partial class SyncEngine
     private SyncMappingInfo? _activityMapping;
     private MappedSyncPipelineStep _activityStep;
     private IReadOnlyList<SyncMappingInfo>? _reconcileMappings;
+    private readonly MappedSyncLiveStatusStore _liveStatusStore;
 
     public SyncEngine(JsonSyncMetadataStore store, CloudApiService api)
     {
         _store = store;
         _api = api;
+        _liveStatusStore = new MappedSyncLiveStatusStore(store.DirectoryPath);
     }
 
     public Task ReconcileAllAsync(
@@ -210,7 +212,7 @@ public sealed partial class SyncEngine
         List<FsEntry> snap;
         try
         {
-            snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
+            snap = SnapshotMappedFs(mapping.LocalRootPath, computeContentHashes: false);
         }
         catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
                                    || ex is IOException or UnauthorizedAccessException)
@@ -266,7 +268,7 @@ public sealed partial class SyncEngine
     {
         _activityMapping = mapping;
         _activityStep = step;
-        EmitLive(mapping, step, fileName: null, MappedSyncByteDirection.None);
+        EmitLive(mapping, step, fileName: null, MappedSyncByteDirection.None, relativePath: "");
         if (OnRootPipelineStepAsync == null)
             return;
         try
@@ -284,18 +286,31 @@ public sealed partial class SyncEngine
         SyncMappingInfo mapping,
         MappedSyncPipelineStep step,
         string? fileName,
-        MappedSyncByteDirection direction)
+        MappedSyncByteDirection direction,
+        string? relativePath = null)
     {
+        var live = new MappedSyncLiveStatus(
+            MappedSyncStatusFormat.FolderLabel(mapping),
+            step,
+            fileName,
+            direction,
+            MappedSyncStatusFormat.DisplayRelativePath(relativePath));
+        try
+        {
+            _liveStatusStore.Write(live);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"SPS1 live status store: {ex.GetType().Name}: {ex.Message}");
+        }
+
         var cb = OnLiveStatus;
         if (cb == null)
             return;
         try
         {
-            cb(new MappedSyncLiveStatus(
-                MappedSyncStatusFormat.FolderLabel(mapping),
-                step,
-                fileName,
-                direction));
+            cb(live);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -303,6 +318,25 @@ public sealed partial class SyncEngine
                 $"LFB1 live status: {ex.GetType().Name}: {ex.Message}");
         }
     }
+
+    private void EmitWalkFolder(string? relativePath)
+    {
+        if (_activityMapping == null)
+            return;
+        var step = _activityStep == default ? MappedSyncPipelineStep.LocalStore : _activityStep;
+        EmitLive(
+            _activityMapping,
+            step,
+            fileName: null,
+            MappedSyncByteDirection.None,
+            relativePath);
+    }
+
+    private List<FsEntry> SnapshotMappedFs(
+        string rootPath,
+        bool computeContentHashes = true,
+        Func<string, bool>? skipRelativePath = null) =>
+        SnapshotFs(rootPath, computeContentHashes, skipRelativePath, EmitWalkFolder);
 
     private void ReportByteActivity(string? relativePath, MappedSyncByteDirection direction)
     {
@@ -313,7 +347,12 @@ public sealed partial class SyncEngine
         var fileName = SyncPathUtil.NameOf(relativePath);
         if (string.IsNullOrWhiteSpace(fileName))
             fileName = relativePath.Trim();
-        EmitLive(_activityMapping, MappedSyncPipelineStep.FileBytes, fileName, direction);
+        EmitLive(
+            _activityMapping,
+            MappedSyncPipelineStep.FileBytes,
+            fileName,
+            direction,
+            SyncPathUtil.ParentOf(relativePath));
     }
 
     /// <summary>
@@ -548,7 +587,7 @@ public sealed partial class SyncEngine
             {
                 // Listed CloudFile with no blob (live MSC3 leftover: AddEntity without AddFile).
                 // Local bytes are the source of truth — upload, bind hash, keep LastSync honest.
-                if (await TryUploadLocalBytesAsync(meta.RemoteId, full, SyncPathUtil.NameOf(meta.RelativePath), ct))
+                if (await TryUploadLocalBytesAsync(meta.RemoteId, full, meta.RelativePath, ct))
                 {
                     meta.SizeBytes = localSize.Value;
                     meta.ContentHash = localHash;
@@ -725,7 +764,7 @@ public sealed partial class SyncEngine
 
     private void RecomputeFolderSizes(SyncMappingInfo mapping)
     {
-        var snap = SnapshotFs(mapping.LocalRootPath)
+        var snap = SnapshotMappedFs(mapping.LocalRootPath)
             .GroupBy(e => SyncPathUtil.Normalize(e.RelativePath), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         foreach (var item in _store.GetAll(mapping.Id).Where(i => i.IsFolder))
@@ -779,7 +818,7 @@ public sealed partial class SyncEngine
         // AutoPush must not SHA-256 the whole Protolink.ru tree (~71s) inside a 60s budget.
         // Same-size local edits still classify on the next full Sync hash compare.
         // MSC3: snapshot every mapped path (Agents queues included).
-        var snap = SnapshotFs(
+        var snap = SnapshotMappedFs(
             mapping.LocalRootPath,
             computeContentHashes: false);
         var meta = _store.GetAll(mapping.Id);
@@ -961,7 +1000,7 @@ public sealed partial class SyncEngine
                             // AutoPush has no Walk inventory. Listing already proved the CloudFile.
                             // AddFile keeps a missing blob honest without a getFile per leftover.
                             if (len > 0)
-                                await TryUploadLocalBytesAsync(existingRemote.Entry.Id, full, name, ct);
+                                await TryUploadLocalBytesAsync(existingRemote.Entry.Id, full, path, ct);
                             continue;
                         }
                         var remoteSize = existingRemote.Entry.SizeBytes;
@@ -986,7 +1025,7 @@ public sealed partial class SyncEngine
                         if (remoteBytes == null)
                         {
                             var uploaded = await TryUploadLocalBytesAsync(
-                                existingRemote.Entry.Id, full, name, ct);
+                                existingRemote.Entry.Id, full, path, ct);
                             if (!uploaded)
                             {
                                 SyncRemoteDownload.LogFailed(
@@ -1126,7 +1165,7 @@ public sealed partial class SyncEngine
                         {
                             if (CloudTransferAbortGate.IsAborted(id))
                                 continue;
-                            await TryUploadLocalBytesAsync(id, addFull, addName, ct);
+                            await TryUploadLocalBytesAsync(id, addFull, path, ct);
                         }
                         continue;
                     }
@@ -1510,7 +1549,7 @@ public sealed partial class SyncEngine
                                 // Sized listings keep ApplyCompare / ApplyLocal as the blob path.
                                 if (FileBytesEnabled && len > 0 && add.Remote.SizeBytes is null or 0)
                                     await TryUploadLocalBytesAsync(
-                                            add.Remote.Id, full, add.Remote.Name, ct)
+                                            add.Remote.Id, full, add.RelativePath, ct)
                                         .ConfigureAwait(false);
                                 applied++;
                             }
@@ -1736,7 +1775,7 @@ public sealed partial class SyncEngine
                     if (remoteBytes == null)
                     {
                         var uploaded = await TryUploadLocalBytesAsync(
-                            meta.RemoteId, full, SyncPathUtil.NameOf(meta.RelativePath), ct);
+                            meta.RemoteId, full, meta.RelativePath, ct);
                         if (!uploaded)
                         {
                             meta.SyncPhase = CloudItemSyncStatus.PhaseFailed;
@@ -1797,6 +1836,12 @@ public sealed partial class SyncEngine
         HashSet<string>? seenPaths = null,
         Action<IReadOnlyList<RemoteLocated>>? onFolderListed = null)
     {
+        if (_activityMapping != null)
+        {
+            _activityStep = MappedSyncPipelineStep.CloudMeta;
+            EmitWalkFolder(relativeParent);
+        }
+
         visitedIds ??= new HashSet<Guid>();
         seenPaths ??= new HashSet<string>(StringComparer.Ordinal);
         // Parallel folder listings: MyNotesFolder has ~3.5k folders; concurrency 2 + DevTools
@@ -1827,6 +1872,7 @@ public sealed partial class SyncEngine
         IReadOnlyDictionary<Guid, SyncItemMeta> metaByRemoteId,
         Action<IReadOnlyList<RemoteLocated>>? onFolderListed = null)
     {
+        EmitWalkFolder(relativeParent);
         // Cold bootstrap (empty meta): IncludeValues listing per folder.
         // Warm reconcile: structure-only first; if every CloudFile/Folder child is already in meta,
         // reuse RelativePath names (MyNotesFolder ~3.5k folders stay cheap). Any unknown child →
@@ -2270,7 +2316,7 @@ public sealed partial class SyncEngine
                         mapping, p.RelativePath, id, p.ParentId, p.FullPath, p.SizeBytes,
                         DateTime.UtcNow, p.ContentHash);
                     if (new FileInfo(p.FullPath).Length > 0)
-                        await TryUploadLocalBytesAsync(id, p.FullPath, p.Name, ct);
+                        await TryUploadLocalBytesAsync(id, p.FullPath, p.RelativePath, ct);
                 }
 
                 applied++;
@@ -2296,7 +2342,7 @@ public sealed partial class SyncEngine
         var forceDirty = new HashSet<string>(StringComparer.Ordinal);
         InventoryLocalIntoStore(mapping);
         await HealMappedQueueMovesAsync(mapping, forceDirty, ct).ConfigureAwait(false);
-        var fs = SnapshotFs(mapping.LocalRootPath)
+        var fs = SnapshotMappedFs(mapping.LocalRootPath)
             .OrderBy(e => e.RelativePath.Count(c => c == '/'))
             .ThenBy(e => e.IsFolder ? 0 : 1)
             .ToList();
@@ -2528,11 +2574,13 @@ public sealed partial class SyncEngine
     public static List<FsEntry> SnapshotFs(
         string rootPath,
         bool computeContentHashes = true,
-        Func<string, bool>? skipRelativePath = null)
+        Func<string, bool>? skipRelativePath = null,
+        Action<string>? onWalkFolder = null)
     {
         var result = new List<FsEntry>();
         if (!Directory.Exists(rootPath)) return result;
         var rootFull = Path.GetFullPath(rootPath);
+        onWalkFolder?.Invoke("");
 
         var folderSizes = new Dictionary<string, long>(StringComparer.Ordinal);
         try
@@ -2542,6 +2590,7 @@ public sealed partial class SyncEngine
                 var rel = SyncPathUtil.Normalize(Path.GetRelativePath(rootFull, dir));
                 if (skipRelativePath?.Invoke(rel) == true) continue;
                 folderSizes[rel] = 0;
+                onWalkFolder?.Invoke(rel);
             }
         }
         catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
@@ -2564,6 +2613,7 @@ public sealed partial class SyncEngine
         {
             var rel = SyncPathUtil.Normalize(Path.GetRelativePath(rootFull, file));
             if (skipRelativePath?.Invoke(rel) == true) continue;
+            onWalkFolder?.Invoke(SyncPathUtil.ParentOf(rel));
             try
             {
                 var info = new FileInfo(file);
@@ -2656,15 +2706,18 @@ public sealed partial class SyncEngine
     private async Task<bool> TryUploadLocalBytesAsync(
         Guid remoteId,
         string full,
-        string name,
+        string relativePath,
         CancellationToken ct)
     {
         if (CloudTransferAbortGate.IsAborted(remoteId))
             return false;
-        ReportByteActivity(name, MappedSyncByteDirection.Upload);
+        var name = SyncPathUtil.NameOf(relativePath);
+        if (string.IsNullOrWhiteSpace(name))
+            name = relativePath.Trim();
+        ReportByteActivity(relativePath, MappedSyncByteDirection.Upload);
         if (!File.Exists(full))
         {
-            SyncMissingLocalPath.Log("TryUploadLocalBytes", name, full);
+            SyncMissingLocalPath.Log("TryUploadLocalBytes", relativePath, full);
             return false;
         }
         try
@@ -2770,7 +2823,7 @@ public sealed partial class SyncEngine
     {
         if (!Directory.Exists(mapping.LocalRootPath))
             return false;
-        var snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false);
+        var snap = SnapshotMappedFs(mapping.LocalRootPath, computeContentHashes: false);
         var unset = SyncFolderCompleteSettle.CountUnsetLocalPaths(
             snap.Select(e => e.RelativePath),
             SyncFolderCompleteSettle.BoundMetaRelativePaths(_store.GetAll(mapping.Id)));

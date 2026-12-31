@@ -600,7 +600,7 @@ public sealed partial class SyncEngine
         HashSet<string> remotePaths,
         ISet<string> inventoryUnknownRels)
     {
-        var snap = SnapshotFs(mapping.LocalRootPath, computeContentHashes: false)
+        var snap = SnapshotMappedFs(mapping.LocalRootPath, computeContentHashes: false)
             .OrderByDescending(e => SyncPathUtil.Normalize(e.RelativePath).Count(c => c == '/'));
         foreach (var entry in snap)
         {

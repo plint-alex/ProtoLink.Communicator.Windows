@@ -11,12 +11,13 @@ public enum MappedSyncByteDirection
     Upload = 2
 }
 
-/// <summary>Live mapped-Sync activity: current root folder, pipeline step, optional file + direction.</summary>
+/// <summary>Live mapped-Sync activity: current root folder, pipeline step, optional file + direction, nested relative path.</summary>
 public readonly record struct MappedSyncLiveStatus(
     string FolderName,
     MappedSyncPipelineStep Step,
     string? FileName,
-    MappedSyncByteDirection Direction);
+    MappedSyncByteDirection Direction,
+    string RelativePath = "");
 
 /// <summary>
 /// Formats LFB1 pipeline status. Lines start with <c>Syncing</c> so BF1 Cancel stays available.
@@ -49,18 +50,28 @@ public static class MappedSyncStatusFormat
         _ => ""
     };
 
+    /// <summary>SPS1: relative path under the map root with <c>/</c> separators.</summary>
+    public static string DisplayRelativePath(string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+            return "";
+        return relativePath.Replace('\\', '/').Trim('/');
+    }
+
     public static string FormatStatus(MappedSyncLiveStatus live)
     {
         var folder = string.IsNullOrWhiteSpace(live.FolderName) ? "folder" : live.FolderName.Trim();
         var step = StepLabel(live.Step);
+        var rel = DisplayRelativePath(live.RelativePath);
+        var nested = string.IsNullOrEmpty(rel) ? folder : $"{folder} · {rel}";
         if (live.Step == MappedSyncPipelineStep.FileBytes
             && live.Direction != MappedSyncByteDirection.None
             && !string.IsNullOrWhiteSpace(live.FileName))
         {
-            return $"Syncing {folder} · {step} · {DirectionLabel(live.Direction)} · {live.FileName.Trim()}";
+            return $"Syncing {nested} · {step} · {DirectionLabel(live.Direction)} · {live.FileName.Trim()}";
         }
 
-        return $"Syncing {folder} · {step}";
+        return $"Syncing {nested} · {step}";
     }
 
     public static string FormatLogLine(MappedSyncLiveStatus live, DateTime localNow)
