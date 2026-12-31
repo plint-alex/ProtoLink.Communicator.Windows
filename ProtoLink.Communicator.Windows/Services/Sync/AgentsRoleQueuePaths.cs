@@ -155,6 +155,27 @@ internal static class AgentsRoleQueuePaths
         return path.Length > prefix.Length;
     }
 
+    /// <summary>
+    /// Queue-task shell or a path inside it. Large-map leftover bind before the Cloud walk
+    /// covers these trees only, not leftover <c>bin/**</c> / <c>obj/**</c> native uploads.
+    /// </summary>
+    public static bool IsQueueTaskWork(string relativePath)
+    {
+        return TryParseQueueTaskFolder(relativePath, out _, out _, out _)
+               || IsNestedUnderQueueTask(relativePath);
+    }
+
+    /// <summary>
+    /// Build output under a leftover task. Large-map leftover bind defers these file
+    /// uploads to FileBytes so native AddFile cannot stall the CloudMeta walk.
+    /// </summary>
+    public static bool IsDeferredLeftoverBuildOutput(string relativePath)
+    {
+        var path = "/" + SyncPathUtil.Normalize(relativePath) + "/";
+        return path.Contains("/bin/", StringComparison.OrdinalIgnoreCase)
+               || path.Contains("/obj/", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Same role/mailbox + leaf under a (possibly different) queue.</summary>
     public static bool SameQueueTaskLeaf(string leftPath, string rightPath)
     {

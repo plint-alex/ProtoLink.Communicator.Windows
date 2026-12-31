@@ -562,10 +562,11 @@ public class SyncMappedLeftoverEvidenceUploadTests
         var nextAt = src.IndexOf("private void InventoryLocalIntoStore", oneRootAt, StringComparison.Ordinal);
         Assert.True(nextAt > oneRootAt, "InventoryLocalIntoStore must follow ReconcileOneRootAsync");
         var body = src.Substring(oneRootAt, nextAt - oneRootAt);
-        var leftoverAt = body.IndexOf("ApplyLocalUntilSettledAsync", StringComparison.Ordinal);
+        var leftoverAt = body.IndexOf("BindUnboundMappedQueueLeftoversAsync", StringComparison.Ordinal);
         var walkAt = body.IndexOf("WalkRemoteAsync", StringComparison.Ordinal);
-        Assert.True(leftoverAt >= 0, "large-map Reconcile must ApplyLocal leftover before the Cloud walk");
-        Assert.True(walkAt > leftoverAt, "ApplyLocal leftover must run before WalkRemoteAsync on the large map");
+        Assert.True(leftoverAt >= 0, "large-map Reconcile must bind leftover queue-task files before the Cloud walk");
+        Assert.True(walkAt > leftoverAt, "leftover queue-task bind must run before WalkRemoteAsync on the large map");
+        Assert.DoesNotContain("ResumeUnfinishedCloudMeta()", body);
         Assert.Contains("AutoPushMaxBoundItems", body);
     }
 
@@ -641,6 +642,181 @@ public class SyncMappedLeftoverEvidenceUploadTests
     }
 
     [Fact]
+    public async Task Reconcile_LargeMap_LeftoverNativeAddFileHang_StillBindsProgressEvidenceBeforeWalk()
+    {
+        var fx = CreateBoundFolderFixture(includeEvidenceOnCloud: true);
+        var testerRoleId = Guid.NewGuid();
+        var doneId = Guid.NewGuid();
+        var progressId = Guid.NewGuid();
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "done"));
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "progress"));
+        var nativeDir = Path.Combine(
+            fx.Root, "Agents", "roles", "tester", "done", "P1-leftover-native",
+            "live-verify", "bin", "release", "native");
+        Directory.CreateDirectory(nativeDir);
+        File.WriteAllBytes(Path.Combine(nativeDir, "webview2loader.dll"), new byte[] { 1, 2, 3, 4 });
+        var leftoverDir = Path.Combine(
+            fx.Root, "Agents", "roles", "tester", "progress", "P1-leftover-progress");
+        var leftoverEvidence = Path.Combine(leftoverDir, "evidence");
+        Directory.CreateDirectory(leftoverEvidence);
+        File.WriteAllText(Path.Combine(leftoverDir, "index.html"), "leftover-body");
+        File.WriteAllText(Path.Combine(leftoverEvidence, "win-qs.png"), "png-bytes");
+
+        fx.Store.Upsert(Folder(fx.Mapping.Id, fx.Ids.RolesId, testerRoleId, "Agents/roles/tester"));
+        fx.Store.Upsert(Folder(fx.Mapping.Id, testerRoleId, doneId, "Agents/roles/tester/done"));
+        fx.Store.Upsert(Folder(fx.Mapping.Id, testerRoleId, progressId, "Agents/roles/tester/progress"));
+
+        var handler = new EvidenceHandler(fx) { HangNativeAddFile = true };
+        handler.SeedChild(fx.Ids.RolesId, testerRoleId, CloudEntityCodes.TypeCloudFolderId, "tester");
+        handler.SeedChild(testerRoleId, doneId, CloudEntityCodes.TypeCloudFolderId, "done");
+        handler.SeedChild(testerRoleId, progressId, CloudEntityCodes.TypeCloudFolderId, "progress");
+        for (var i = 0; i < 501; i++)
+        {
+            var name = $"bulk-{i:D3}.txt";
+            File.WriteAllText(Path.Combine(fx.Root, name), "x");
+            var id = Guid.NewGuid();
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = fx.Mapping.Id,
+                RemoteId = id,
+                ParentRemoteId = fx.Ids.CloudFolderId,
+                RelativePath = name,
+                IsFolder = false,
+                SizeBytes = 1,
+                ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("x"))
+            });
+            handler.SeedChild(fx.Ids.CloudFolderId, id, CloudEntityCodes.TypeCloudFileId, name);
+        }
+
+        Guid folderAtFirstCloudMeta = Guid.Empty;
+        Guid fileAtFirstCloudMeta = Guid.Empty;
+        var sawCloudMeta = false;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http))
+        {
+            OnLiveStatus = status =>
+            {
+                if (sawCloudMeta || status.Step != MappedSyncPipelineStep.CloudMeta)
+                    return;
+                sawCloudMeta = true;
+                folderAtFirstCloudMeta = RemoteIdOrEmpty(
+                    fx, "Agents/roles/tester/progress/P1-leftover-progress");
+                fileAtFirstCloudMeta = RemoteIdOrEmpty(
+                    fx, "Agents/roles/tester/progress/P1-leftover-progress/evidence/win-qs.png");
+                cts.Cancel();
+            }
+        };
+
+        try
+        {
+            await engine.ReconcileAllAsync(new[] { fx.Mapping }, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Native AddFile may hang after CloudMeta; leftover progress evidence must already be bound.
+        }
+
+        Assert.True(sawCloudMeta, "leftover native AddFile hang must not stall CloudMeta");
+        Assert.NotEqual(Guid.Empty, folderAtFirstCloudMeta);
+        Assert.NotEqual(Guid.Empty, fileAtFirstCloudMeta);
+        AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress/evidence/win-qs.png");
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
+    public async Task Reconcile_LargeMap_ResumeCloudMeta_BindsLeftoverEvidenceWithoutNativeAddFile()
+    {
+        var fx = CreateBoundFolderFixture(includeEvidenceOnCloud: true);
+        var testerRoleId = Guid.NewGuid();
+        var doneId = Guid.NewGuid();
+        var progressId = Guid.NewGuid();
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "done"));
+        Directory.CreateDirectory(Path.Combine(fx.Root, "Agents", "roles", "tester", "progress"));
+        var nativeDir = Path.Combine(
+            fx.Root, "Agents", "roles", "tester", "done", "P1-leftover-native",
+            "live-verify", "bin", "release", "native");
+        Directory.CreateDirectory(nativeDir);
+        File.WriteAllBytes(Path.Combine(nativeDir, "webview2loader.dll"), new byte[] { 1, 2, 3, 4 });
+        var leftoverDir = Path.Combine(
+            fx.Root, "Agents", "roles", "tester", "progress", "P1-leftover-progress");
+        var leftoverEvidence = Path.Combine(leftoverDir, "evidence");
+        Directory.CreateDirectory(leftoverEvidence);
+        File.WriteAllText(Path.Combine(leftoverDir, "index.html"), "leftover-body");
+        File.WriteAllText(Path.Combine(leftoverEvidence, "win-qs.png"), "png-bytes");
+
+        fx.Store.Upsert(Folder(fx.Mapping.Id, fx.Ids.RolesId, testerRoleId, "Agents/roles/tester"));
+        fx.Store.Upsert(Folder(fx.Mapping.Id, testerRoleId, doneId, "Agents/roles/tester/done"));
+        fx.Store.Upsert(Folder(fx.Mapping.Id, testerRoleId, progressId, "Agents/roles/tester/progress"));
+
+        var handler = new EvidenceHandler(fx) { HangNativeAddFile = true };
+        handler.SeedChild(fx.Ids.RolesId, testerRoleId, CloudEntityCodes.TypeCloudFolderId, "tester");
+        handler.SeedChild(testerRoleId, doneId, CloudEntityCodes.TypeCloudFolderId, "done");
+        handler.SeedChild(testerRoleId, progressId, CloudEntityCodes.TypeCloudFolderId, "progress");
+        for (var i = 0; i < 501; i++)
+        {
+            var name = $"bulk-{i:D3}.txt";
+            File.WriteAllText(Path.Combine(fx.Root, name), "x");
+            var id = Guid.NewGuid();
+            fx.Store.Upsert(new SyncItemMeta
+            {
+                MappingId = fx.Mapping.Id,
+                RemoteId = id,
+                ParentRemoteId = fx.Ids.CloudFolderId,
+                RelativePath = name,
+                IsFolder = false,
+                SizeBytes = 1,
+                ContentHash = ContentHashUtil.Sha256Hex(Encoding.UTF8.GetBytes("x"))
+            });
+            handler.SeedChild(fx.Ids.CloudFolderId, id, CloudEntityCodes.TypeCloudFileId, name);
+        }
+
+        new MappedSyncResumeCursorStore(fx.MetaDir).Save(new MappedSyncResumeCursor
+        {
+            MappingId = fx.Mapping.Id,
+            Step = MappedSyncPipelineStep.CloudMeta,
+            RelativePath = "",
+            SettledFolders = new List<string> { "" },
+            Complete = false
+        });
+
+        Guid fileAtFirstCloudMeta = Guid.Empty;
+        var sawCloudMeta = false;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+        var engine = new SyncEngine(fx.Store, new CloudApiService(http))
+        {
+            OnLiveStatus = status =>
+            {
+                if (sawCloudMeta || status.Step != MappedSyncPipelineStep.CloudMeta)
+                    return;
+                sawCloudMeta = true;
+                fileAtFirstCloudMeta = RemoteIdOrEmpty(
+                    fx, "Agents/roles/tester/progress/P1-leftover-progress/evidence/win-qs.png");
+                cts.Cancel();
+            }
+        };
+
+        try
+        {
+            await engine.ReconcileAllAsync(new[] { fx.Mapping }, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Resume must reach CloudMeta; leftover evidence binds before that walk.
+        }
+
+        Assert.True(sawCloudMeta, "CloudMeta resume must reach CloudMeta after MSC3 inventory");
+        Assert.NotEqual(Guid.Empty, fileAtFirstCloudMeta);
+        AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress/evidence/win-qs.png");
+
+        TryDelete(fx.Root);
+        TryDelete(fx.MetaDir);
+    }
+
+    [Fact]
     public void HealMappedQueueMoves_LargeMap_SkipsBindLeftoverBeforeLeftoverApplyLocal()
     {
         var healPath = FindRepoFile("ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.QueueMoveHeal.cs");
@@ -663,13 +839,13 @@ public class SyncMappedLeftoverEvidenceUploadTests
         var inventoryAt = src.IndexOf("private void InventoryLocalIntoStore", oneRootAt, StringComparison.Ordinal);
         var oneRoot = src.Substring(oneRootAt, inventoryAt - oneRootAt);
         Assert.Contains("InventoryLocalIntoStore(mapping);", oneRoot);
-        var leftoverAt = oneRoot.IndexOf("ApplyLocalUntilSettledAsync", StringComparison.Ordinal);
+        var leftoverAt = oneRoot.IndexOf("BindUnboundMappedQueueLeftoversAsync", StringComparison.Ordinal);
         var bindAfterAt = oneRoot.IndexOf("BindLeftoverQueueTaskFilesAsync", StringComparison.Ordinal);
         var walkAt = oneRoot.IndexOf("WalkRemoteAsync", StringComparison.Ordinal);
         Assert.True(leftoverAt >= 0 && walkAt > leftoverAt,
-            "ApplyLocal leftover must run before WalkRemoteAsync on the large map");
+            "leftover queue-task bind must run before WalkRemoteAsync on the large map");
         Assert.True(bindAfterAt > leftoverAt,
-            "large-map leftover ApplyLocal must run before BindLeftoverQueueTaskFiles");
+            "large-map leftover queue-task bind must run before BindLeftoverQueueTaskFiles");
 
         var resumeSkipAt = oneRoot.IndexOf("ResumeSkipsLocalInventory", StringComparison.Ordinal);
         var inventoryCallAt = oneRoot.IndexOf("InventoryLocalIntoStore(mapping);", StringComparison.Ordinal);
@@ -687,13 +863,13 @@ public class SyncMappedLeftoverEvidenceUploadTests
         var nextAt = src.IndexOf("private void InventoryLocalIntoStore", oneRootAt, StringComparison.Ordinal);
         Assert.True(nextAt > oneRootAt, "InventoryLocalIntoStore must follow ReconcileOneRootAsync");
         var body = src.Substring(oneRootAt, nextAt - oneRootAt);
-        var leftoverAt = body.IndexOf("ApplyLocalUntilSettledAsync", StringComparison.Ordinal);
+        var leftoverAt = body.IndexOf("BindUnboundMappedQueueLeftoversAsync", StringComparison.Ordinal);
         var pruneAt = body.IndexOf("PruneHiddenMappedByIdAsync", StringComparison.Ordinal);
         var walkAt = body.IndexOf("WalkRemoteAsync", StringComparison.Ordinal);
-        Assert.True(leftoverAt >= 0, "large-map Reconcile must ApplyLocal leftover");
+        Assert.True(leftoverAt >= 0, "large-map Reconcile must bind leftover queue-task files");
         Assert.True(pruneAt > leftoverAt,
-            "large-map leftover ApplyLocal must run before by-id hide prune of every bound row");
-        Assert.True(walkAt > leftoverAt, "ApplyLocal leftover must run before WalkRemoteAsync on the large map");
+            "large-map leftover queue-task bind must run before by-id hide prune of every bound row");
+        Assert.True(walkAt > leftoverAt, "leftover queue-task bind must run before WalkRemoteAsync on the large map");
         Assert.Contains("AutoPushMaxBoundItems", body);
     }
 
@@ -753,7 +929,8 @@ public class SyncMappedLeftoverEvidenceUploadTests
         }
         catch (OperationCanceledException)
         {
-            // By-id hide prune may still hang after leftover bind; leftover must already be bound.
+            // By-id hide prune may still hang after leftover bind; leftover evidence must already be bound.
+            // Native / bin uploads stay FileBytes so leftover bind cannot stall on native AddFile.
         }
 
         Assert.True(handler.GetEntitiesByIdCount == 0 || RemoteIdOrEmpty(
@@ -762,7 +939,16 @@ public class SyncMappedLeftoverEvidenceUploadTests
         AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress");
         AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress/index.html");
         AssertBound(fx, "Agents/roles/tester/progress/P1-leftover-progress/evidence/win-qs.png");
-        AssertBound(fx, "Agents/roles/tester/done/P1-leftover-native/live-verify/bin/release/native/webview2loader.dll");
+        var nativeId = RemoteIdOrEmpty(
+            fx, "Agents/roles/tester/done/P1-leftover-native/live-verify/bin/release/native/webview2loader.dll");
+        if (nativeId == Guid.Empty)
+        {
+            Assert.Null(fx.Store.GetLastSyncUtc(fx.Mapping.Id));
+        }
+        else
+        {
+            AssertBound(fx, "Agents/roles/tester/done/P1-leftover-native/live-verify/bin/release/native/webview2loader.dll");
+        }
 
         TryDelete(fx.Root);
         TryDelete(fx.MetaDir);
@@ -1176,6 +1362,8 @@ public class SyncMappedLeftoverEvidenceUploadTests
         public int DeleteEntityCount { get; private set; }
         public bool HangGetFile { get; init; }
         public bool HangById { get; init; }
+        public bool HangNativeAddFile { get; init; }
+        private string _lastAddFileBody = "";
 
         public void SeedChild(Guid parent, Guid id, Guid type, string code) =>
             Seed(parent, id, type, code);
@@ -1267,6 +1455,11 @@ public class SyncMappedLeftoverEvidenceUploadTests
             if (path.Contains("addFile", StringComparison.OrdinalIgnoreCase))
             {
                 AddFileCount++;
+                if (HangNativeAddFile)
+                    await BufferAddFileContentAsync(request, cancellationToken).ConfigureAwait(false);
+                if (HangNativeAddFile
+                    && _lastAddFileBody.IndexOf("webview2loader.dll", StringComparison.OrdinalIgnoreCase) >= 0)
+                    await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
                 var idText = request.RequestUri?.Query ?? "";
                 await CaptureBlobAsync(request, cancellationToken).ConfigureAwait(false);
                 _ = idText;
@@ -1377,6 +1570,22 @@ public class SyncMappedLeftoverEvidenceUploadTests
             var type = existing.Type == Guid.Empty ? CloudEntityCodes.TypeCloudFolderId : existing.Type;
             var code = string.IsNullOrEmpty(existing.Code) ? "P1-move-test" : existing.Code;
             Seed(parent, child, type, code);
+        }
+
+        private async Task BufferAddFileContentAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            _lastAddFileBody = "";
+            if (request.Content == null)
+                return;
+            var contentType = request.Content.Headers.ContentType;
+            var raw = await request.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            _lastAddFileBody = Encoding.UTF8.GetString(raw);
+            var restored = new ByteArrayContent(raw);
+            if (contentType != null)
+                restored.Headers.ContentType = contentType;
+            request.Content = restored;
         }
 
         private async Task CaptureBlobAsync(HttpRequestMessage request, CancellationToken cancellationToken)

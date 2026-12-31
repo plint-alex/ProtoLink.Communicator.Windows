@@ -170,18 +170,16 @@ public sealed partial class SyncEngine
         // cloud meta on leftover live-verify/bin native; nested evidence stayed empty
         // RemoteId. Upload leftover after heal, before that prune. Small maps stay
         // walk-then-ApplyLocal. LastSync still refuses unbound files.
-        // Live 1.2.118: CloudMeta resume inventoried leftover native · local, then
-        // leftover ApplyLocal hung the pass before WalkRemote. Resume must reach
-        // the CloudMeta walk after MSC3 inventory; leftover still runs at FileBytes.
-        if (FileBytesEnabled && largeMap && !ResumeUnfinishedCloudMeta())
+        // Live 1.2.118: full leftover ApplyLocal re-snapshotted ~22k files and leftover
+        // native AddFile kept LocalStore on the last snapshot folder. Live 1.2.119:
+        // CloudMeta resume skipped leftover before WalkRemote, so nested evidence
+        // stayed empty RemoteId until FileBytes. Bind leftover queue-task trees only,
+        // including CloudMeta resume, and defer bin/obj/native AddFile to FileBytes.
+        if (FileBytesEnabled && largeMap)
         {
             var leftoverDirty = new HashSet<string>(StringComparer.Ordinal);
-            await ApplyLocalUntilSettledAsync(
-                    mapping,
-                    leftoverDirty,
-                    skipSizeUpdates: true,
-                    remoteInMapping: new List<RemoteLocated>(),
-                    ct)
+            await BindUnboundMappedQueueLeftoversAsync(
+                    mapping, leftoverDirty, ct, deferBuildOutputUpload: true)
                 .ConfigureAwait(false);
             _store.FlushBatchCheckpoint();
         }
@@ -900,6 +898,25 @@ public sealed partial class SyncEngine
     }
 
     /// <summary>
+    /// Large-map leftover bind before the Cloud walk. Queue-task trees only, so
+    /// leftover native AddFile cannot stall WalkRemote. FileBytes still uploads
+    /// deferred <c>bin/**</c> / <c>obj/**</c> leftovers.
+    /// </summary>
+    private Task BindUnboundMappedQueueLeftoversAsync(
+        SyncMappingInfo mapping,
+        HashSet<string> dirty,
+        CancellationToken ct,
+        bool deferBuildOutputUpload = true) =>
+        ApplyLocalUntilSettledAsync(
+            mapping,
+            dirty,
+            skipSizeUpdates: true,
+            remoteInMapping: new List<RemoteLocated>(),
+            ct,
+            leftoverQueueTaskOnly: true,
+            deferBuildOutputUpload: deferBuildOutputUpload);
+
+    /// <summary>
     /// SFC1: run <see cref="ApplyLocalPhaseAsync"/> until nested local Adds settle or progress stops
     /// (bounded). Remaining unset paths stay LocalOnly for UAM1/CMS1 honesty — not fake Synced.
     /// </summary>
@@ -908,14 +925,22 @@ public sealed partial class SyncEngine
         HashSet<string> dirty,
         bool skipSizeUpdates,
         List<RemoteLocated> remoteInMapping,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool leftoverQueueTaskOnly = false,
+        bool deferBuildOutputUpload = false)
     {
         var totalApplied = 0;
         for (var pass = 0; pass < SyncFolderCompleteSettle.MaxLocalSettlePasses; pass++)
         {
             ct.ThrowIfCancellationRequested();
             var last = await ApplyLocalPhaseAsync(
-                mapping, dirty, skipSizeUpdates, remoteInMapping, ct);
+                mapping,
+                dirty,
+                skipSizeUpdates,
+                remoteInMapping,
+                ct,
+                leftoverQueueTaskOnly,
+                deferBuildOutputUpload);
             totalApplied += last.Applied;
             // Persist leftover uploads so AutoPush budget cancel cannot drop file RemoteIds.
             _store.FlushBatchCheckpoint();
@@ -926,12 +951,23 @@ public sealed partial class SyncEngine
         return totalApplied;
     }
 
+    private static string LocalChangePath(LocalChange change) => change switch
+    {
+        LocalChange.Added added => added.Entry.RelativePath,
+        LocalChange.Renamed renamed => renamed.NewRelativePath,
+        LocalChange.Removed removed => removed.Meta.RelativePath ?? "",
+        LocalChange.Updated updated => updated.Meta.RelativePath ?? "",
+        _ => ""
+    };
+
     private async Task<SyncFolderCompleteSettle.PassResult> ApplyLocalPhaseAsync(
         SyncMappingInfo mapping,
         HashSet<string> dirty,
         bool skipSizeUpdates,
         List<RemoteLocated> remoteInMapping,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool leftoverQueueTaskOnly = false,
+        bool deferBuildOutputUpload = false)
     {
         var applied = 0;
         var retriableSkips = 0;
@@ -945,7 +981,13 @@ public sealed partial class SyncEngine
             computeContentHashes: false);
         var meta = _store.GetAll(mapping.Id);
 
-        var changes = _localClassifier.Classify(snap, meta);
+        IReadOnlyList<LocalChange> changes = _localClassifier.Classify(snap, meta);
+        if (leftoverQueueTaskOnly)
+        {
+            changes = changes
+                .Where(c => AgentsRoleQueuePaths.IsQueueTaskWork(LocalChangePath(c)))
+                .ToList();
+        }
         // Cloud can list the same display name twice (or multi-parent graphs); keep newest.
         var remoteByPath = remoteInMapping
             .GroupBy(x => SyncPathUtil.Normalize(x.RelativePath), StringComparer.Ordinal)
@@ -1009,6 +1051,9 @@ public sealed partial class SyncEngine
             var addFullProbe = ToFull(mapping.LocalRootPath, a.Entry.RelativePath);
             // AT-MHC-2: leftover disk after mapped CloudFile hide must not AddEntity.
             if (DeletedLocalMirrorTombstones.IsUnderTombstone(addFullProbe))
+                continue;
+            if (deferBuildOutputUpload
+                && AgentsRoleQueuePaths.IsDeferredLeftoverBuildOutput(path))
                 continue;
             try
             {

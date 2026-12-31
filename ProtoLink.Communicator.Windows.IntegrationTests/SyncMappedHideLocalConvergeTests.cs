@@ -260,9 +260,9 @@ public class SyncMappedHideLocalConvergeTests
         Assert.True(pruneAt > localAt, "AT-MHC: this root hide prune runs after local status");
         Assert.True(walkAt > pruneAt, "AT-MHC: small-map hide prune must run before this root walk/upload");
         Assert.Contains("AutoPushMaxBoundItems", engine);
-        var leftoverAt = engine.IndexOf("ApplyLocalUntilSettledAsync", localAt, StringComparison.Ordinal);
+        var leftoverAt = engine.IndexOf("BindUnboundMappedQueueLeftoversAsync", localAt, StringComparison.Ordinal);
         Assert.True(leftoverAt >= 0 && leftoverAt < pruneAt,
-            "MSC3 large-map leftover ApplyLocal must run before by-id hide prune");
+            "MSC3 large-map leftover queue-task bind must run before by-id hide prune");
     }
 
     [Fact]

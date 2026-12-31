@@ -119,11 +119,12 @@ public class MappedSyncResumeSrc1CloudMetaResumeTests
         var body = engine.Substring(oneRootAt, nextAt - oneRootAt);
         Assert.Contains("InventoryLocalIntoStore(mapping);", body);
         Assert.Contains("ResumeSkipsLocalInventory", body);
-        var leftoverAt = body.IndexOf("ApplyLocalUntilSettledAsync", StringComparison.Ordinal);
+        var leftoverAt = body.IndexOf("BindUnboundMappedQueueLeftoversAsync", StringComparison.Ordinal);
         var walkAt = body.IndexOf("WalkRemoteAsync", StringComparison.Ordinal);
         Assert.True(leftoverAt >= 0 && walkAt > leftoverAt,
-            "from-start large-map leftover ApplyLocal stays before WalkRemote");
-        Assert.Contains("ResumeUnfinishedCloudMeta", body);
+            "large-map leftover queue-task bind stays before WalkRemote");
+        Assert.Contains("deferBuildOutputUpload: true", body);
+        Assert.Contains("ResumeSkipsLocalInventory", body);
     }
 
     private static string FindRepoFile(params string[] parts)
