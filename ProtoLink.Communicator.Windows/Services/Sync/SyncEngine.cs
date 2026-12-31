@@ -38,7 +38,8 @@ public sealed partial class SyncEngine
     public Task ReconcileAllAsync(
         IReadOnlyList<SyncMappingInfo> mappings,
         CancellationToken ct = default) =>
-        _store.RunInBatchAsync(() => ReconcileAllCoreAsync(mappings, ct));
+        RunWithLockedIoHooksAsync(() =>
+            _store.RunInBatchAsync(() => ReconcileAllCoreAsync(mappings, ct)));
 
     /// <summary>
     /// AT-MHC: prune hidden mapped CloudFiles by GetEntities-by-id before leftover sibling Push.
@@ -124,6 +125,7 @@ public sealed partial class SyncEngine
         CancellationToken ct)
     {
         _activityMapping = mapping;
+        _deferredLocked.Clear();
         // Emit local status before disk inventory so live UI/log leave generic Syncing….
         await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
         InventoryLocalIntoStore(mapping);
@@ -295,6 +297,13 @@ public sealed partial class SyncEngine
             fileName,
             direction,
             MappedSyncStatusFormat.DisplayRelativePath(relativePath));
+        PublishLive(live);
+    }
+
+    private void PublishLive(MappedSyncLiveStatus live)
+    {
+        _lastLiveStatus = live;
+        _hasLastLiveStatus = true;
         try
         {
             _liveStatusStore.Write(live);
@@ -363,7 +372,7 @@ public sealed partial class SyncEngine
     public Task<int> PushLocalChangesAsync(
         IReadOnlyList<SyncMappingInfo> mappings,
         CancellationToken ct = default) =>
-        PushLocalChangesBatchedAsync(mappings, ct);
+        RunWithLockedIoHooksAsync(() => PushLocalChangesBatchedAsync(mappings, ct));
 
     private async Task<int> PushLocalChangesBatchedAsync(
         IReadOnlyList<SyncMappingInfo> mappings,
@@ -406,6 +415,9 @@ public sealed partial class SyncEngine
                 {
                     ct.ThrowIfCancellationRequested();
                     started = true;
+                    _deferredLocked.Clear();
+                    _activityMapping = mapping;
+                    _activityStep = MappedSyncPipelineStep.FileBytes;
                     var dirty = new HashSet<string>(StringComparer.Ordinal);
                     // Live UT1 LastSync is often AutoPush while PLRU walk is unfinished.
                     // Cloud-only kids must land here. Cloud-listed missing locals rematerialize
@@ -522,6 +534,8 @@ public sealed partial class SyncEngine
 
             var path = SyncPathUtil.Normalize(meta.RelativePath);
             var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
+            try
+            {
             long? localSize = File.Exists(full) ? new FileInfo(full).Length : null;
 
             // CMS1 Transferring: bytes not local yet — MaterializeTransferringFilesAsync owns download.
@@ -649,6 +663,10 @@ public sealed partial class SyncEngine
             catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
             {
                 SyncMissingLocalPath.Log("ApplyComparePhase", path, full, ex);
+            }
+            }
+            catch (Exception ex) when (TrySoftFailMappedByteIo("ApplyComparePhase", path, full, ex))
+            {
             }
         }
     }
@@ -1205,9 +1223,8 @@ public sealed partial class SyncEngine
                 pendingCreateIds.Add(tempId);
                 RememberSibling(siblingCache, parentId.Value, tempId, addName, isFolder: a.Entry.IsFolder);
             }
-            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (TrySoftFailMappedByteIo("ApplyLocalPhase.Added", path, addFullProbe, ex))
             {
-                SyncMissingLocalPath.Log("ApplyLocalPhase.Added", path, addFullProbe, ex);
             }
         }
 
@@ -1274,9 +1291,8 @@ public sealed partial class SyncEngine
             {
                 // CDC1 mid-upload abort — soft-skip this id only.
             }
-            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (TrySoftFailMappedByteIo("ApplyLocalPhase.Updated", updatedPath, full, ex))
             {
-                SyncMissingLocalPath.Log("ApplyLocalPhase.Updated", updatedPath, full, ex);
             }
         }
 
@@ -1572,7 +1588,7 @@ public sealed partial class SyncEngine
                             });
                         }
                     }
-                    catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
+                    catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex))
                     {
                         // NFR-SYNC-1: soft-fail per item; continue siblings.
                         SyncRemoteDownload.LogMaterializeFailed(
@@ -1580,6 +1596,10 @@ public sealed partial class SyncEngine
                             add.RelativePath,
                             add.Remote.Id.ToString("D"),
                             ex.Message);
+                    }
+                    catch (Exception ex) when (SyncLockedFile.IsLocked(ex))
+                    {
+                        DeferLockedMappedFile("ApplyRemotePhase.Added", add.RelativePath, ToFull(mapping.LocalRootPath, add.RelativePath), ex);
                     }
                     break;
                 }
@@ -1705,6 +1725,10 @@ public sealed partial class SyncEngine
 
             dirty.Add(SyncPathUtil.Normalize(meta.RelativePath));
         }
+        catch (Exception ex) when (SyncLockedFile.IsLocked(ex))
+        {
+            DeferLockedMappedFile("ApplyRemotePhase.Rematerialize", meta.RelativePath, full, ex);
+        }
         catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
                                   || ex is IOException or UnauthorizedAccessException)
         {
@@ -1812,6 +1836,10 @@ public sealed partial class SyncEngine
                 meta.ContentHash = bytes.Length > 0 ? ContentHashUtil.Sha256Hex(bytes) : "";
                 meta.SyncPhase = CloudItemSyncStatus.PhaseSynced;
                 _store.Upsert(meta);
+            }
+            catch (Exception ex) when (SyncLockedFile.IsLocked(ex))
+            {
+                DeferLockedMappedFile("MaterializeTransferring", meta.RelativePath, full, ex);
             }
             catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
             {
@@ -2321,9 +2349,8 @@ public sealed partial class SyncEngine
 
                 applied++;
             }
-            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (TrySoftFailMappedByteIo("ApplyLocalPhase.Added", p.RelativePath, p.FullPath, ex))
             {
-                SyncMissingLocalPath.Log("ApplyLocalPhase.Added", p.RelativePath, p.FullPath, ex);
             }
         }
 
@@ -2332,7 +2359,8 @@ public sealed partial class SyncEngine
 
     /// <summary>Overwrite server with all local files for a mapping; meta follows local.</summary>
     public Task ForcePushMappingAsync(SyncMappingInfo mapping, CancellationToken ct = default) =>
-        _store.RunInBatchAsync(() => ForcePushMappingCoreAsync(mapping, ct));
+        RunWithLockedIoHooksAsync(() =>
+            _store.RunInBatchAsync(() => ForcePushMappingCoreAsync(mapping, ct)));
 
     private async Task ForcePushMappingCoreAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
@@ -2340,6 +2368,9 @@ public sealed partial class SyncEngine
             throw new SyncException($"Local path does not exist: {mapping.LocalRootPath}");
 
         var forceDirty = new HashSet<string>(StringComparer.Ordinal);
+        _activityMapping = mapping;
+        _activityStep = MappedSyncPipelineStep.FileBytes;
+        _deferredLocked.Clear();
         InventoryLocalIntoStore(mapping);
         await HealMappedQueueMovesAsync(mapping, forceDirty, ct).ConfigureAwait(false);
         var fs = SnapshotMappedFs(mapping.LocalRootPath)
@@ -2553,16 +2584,16 @@ public sealed partial class SyncEngine
                 if (wasUnset)
                     onApplied();
             }
-            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (TrySoftFailMappedByteIo("ForcePush", path, full, ex))
             {
-                SyncMissingLocalPath.Log("ForcePush", path, full, ex);
             }
         }
     }
 
     /// <summary>Overwrite local FS with all remote files for a mapping; meta follows remote.</summary>
     public Task ForcePullMappingAsync(SyncMappingInfo mapping, CancellationToken ct = default) =>
-        _store.RunInBatchAsync(() => ForcePullMappingCoreAsync(mapping, ct));
+        RunWithLockedIoHooksAsync(() =>
+            _store.RunInBatchAsync(() => ForcePullMappingCoreAsync(mapping, ct)));
 
     /// <summary>
     /// Single-pass FS snapshot: one file enumeration + ancestor folder size rollup.
@@ -2729,10 +2760,8 @@ public sealed partial class SyncEngine
                 progress: null, cancellationToken: lease.Token);
             return !CloudTransferAbortGate.IsAborted(remoteId);
         }
-        catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
-                                  || ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (TrySoftFailMappedByteIo("TryUploadLocalBytes", relativePath, full, ex))
         {
-            SyncMissingLocalPath.Log("TryUploadLocalBytes", name, full, ex);
             return false;
         }
     }
@@ -2753,6 +2782,8 @@ public sealed partial class SyncEngine
     private async Task StampLastSyncIfSettledAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
         if (!MappedLocalPathsAreBound(mapping))
+            return;
+        if (HasDeferredLockedBytes())
             return;
         if (HasAwaitingMappedLocalBytes(mapping))
             return;
@@ -2813,6 +2844,8 @@ public sealed partial class SyncEngine
     private async Task StampLastSyncAfterPipelineAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
         if (!MappedLocalPathsAreBound(mapping))
+            return;
+        if (HasDeferredLockedBytes())
             return;
         if (await HasUnmaterializedMappedCloudRootKidsAsync(mapping, ct).ConfigureAwait(false))
             return;

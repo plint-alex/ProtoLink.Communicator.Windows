@@ -50,6 +50,7 @@ public class CloudFolderSynchronizer
             _liveStatusSink?.Invoke(painted);
             SyncLog.Append(live);
         };
+        _engine.OnLockedDeferred = file => SyncLog.AppendNote($"locked deferred {file}");
         _engine.OnRootPipelineStepAsync = (_, _) => Task.CompletedTask;
     }
 

@@ -62,6 +62,9 @@ public sealed partial class SyncEngine
     private async Task ForcePullMappingCoreAsync(SyncMappingInfo mapping, CancellationToken ct)
     {
         Directory.CreateDirectory(mapping.LocalRootPath);
+        _activityMapping = mapping;
+        _activityStep = MappedSyncPipelineStep.FileBytes;
+        _deferredLocked.Clear();
         var remotePaths = new HashSet<string>(StringComparer.Ordinal);
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);
         var visitedFolderIds = new HashSet<Guid>();
@@ -303,7 +306,8 @@ public sealed partial class SyncEngine
         if (files == 0 && !sawRemoteFile)
             throw new SyncException("Force download processed 0 files (folders only).");
 
-        _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
+        if (!HasDeferredLockedBytes())
+            _store.SetLastSyncUtc(mapping.Id, DateTime.UtcNow);
     }
 
     /// <summary>
@@ -490,6 +494,11 @@ public sealed partial class SyncEngine
                 RemoteUpdateTime = loc.Entry.UpdateTime ?? DateTime.UtcNow
             });
             return 1;
+        }
+        catch (Exception ex) when (SyncLockedFile.IsLocked(ex))
+        {
+            DeferLockedMappedFile("ForcePullMapping", path, full, ex);
+            return 0;
         }
         catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex) || ex is IOException or UnauthorizedAccessException)
         {

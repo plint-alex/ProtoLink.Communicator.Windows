@@ -17,7 +17,8 @@ public readonly record struct MappedSyncLiveStatus(
     MappedSyncPipelineStep Step,
     string? FileName,
     MappedSyncByteDirection Direction,
-    string RelativePath = "");
+    string RelativePath = "",
+    string? LockedFileName = null);
 
 /// <summary>
 /// Formats LFB1 pipeline status. Lines start with <c>Syncing</c> so BF1 Cancel stays available.
@@ -64,14 +65,21 @@ public static class MappedSyncStatusFormat
         var step = StepLabel(live.Step);
         var rel = DisplayRelativePath(live.RelativePath);
         var nested = string.IsNullOrEmpty(rel) ? folder : $"{folder} · {rel}";
+        string text;
         if (live.Step == MappedSyncPipelineStep.FileBytes
             && live.Direction != MappedSyncByteDirection.None
             && !string.IsNullOrWhiteSpace(live.FileName))
         {
-            return $"Syncing {nested} · {step} · {DirectionLabel(live.Direction)} · {live.FileName.Trim()}";
+            text = $"Syncing {nested} · {step} · {DirectionLabel(live.Direction)} · {live.FileName.Trim()}";
+        }
+        else
+        {
+            text = $"Syncing {nested} · {step}";
         }
 
-        return $"Syncing {nested} · {step}";
+        if (!string.IsNullOrWhiteSpace(live.LockedFileName))
+            return $"{text} · locked · {live.LockedFileName.Trim()}";
+        return text;
     }
 
     public static string FormatLogLine(MappedSyncLiveStatus live, DateTime localNow)
@@ -106,6 +114,8 @@ public sealed class MappedSyncLog
         var body = MappedSyncStatusFormat.FormatLogLine(live, localNow ?? DateTime.Now);
         // Drop the timestamp when de-duping identical consecutive steps.
         var key = body.Length > 9 ? body[9..] : body;
+        if (!string.IsNullOrWhiteSpace(live.LockedFileName))
+            key = key + " · wait";
         lock (_gate)
         {
             if (string.Equals(_lastBody, key, StringComparison.Ordinal))
