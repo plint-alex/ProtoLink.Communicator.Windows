@@ -136,16 +136,11 @@ public sealed partial class SyncEngine
         // Emit local status before disk inventory so live UI/log leave generic Syncing….
         // SRC1 resume must still inventory: live 1.2.114 skipped inventory on unfinished
         // CloudMeta, so a roles progress leaf that moved todo→progress never entered meta.
-        if (!ResumeSkipsLocalInventory())
-        {
-            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
-        }
-        else
-        {
-            var resumeStep = _activeCursor?.Step ?? MappedSyncPipelineStep.CloudMeta;
-            await NotifyRootPipelineStepAsync(mapping, resumeStep);
+        // Resume CloudMeta still inventories (MSC3) so queue-move leaves enter meta.
+        // That inventory is local status. CloudMeta LastWrite follows the later walk.
+        await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore);
+        if (ResumeSkipsLocalInventory())
             EmitWalkFolder(_activeCursor?.RelativePath);
-        }
 
         InventoryLocalIntoStore(mapping);
         _store.FlushBatchCheckpoint();
@@ -1993,10 +1988,7 @@ public sealed partial class SyncEngine
         Action<IReadOnlyList<RemoteLocated>>? onFolderListed = null)
     {
         if (_activityMapping != null && _activityMapping.Id == mappingId)
-        {
             _activityStep = MappedSyncPipelineStep.CloudMeta;
-            EmitWalkFolder(relativeParent);
-        }
 
         visitedIds ??= new HashSet<Guid>();
         seenPaths ??= new HashSet<string>(StringComparer.Ordinal);
@@ -2028,9 +2020,13 @@ public sealed partial class SyncEngine
         IReadOnlyDictionary<Guid, SyncItemMeta> metaByRemoteId,
         Action<IReadOnlyList<RemoteLocated>>? onFolderListed = null)
     {
+        var skipSettled = ShouldSkipSettledWalkFolder(mappingId, relativeParent);
         if (_activityMapping != null && _activityMapping.Id == mappingId)
+        {
+            PersistCloudMetaWalkCursor(mappingId, relativeParent, keepInterrupted: skipSettled);
             EmitWalkFolder(relativeParent);
-        if (ShouldSkipSettledWalkFolder(mappingId, relativeParent))
+        }
+        if (skipSettled)
         {
             var settledKids = new List<(Guid Id, string Rel, bool Settled)>();
             lock (gate)
@@ -2046,7 +2042,6 @@ public sealed partial class SyncEngine
             return;
         }
 
-        MarkWalkFolderEntered(mappingId, relativeParent);
         // Cold bootstrap (empty meta): IncludeValues listing per folder.
         // Warm reconcile: structure-only first; if every CloudFile/Folder child is already in meta,
         // reuse RelativePath names (MyNotesFolder ~3.5k folders stay cheap). Any unknown child →

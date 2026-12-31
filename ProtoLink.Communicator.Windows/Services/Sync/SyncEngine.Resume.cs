@@ -92,6 +92,17 @@ public sealed partial class SyncEngine
         }
 
         _activeCursor.SettledFolders = kept;
+        var keptItems = new List<string>();
+        foreach (var item in _activeCursor.SettledItems)
+        {
+            var path = SyncPathUtil.Normalize(item);
+            if (!CursorPathBelongsToMapping(mapping, path))
+                continue;
+            if (!keptItems.Contains(path, StringComparer.Ordinal))
+                keptItems.Add(path);
+        }
+
+        _activeCursor.SettledItems = keptItems;
         if (!CursorPathBelongsToMapping(mapping, _activeCursor.RelativePath))
             _activeCursor.RelativePath = "";
         if (!string.IsNullOrEmpty(_activeCursor.Item)
@@ -109,22 +120,27 @@ public sealed partial class SyncEngine
             || LocalPathExists(mapping, path, isFolder: false))
             return true;
         var prefix = path + "/";
-        foreach (var row in _store.GetAll(mapping.Id))
+        return _store.GetAll(mapping.Id).Any(row =>
         {
             var rel = SyncPathUtil.Normalize(row.RelativePath);
-            if (rel == path || rel.StartsWith(prefix, StringComparison.Ordinal))
-                return true;
-        }
-
-        return false;
+            return rel == path || rel.StartsWith(prefix, StringComparison.Ordinal);
+        });
     }
 
-    private void MarkWalkFolderEntered(string mappingId, string relativeParent)
+    /// <summary>
+    /// Persist CloudMeta relativePath so LastWrite follows the walk.
+    /// Settled-folder skip keeps the interrupted resume path so that folder may re-list.
+    /// </summary>
+    private void PersistCloudMetaWalkCursor(
+        string mappingId,
+        string relativeParent,
+        bool keepInterrupted = false)
     {
         if (!ActiveCursorOwns(mappingId))
             return;
         _activeCursor!.Step = MappedSyncPipelineStep.CloudMeta;
-        _activeCursor.RelativePath = SyncPathUtil.Normalize(relativeParent);
+        if (!keepInterrupted)
+            _activeCursor.RelativePath = SyncPathUtil.Normalize(relativeParent);
         PersistActiveCursor();
     }
 

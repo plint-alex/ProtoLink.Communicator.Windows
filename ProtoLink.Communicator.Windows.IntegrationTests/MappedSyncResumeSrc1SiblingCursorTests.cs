@@ -87,16 +87,97 @@ public class MappedSyncResumeSrc1SiblingCursorTests
     }
 
     [Fact]
+    public async Task Reconcile_LeftoverSiblingCursor_DropsSiblingPathsAndFollowsLargeMapCloudMetaWalk()
+    {
+        var large = CreateRoot("plru-left", LargeNested, bulkBound: 501);
+        var small = CreateRoot("ut1-left", SmallNested, bulkBound: 0);
+        try
+        {
+            foreach (var row in small.Store.GetAll(small.Mapping.Id))
+                large.Store.Upsert(row);
+
+            new MappedSyncResumeCursorStore(large.MetaDir).Save(new MappedSyncResumeCursor
+            {
+                MappingId = large.Mapping.Id,
+                Step = MappedSyncPipelineStep.CloudMeta,
+                RelativePath = SmallNested,
+                SettledFolders = new List<string> { "", SmallNested },
+                Complete = false
+            });
+
+            using var cts = new CancellationTokenSource();
+            var handler = new SiblingCursorHandler(large, small)
+            {
+                CancelWhenListingFolderId = large.NestedFolderId,
+                CancelCts = cts
+            };
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var sawLargeCloudMeta = false;
+            var leftoverOnCursorDuringWalk = false;
+            var cursorFollowedWalk = false;
+            var engine = new SyncEngine(large.Store, new CloudApiService(http))
+            {
+                FileBytesEnabled = false,
+                OnLiveStatus = status =>
+                {
+                    if (!string.Equals(status.FolderName, large.Mapping.CloudFolderName, StringComparison.Ordinal))
+                        return;
+                    if (status.Step != MappedSyncPipelineStep.CloudMeta)
+                        return;
+                    var rel = status.RelativePath ?? "";
+                    if (rel.IndexOf(LargeNested, StringComparison.Ordinal) < 0)
+                        return;
+                    sawLargeCloudMeta = true;
+                    var live = new MappedSyncResumeCursorStore(large.MetaDir).TryGetUnsettled(large.Mapping.Id);
+                    if (live == null)
+                        return;
+                    if (live.SettledFolders.Contains(SmallNested, StringComparer.Ordinal)
+                        || (live.RelativePath ?? "").IndexOf(SmallNested, StringComparison.Ordinal) >= 0)
+                        leftoverOnCursorDuringWalk = true;
+                    if ((live.RelativePath ?? "").IndexOf(LargeNested, StringComparison.Ordinal) >= 0)
+                        cursorFollowedWalk = true;
+                    else
+                        cursorFollowedWalk = false;
+                }
+            };
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => engine.ReconcileAllAsync(new[] { large.Mapping, small.Mapping }, cts.Token));
+
+            var cursor = new MappedSyncResumeCursorStore(large.MetaDir).TryGetUnsettled(large.Mapping.Id);
+            Assert.NotNull(cursor);
+            Assert.False(cursor!.Complete);
+            Assert.Equal(large.Mapping.Id, cursor.MappingId);
+            Assert.DoesNotContain(SmallNested, cursor.SettledFolders);
+            Assert.DoesNotContain(SmallNested, cursor.RelativePath);
+            Assert.True(sawLargeCloudMeta, "large-map CloudMeta status must name this root’s nested folder");
+            Assert.False(leftoverOnCursorDuringWalk, "leftover sibling paths must leave the large-map cursor before CloudMeta walk");
+            Assert.True(
+                cursorFollowedWalk,
+                "while large-map CloudMeta status names a nested folder, that cursor relativePath must already name that folder");
+            Assert.Null(large.Store.GetLastSyncUtc(large.Mapping.Id));
+        }
+        finally
+        {
+            large.Cleanup();
+            small.Cleanup();
+        }
+    }
+
+    [Fact]
     public void Source_WalkRemoteCursorWritesCheckMappingId()
     {
         var resume = File.ReadAllText(
             FindRepoFile("ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.Resume.cs"));
         Assert.Contains("ActiveCursorOwns", resume);
+        Assert.Contains("RepairCursorForMapping", resume);
+        Assert.Contains("PersistCloudMetaWalkCursor", resume);
 
         var engine = File.ReadAllText(
             FindRepoFile("ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.cs"));
-        Assert.Contains("MarkWalkFolderEntered(mappingId", engine);
+        Assert.Contains("PersistCloudMetaWalkCursor(mappingId", engine);
         Assert.Contains("MarkWalkFolderSettled(mappingId", engine);
+        Assert.Contains("NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.LocalStore)", engine);
     }
 
     private static string FindRepoFile(params string[] parts)
