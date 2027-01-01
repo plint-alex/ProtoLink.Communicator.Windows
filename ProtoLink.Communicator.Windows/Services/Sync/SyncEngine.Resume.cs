@@ -57,6 +57,39 @@ public sealed partial class SyncEngine
     private bool ResumeSkipsCloudWalk() =>
         _activeCursor is { Complete: false } && _activeCursor.Step > MappedSyncPipelineStep.CloudMeta;
 
+    private bool IsFileBytesUnsettled(string mappingId) =>
+        _resumeStore.TryGetUnsettled(mappingId)?.Step == MappedSyncPipelineStep.FileBytes;
+
+    private bool AnyFileBytesUnfinished(IReadOnlyList<SyncMappingInfo>? mappings) =>
+        mappings != null && mappings.Any(m => IsFileBytesUnsettled(m.Id));
+
+    /// <summary>
+    /// After restart, FileBytes-unfinished roots run before siblings so User_Test_1
+    /// cannot walk local / FileBytes while Protolink.ru FileBytes stays unsettled.
+    /// </summary>
+    private IReadOnlyList<SyncMappingInfo> OrderMappingsUnfinishedFirst(
+        IReadOnlyList<SyncMappingInfo> mappings) =>
+        mappings
+            .OrderBy(mapping =>
+            {
+                var cursor = _resumeStore.TryGetUnsettled(mapping.Id);
+                if (cursor?.Step == MappedSyncPipelineStep.FileBytes)
+                    return 0;
+                if (cursor != null)
+                    return 1;
+                return 2;
+            })
+            .ToList();
+
+    private bool ShouldDeferSiblingWhileFileBytesUnfinished(
+        SyncMappingInfo mapping,
+        IReadOnlyList<SyncMappingInfo> mappings)
+    {
+        if (IsFileBytesUnsettled(mapping.Id))
+            return false;
+        return AnyFileBytesUnfinished(mappings);
+    }
+
     private void PersistActiveCursor()
     {
         if (_activeCursor == null)

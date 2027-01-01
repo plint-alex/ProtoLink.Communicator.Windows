@@ -81,9 +81,11 @@ public sealed partial class SyncEngine
         // generic Syncing…, Sync log stayed empty, and metadata LastWrite froze.
         // Per-root HealMappedQueueMoves still runs after that root's local status.
         // Mid-walk drain still rematerializes small maps while a large sibling walk holds Sync.
-        foreach (var mapping in mappings)
+        foreach (var mapping in OrderMappingsUnfinishedFirst(mappings))
         {
             ct.ThrowIfCancellationRequested();
+            if (ShouldDeferSiblingWhileFileBytesUnfinished(mapping, mappings))
+                continue;
             try
             {
                 await ReconcileOneRootAsync(mapping, byId, ct);
@@ -162,7 +164,8 @@ public sealed partial class SyncEngine
         // Live first materialize: a Cloud-only kid planted while Protolink.ru holds Sync
         // has no meta row, so missing-local rematerialize cannot see it. Walk small maps
         // before this root's Cloud listing when this root is the large map.
-        if (largeMap)
+        // SRC1: sibling Cloud-kid first-materialize waits until unfinished FileBytes finishes.
+        if (largeMap && !AnyFileBytesUnfinished(_reconcileMappings))
             await MaterializeSmallMapsCloudKidsAsync(ct).ConfigureAwait(false);
 
         // Live 1.2.116: leftover ApplyLocal waited behind by-id hide prune of every
@@ -242,12 +245,21 @@ public sealed partial class SyncEngine
         var dirty = new HashSet<string>(StringComparer.Ordinal);
         if (FileBytesEnabled)
         {
-            await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.FileBytes);
+            var fileBytesPath = ResumeSkipsCloudWalk()
+                ? (_activeCursor?.RelativePath ?? "")
+                : "";
+            await NotifyRootPipelineStepAsync(
+                    mapping, MappedSyncPipelineStep.FileBytes, fileBytesPath)
+                .ConfigureAwait(false);
+            if (ResumeSkipsCloudWalk())
+                EmitWalkFolder(_activeCursor?.RelativePath);
             // MSC3: FileBytes resume skips leftover bind before FileBytes (SRC1). After
-            // FileBytes starts, bind leftover queue-task evidence and heal sibling
-            // queue-moves while the FileBytes walk continues.
+            // nested FileBytes starts, bind leftover queue-task evidence and heal sibling
+            // queue-moves while the FileBytes walk continues. Sibling FileBytes apply
+            // waits until that unfinished FileBytes root finishes.
             await CatchUpLargeMapLeftoverAndQueueMovesAsync(mapping, dirty, ct)
                 .ConfigureAwait(false);
+
             // Hash-compare / download / upload after this root's meta is navigable.
             await ApplyComparePhaseAsync(mapping, remoteLocated, dirty, ct);
             await MaterializeTransferringFilesAsync(mapping, ct);
@@ -303,7 +315,12 @@ public sealed partial class SyncEngine
         List<FsEntry> snap;
         try
         {
-            snap = SnapshotMappedFs(mapping.LocalRootPath, computeContentHashes: false);
+            snap = SnapshotMappedFs(
+                mapping.LocalRootPath,
+                computeContentHashes: false,
+                skipRelativePath: ResumeSkipsCloudWalk()
+                    ? AgentsRoleQueuePaths.IsDeferredLeftoverBuildOutput
+                    : null);
         }
         catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
                                    || ex is IOException or UnauthorizedAccessException)
@@ -366,11 +383,19 @@ public sealed partial class SyncEngine
         EmitLive(mapping, MappedSyncPipelineStep.LocalStore, fileName: null, MappedSyncByteDirection.None, relativePath: "");
     }
 
-    private async Task NotifyRootPipelineStepAsync(SyncMappingInfo mapping, MappedSyncPipelineStep step)
+    private async Task NotifyRootPipelineStepAsync(
+        SyncMappingInfo mapping,
+        MappedSyncPipelineStep step,
+        string? relativePath = null)
     {
         _activityMapping = mapping;
         _activityStep = step;
-        EmitLive(mapping, step, fileName: null, MappedSyncByteDirection.None, relativePath: "");
+        EmitLive(
+            mapping,
+            step,
+            fileName: null,
+            MappedSyncByteDirection.None,
+            relativePath: relativePath ?? "");
         if (OnRootPipelineStepAsync == null)
             return;
         try
@@ -529,11 +554,14 @@ public sealed partial class SyncEngine
         try
         {
         applied += await HealAllMappedQueueMovesAsync(ready, ct).ConfigureAwait(false);
-        await RematerializeSmallMapsMissingLocalsAsync(ready, ct).ConfigureAwait(false);
+        if (!AnyFileBytesUnfinished(mappings))
+            await RematerializeSmallMapsMissingLocalsAsync(ready, ct).ConfigureAwait(false);
         await _store.RunInBatchAsync(async () =>
         {
-            foreach (var mapping in ready)
+            foreach (var mapping in OrderMappingsUnfinishedFirst(ready))
             {
+                if (ShouldDeferSiblingWhileFileBytesUnfinished(mapping, mappings))
+                    continue;
                 var started = false;
                 try
                 {

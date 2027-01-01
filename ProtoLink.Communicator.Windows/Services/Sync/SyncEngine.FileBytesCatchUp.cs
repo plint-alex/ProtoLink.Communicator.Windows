@@ -27,6 +27,10 @@ public sealed partial class SyncEngine
                 ct.ThrowIfCancellationRequested();
                 if (string.Equals(sibling.Id, mapping.Id, StringComparison.Ordinal))
                     continue;
+                // SRC1: sibling FileBytes apply waits until unfinished FileBytes finishes.
+                if (_reconcileMappings != null
+                    && ShouldDeferSiblingWhileFileBytesUnfinished(sibling, _reconcileMappings))
+                    continue;
                 if (!Directory.Exists(sibling.LocalRootPath))
                 {
                     SyncMissingLocalPath.Log("FileBytesCatchUp", "", sibling.LocalRootPath);

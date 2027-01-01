@@ -63,7 +63,8 @@ public class MappedSyncResumeSrc1FileBytesResumeTests
                     if (status.Step == MappedSyncPipelineStep.LocalStore)
                     {
                         sawLocalInventory = true;
-                        if (rel.IndexOf("native", StringComparison.OrdinalIgnoreCase) >= 0)
+                        if (rel.IndexOf("/bin/", StringComparison.OrdinalIgnoreCase) >= 0
+                            || rel.IndexOf("/obj/", StringComparison.OrdinalIgnoreCase) >= 0)
                             sawLeftoverNativeLocal = true;
                     }
 
@@ -92,7 +93,9 @@ public class MappedSyncResumeSrc1FileBytesResumeTests
                 () => engine.ReconcileAllAsync(new[] { fx.Mapping }, cts.Token));
 
             Assert.True(sawLocalInventory, "MSC3 resume inventory must emit local");
-            Assert.True(sawLeftoverNativeLocal, "resume inventory may name leftover native local");
+            Assert.False(
+                sawLeftoverNativeLocal,
+                "leftover native local inventory must not stall FileBytes resume");
             Assert.True(sawFileBytes, "unfinished FileBytes resume must reach FileBytes after MSC3 inventory");
             Assert.True(
                 cursorFollowedWalk,
