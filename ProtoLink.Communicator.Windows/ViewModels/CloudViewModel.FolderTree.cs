@@ -2279,7 +2279,12 @@ public partial class CloudViewModel
         {
             if (FolderTreeRows.Count > 0)
             {
-                FolderTreeRows.Clear();
+                // FTI1: empty root may drop painted rows; still no whole-tree Clear rewrite.
+                FolderTreeRowPatch.ReconcileById(
+                    FolderTreeRows,
+                    Array.Empty<Guid>(),
+                    r => r.Id,
+                    id => new CloudFolderTreeRowViewModel { Id = id });
                 OnPropertyChanged(nameof(ShowFolderTree));
                 NotifyCompactChromeChanged();
             }
@@ -2316,8 +2321,8 @@ public partial class CloudViewModel
                 _folderTreeLoading);
         }
 
-        // FTV1: project empty before Clear — mid Sync/Soft Ready zero-row must not flip
-        // ShowFolderTree=false on wide (contents-only + no ←). ClearFolderTree still wipes.
+        // FTV1: empty projection must not wipe lasting paint — mid Sync/Soft Ready zero-row
+        // must not flip ShowFolderTree=false on wide. ClearFolderTree still wipes.
         var refreshOrBusy = _folderTreeRefreshRunning
             || _folderTreeLoading.Count > 0
             || CloudBigFolderOpControl.IsCancellableBusyStatus(StatusText);
@@ -2329,9 +2334,13 @@ public partial class CloudViewModel
             return;
         }
 
-        FolderTreeRows.Clear();
         if (visible.Count == 0)
         {
+            FolderTreeRowPatch.ReconcileById(
+                FolderTreeRows,
+                Array.Empty<Guid>(),
+                r => r.Id,
+                id => new CloudFolderTreeRowViewModel { Id = id });
             OnPropertyChanged(nameof(ShowFolderTree));
             NotifyCompactChromeChanged();
             return;
@@ -2413,28 +2422,36 @@ public partial class CloudViewModel
 
         var attention = CloudInteractiveListing.ApplySyncAttentionRollup(depths, selfAttention);
 
+        // FTI1 / AT-FTI1-2: keep unchanged row VM instances; insert/remove/move changed children.
+        var nextIds = new Guid[stamped.Count];
+        for (var i = 0; i < stamped.Count; i++)
+            nextIds[i] = stamped[i].Row.Id;
+        FolderTreeRowPatch.ReconcileById(
+            FolderTreeRows,
+            nextIds,
+            r => r.Id,
+            id => new CloudFolderTreeRowViewModel { Id = id });
+
         for (var i = 0; i < stamped.Count; i++)
         {
             var (row, presence, _) = stamped[i];
             var resolved = baseChrome[i];
             var painted = rolled[i];
-            FolderTreeRows.Add(new CloudFolderTreeRowViewModel
-            {
-                Id = row.Id,
-                Name = row.Name,
-                Depth = row.Depth,
-                IsSelected = row.Selected,
-                IsExpanded = row.IsExpanded,
-                CanExpand = row.CanExpand,
-                IsLoading = row.IsLoading,
-                Presence = presence,
-                UnderSyncMap = underPropagated[i],
-                ChromeRollup = painted != resolved ? painted : null,
-                FolderContentKind = CachedFolderTreeContentKind(row.Id),
-                // LNA1: Local chrome ⇒ never bang (gate after debt/rollup).
-                ShowSyncAttention = CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
-                    painted, attention[i])
-            });
+            var kept = FolderTreeRows[i];
+            kept.Id = row.Id;
+            kept.Name = row.Name;
+            kept.Depth = row.Depth;
+            kept.IsSelected = row.Selected;
+            kept.IsExpanded = row.IsExpanded;
+            kept.CanExpand = row.CanExpand;
+            kept.IsLoading = row.IsLoading;
+            kept.Presence = presence;
+            kept.UnderSyncMap = underPropagated[i];
+            kept.ChromeRollup = painted != resolved ? painted : null;
+            kept.FolderContentKind = CachedFolderTreeContentKind(row.Id);
+            // LNA1: Local chrome ⇒ never bang (gate after debt/rollup).
+            kept.ShowSyncAttention = CloudInteractiveListing.ShowSyncAttentionForResolvedChrome(
+                painted, attention[i]);
         }
 
         OnPropertyChanged(nameof(ShowFolderTree));

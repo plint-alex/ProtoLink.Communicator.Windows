@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -112,6 +113,8 @@ public partial class CloudView : System.Windows.Controls.UserControl
         _vm.EntityOpened += OnEntityOpened;
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.QuickStoreNotesFolderChanged += OnQuickStoreNotesFolderChanged;
+        _vm.FolderTreeRows.CollectionChanged += OnFolderTreeRowsChanged;
+        RestoreFolderTreeListBoxSelection();
     }
 
     private void UnhookViewModel()
@@ -122,6 +125,7 @@ public partial class CloudView : System.Windows.Controls.UserControl
         _vm.EntityOpened -= OnEntityOpened;
         _vm.PropertyChanged -= OnViewModelPropertyChanged;
         _vm.QuickStoreNotesFolderChanged -= OnQuickStoreNotesFolderChanged;
+        _vm.FolderTreeRows.CollectionChanged -= OnFolderTreeRowsChanged;
         _vm = null;
     }
 
@@ -623,14 +627,40 @@ public partial class CloudView : System.Windows.Controls.UserControl
         }
 
         var row = FolderTreeListBox.SelectedItem as CloudFolderTreeRowViewModel
-                  ?? FindFolderTreeRow(e.OriginalSource as DependencyObject);
+                  ?? FindFolderTreeRow(e.OriginalSource as DependencyObject)
+                  ?? _vm.FolderTreeRows.FirstOrDefault(r => r.IsSelected);
         if (row == null)
         {
             e.Handled = true;
             return;
         }
 
+        if (!ReferenceEquals(FolderTreeListBox.SelectedItem, row))
+            FolderTreeListBox.SelectedItem = row;
         FolderTreeListBox.ContextMenu = CreateItemContextMenu(FolderTreeRowAsItem(row));
+    }
+
+    /// <summary>FTI1 / AT-FTI1-3: Sync paint must keep ListBox SelectedItem on the kept row VM.</summary>
+    private void OnFolderTreeRowsChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        RestoreFolderTreeListBoxSelection();
+
+    private void RestoreFolderTreeListBoxSelection()
+    {
+        if (_vm == null) return;
+        Guid? keepId = (FolderTreeListBox.SelectedItem as CloudFolderTreeRowViewModel)?.Id
+                       ?? _vm.FolderTreeRows.FirstOrDefault(r => r.IsSelected)?.Id;
+        if (keepId is not { } id) return;
+        CloudFolderTreeRowViewModel? kept = null;
+        foreach (var row in _vm.FolderTreeRows)
+        {
+            if (row.Id != id) continue;
+            kept = row;
+            break;
+        }
+
+        if (kept == null) return;
+        if (!ReferenceEquals(FolderTreeListBox.SelectedItem, kept))
+            FolderTreeListBox.SelectedItem = kept;
     }
 
     private CloudItemViewModel FolderTreeRowAsItem(CloudFolderTreeRowViewModel row)
