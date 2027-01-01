@@ -301,8 +301,10 @@ public sealed partial class SyncEngine
     {
         if (!ActiveCursorOwns(mappingId))
             return;
+        var path = SyncPathUtil.Normalize(relativePath);
         _activeCursor!.Step = MappedSyncPipelineStep.FileBytes;
-        _activeCursor.Item = SyncPathUtil.Normalize(relativePath);
+        _activeCursor.Item = path;
+        _activeCursor.RelativePath = SyncPathUtil.ParentOf(path);
         PersistActiveCursor();
     }
 

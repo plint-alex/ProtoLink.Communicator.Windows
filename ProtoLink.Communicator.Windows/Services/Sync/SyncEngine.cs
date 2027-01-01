@@ -175,7 +175,10 @@ public sealed partial class SyncEngine
         // CloudMeta resume skipped leftover before WalkRemote, so nested evidence
         // stayed empty RemoteId until FileBytes. Bind leftover queue-task trees only,
         // including CloudMeta resume, and defer bin/obj/native AddFile to FileBytes.
-        if (FileBytesEnabled && largeMap)
+        // Live 1.2.120: after FileBytes restart, leftover bind re-snapshotted leftover
+        // native local and never resumed FileBytes. FileBytes resume skips that bind;
+        // leftover native AddFile runs after FileBytes starts.
+        if (FileBytesEnabled && largeMap && !ResumeSkipsCloudWalk())
         {
             var leftoverDirty = new HashSet<string>(StringComparer.Ordinal);
             await BindUnboundMappedQueueLeftoversAsync(
@@ -444,6 +447,7 @@ public sealed partial class SyncEngine
             return;
         if (string.IsNullOrWhiteSpace(relativePath))
             return;
+        MarkItemEntered(_activityMapping.Id, relativePath);
         var fileName = SyncPathUtil.NameOf(relativePath);
         if (string.IsNullOrWhiteSpace(fileName))
             fileName = relativePath.Trim();
