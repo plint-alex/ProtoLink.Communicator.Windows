@@ -75,14 +75,16 @@ public class MappedSyncResumeSrc1FileBytesResumeTests
                     if (live == null)
                         return;
                     itemAtFileBytes = live.Item;
-                    if (!string.IsNullOrEmpty(live.Item)
-                        && !string.Equals(live.Item, StoredItem, StringComparison.OrdinalIgnoreCase))
-                        cursorFollowedWalk = true;
-                    if (!string.IsNullOrEmpty(status.FileName)
-                        && (live.Item ?? "").IndexOf(status.FileName, StringComparison.OrdinalIgnoreCase) >= 0)
-                        cursorFollowedWalk = true;
-                    if (cursorFollowedWalk)
-                        cts.Cancel();
+                    if (string.IsNullOrEmpty(rel)
+                        || string.Equals(rel, Nested, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    cursorFollowedWalk = lastWriteAtFileBytes > lastWriteBefore
+                        && string.Equals(live.RelativePath, rel, StringComparison.OrdinalIgnoreCase)
+                        && (string.IsNullOrEmpty(live.Item)
+                            || live.Item.Equals(rel, StringComparison.OrdinalIgnoreCase)
+                            || live.Item.StartsWith(rel + "/", StringComparison.OrdinalIgnoreCase))
+                        && !string.Equals(live.Item, StoredItem, StringComparison.OrdinalIgnoreCase);
+                    cts.Cancel();
                 }
             };
 

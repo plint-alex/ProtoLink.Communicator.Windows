@@ -433,12 +433,35 @@ public sealed partial class SyncEngine
         if (_activityMapping == null)
             return;
         var step = _activityStep == default ? MappedSyncPipelineStep.LocalStore : _activityStep;
+        if (step == MappedSyncPipelineStep.FileBytes)
+            PersistFileBytesWalkCursor(_activityMapping.Id, relativePath);
         EmitLive(
             _activityMapping,
             step,
             fileName: null,
             MappedSyncByteDirection.None,
             relativePath);
+    }
+
+    /// <summary>
+    /// Sibling catch-up / small-map work must paint that sibling’s folderName.
+    /// Restore the large-map FileBytes activity afterwards so the unfinished
+    /// large-map cursor stays on the owning root.
+    /// </summary>
+    private async Task BindActivityMappingAsync(SyncMappingInfo mapping, Func<Task> work)
+    {
+        var prevMap = _activityMapping;
+        var prevStep = _activityStep;
+        _activityMapping = mapping;
+        try
+        {
+            await work().ConfigureAwait(false);
+        }
+        finally
+        {
+            _activityMapping = prevMap;
+            _activityStep = prevStep;
+        }
     }
 
     private List<FsEntry> SnapshotMappedFs(

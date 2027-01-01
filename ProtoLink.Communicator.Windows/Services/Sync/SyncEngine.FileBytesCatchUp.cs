@@ -40,14 +40,20 @@ public sealed partial class SyncEngine
                 var siblingDirty = new HashSet<string>(StringComparer.Ordinal);
                 var siblingRemote = new List<RemoteLocated>();
                 ReconstructRemoteFromStore(sibling, siblingRemote);
-                await ApplyLocalUntilSettledAsync(
+                await BindActivityMappingAsync(
                         sibling,
-                        siblingDirty,
-                        skipSizeUpdates: true,
-                        siblingRemote,
-                        ct)
+                        async () =>
+                        {
+                            await ApplyLocalUntilSettledAsync(
+                                    sibling,
+                                    siblingDirty,
+                                    skipSizeUpdates: true,
+                                    siblingRemote,
+                                    ct)
+                                .ConfigureAwait(false);
+                            await StampLastSyncIfSettledAsync(sibling, ct).ConfigureAwait(false);
+                        })
                     .ConfigureAwait(false);
-                await StampLastSyncIfSettledAsync(sibling, ct).ConfigureAwait(false);
             }
         }
 

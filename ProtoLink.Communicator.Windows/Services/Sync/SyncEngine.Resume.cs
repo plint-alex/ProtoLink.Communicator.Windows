@@ -297,6 +297,31 @@ public sealed partial class SyncEngine
         return _activeCursor.SettledItems.Contains(path, StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// Persist FileBytes relativePath so LastWrite follows live folder visits.
+    /// Drop a cursor item that is not under that live nest.
+    /// </summary>
+    private void PersistFileBytesWalkCursor(string mappingId, string? relativePath)
+    {
+        if (!ActiveCursorOwns(mappingId))
+            return;
+        var path = SyncPathUtil.Normalize(relativePath ?? "");
+        _activeCursor!.Step = MappedSyncPipelineStep.FileBytes;
+        _activeCursor.RelativePath = path;
+        if (!ItemStaysUnderRelativePath(_activeCursor.Item, path))
+            _activeCursor.Item = "";
+        PersistActiveCursor();
+    }
+
+    private static bool ItemStaysUnderRelativePath(string? item, string relativePath)
+    {
+        if (string.IsNullOrEmpty(item) || string.IsNullOrEmpty(relativePath))
+            return true;
+        var current = SyncPathUtil.Normalize(item);
+        return current.Equals(relativePath, StringComparison.Ordinal)
+               || current.StartsWith(relativePath + "/", StringComparison.Ordinal);
+    }
+
     private void MarkItemEntered(string mappingId, string relativePath)
     {
         if (!ActiveCursorOwns(mappingId))
