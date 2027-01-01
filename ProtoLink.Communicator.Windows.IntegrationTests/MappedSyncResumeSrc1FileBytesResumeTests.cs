@@ -332,7 +332,15 @@ public class MappedSyncResumeSrc1FileBytesResumeTests
             if (path.Contains("addFile", StringComparison.OrdinalIgnoreCase))
             {
                 if (HangAddFile)
-                    await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+                {
+                    var raw = request.Content == null
+                        ? ""
+                        : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    if (raw.IndexOf("webview2loader.dll", StringComparison.OrdinalIgnoreCase) >= 0
+                        || raw.IndexOf("/bin/", StringComparison.OrdinalIgnoreCase) >= 0)
+                        await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+                }
+
                 return Ok();
             }
 

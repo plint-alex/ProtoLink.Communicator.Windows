@@ -176,8 +176,9 @@ public sealed partial class SyncEngine
         // stayed empty RemoteId until FileBytes. Bind leftover queue-task trees only,
         // including CloudMeta resume, and defer bin/obj/native AddFile to FileBytes.
         // Live 1.2.120: after FileBytes restart, leftover bind re-snapshotted leftover
-        // native local and never resumed FileBytes. FileBytes resume skips that bind;
-        // leftover native AddFile runs after FileBytes starts.
+        // native local and never resumed FileBytes. FileBytes resume skips that bind
+        // before FileBytes starts; leftover queue-task bind runs after FileBytes starts.
+        // Leftover native AddFile stays deferred so native upload cannot stall FileBytes.
         if (FileBytesEnabled && largeMap && !ResumeSkipsCloudWalk())
         {
             var leftoverDirty = new HashSet<string>(StringComparer.Ordinal);
@@ -242,6 +243,11 @@ public sealed partial class SyncEngine
         if (FileBytesEnabled)
         {
             await NotifyRootPipelineStepAsync(mapping, MappedSyncPipelineStep.FileBytes);
+            // MSC3: FileBytes resume skips leftover bind before FileBytes (SRC1). After
+            // FileBytes starts, bind leftover queue-task evidence and heal sibling
+            // queue-moves while the FileBytes walk continues.
+            await CatchUpLargeMapLeftoverAndQueueMovesAsync(mapping, dirty, ct)
+                .ConfigureAwait(false);
             // Hash-compare / download / upload after this root's meta is navigable.
             await ApplyComparePhaseAsync(mapping, remoteLocated, dirty, ct);
             await MaterializeTransferringFilesAsync(mapping, ct);
@@ -618,10 +624,18 @@ public sealed partial class SyncEngine
             .GroupBy(r => r.Entry.Id)
             .ToDictionary(g => g.Key, g => g.First());
 
+        var fileBytesItemsSeen = 0;
         foreach (var meta in _store.GetAll(mapping.Id))
         {
             ct.ThrowIfCancellationRequested();
+            if (fileBytesItemsSeen > 0 && fileBytesItemsSeen % 32 == 0)
+            {
+                await CatchUpLargeMapLeftoverAndQueueMovesAsync(mapping, dirty, ct)
+                    .ConfigureAwait(false);
+            }
+
             if (meta.IsFolder) continue;
+            fileBytesItemsSeen++;
             if (!remoteById.TryGetValue(meta.RemoteId, out var located)) continue;
             if (located.MappingId != mapping.Id) continue;
             if (SyncPathUtil.Normalize(located.RelativePath) != SyncPathUtil.Normalize(meta.RelativePath))
