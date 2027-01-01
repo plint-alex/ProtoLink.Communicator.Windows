@@ -168,7 +168,7 @@ public class MappedSyncResumeSrc1FileBytesNestedFollowTests
                 "FileBytes resume must start nested FileBytes even when User_Test_1 is listed first");
             Assert.False(
                 sawSiblingBeforeLargeNested,
-                "sibling User_Test_1 local / FileBytes must not run while unfinished Protolink.ru FileBytes stays unsettled");
+                "sibling User_Test_1 full local / FileBytes must not run before unfinished nested FileBytes starts");
             Assert.Null(large.Store.GetLastSyncUtc(large.Mapping.Id));
             var cursor = new MappedSyncResumeCursorStore(large.MetaDir).TryGetUnsettled(large.Mapping.Id);
             Assert.NotNull(cursor);

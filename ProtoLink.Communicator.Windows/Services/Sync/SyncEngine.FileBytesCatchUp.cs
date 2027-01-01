@@ -10,6 +10,7 @@ public sealed partial class SyncEngine
     /// minutes. New roles progress evidence stayed empty RemoteId, and a sibling UT1
     /// todo→done never reparented while PLRU held Sync. After FileBytes starts, bind
     /// leftover queue-task trees and heal sibling queue-moves. Native AddFile stays deferred.
+    /// MSC3: sibling User_Test_1 unbound first-upload must run while leftover FileBytes continues.
     /// </summary>
     private async Task CatchUpLargeMapLeftoverAndQueueMovesAsync(
         SyncMappingInfo mapping,
@@ -27,10 +28,8 @@ public sealed partial class SyncEngine
                 ct.ThrowIfCancellationRequested();
                 if (string.Equals(sibling.Id, mapping.Id, StringComparison.Ordinal))
                     continue;
-                // SRC1: sibling FileBytes apply waits until unfinished FileBytes finishes.
-                if (_reconcileMappings != null
-                    && ShouldDeferSiblingWhileFileBytesUnfinished(sibling, _reconcileMappings))
-                    continue;
+                // MSC3: sibling unbound first-upload must not wait for leftover FileBytes
+                // to finish. Sibling full FileBytes walk still waits (ReconcileAll defer).
                 if (!Directory.Exists(sibling.LocalRootPath))
                 {
                     SyncMissingLocalPath.Log("FileBytesCatchUp", "", sibling.LocalRootPath);

@@ -254,9 +254,10 @@ public sealed partial class SyncEngine
             if (ResumeSkipsCloudWalk())
                 EmitWalkFolder(_activeCursor?.RelativePath);
             // MSC3: FileBytes resume skips leftover bind before FileBytes (SRC1). After
-            // nested FileBytes starts, bind leftover queue-task evidence and heal sibling
-            // queue-moves while the FileBytes walk continues. Sibling FileBytes apply
-            // waits until that unfinished FileBytes root finishes.
+            // nested FileBytes starts, bind leftover queue-task evidence, heal sibling
+            // queue-moves, and first-upload sibling unbound files while FileBytes
+            // continues. Sibling full FileBytes walk waits until that unfinished
+            // FileBytes root finishes.
             await CatchUpLargeMapLeftoverAndQueueMovesAsync(mapping, dirty, ct)
                 .ConfigureAwait(false);
 
@@ -560,8 +561,8 @@ public sealed partial class SyncEngine
         {
             foreach (var mapping in OrderMappingsUnfinishedFirst(ready))
             {
-                if (ShouldDeferSiblingWhileFileBytesUnfinished(mapping, mappings))
-                    continue;
+                // MSC3: AutoPush uploads sibling unbound files while leftover FileBytes
+                // is unfinished. FileBytes-unfinished roots still run first.
                 var started = false;
                 try
                 {
