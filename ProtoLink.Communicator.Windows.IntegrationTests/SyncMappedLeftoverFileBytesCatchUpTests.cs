@@ -92,6 +92,153 @@ public class SyncMappedLeftoverFileBytesCatchUpTests
     }
 
     [Fact]
+    public async Task Reconcile_LargeMap_FileBytes_CloudListedFolderAndIndex_BindsNestedEvidence()
+    {
+        var fx = CreateLargeLeftoverRoot();
+        try
+        {
+            var taskId = Guid.NewGuid();
+            var indexId = Guid.NewGuid();
+            var progressId = fx.Store.GetAll(fx.Mapping.Id)
+                .First(m => SyncPathUtil.Normalize(m.RelativePath) == "agents/roles/tester/progress")
+                .RemoteId;
+            fx.Store.Upsert(Folder(fx.Mapping.Id, progressId, taskId, LeftoverTask));
+            fx.Store.Upsert(FileMeta(
+                fx.Mapping.Id, taskId, indexId, LeftoverTask + "/index.html", "leftover-body"));
+
+            new MappedSyncResumeCursorStore(fx.MetaDir).Save(new MappedSyncResumeCursor
+            {
+                MappingId = fx.Mapping.Id,
+                Step = MappedSyncPipelineStep.FileBytes,
+                RelativePath = Nested,
+                Item = StoredItem,
+                SettledFolders = new List<string> { "", Nested },
+                Complete = false
+            });
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var handler = new CatchUpHandler { HangNativeAddFile = true, HangGetFile = true };
+            handler.SeedLarge(fx);
+            handler.Seed(progressId, taskId, CloudEntityCodes.TypeCloudFolderId, "P1-leftover-progress");
+            handler.Seed(taskId, indexId, CloudEntityCodes.TypeCloudFileId, "index.html");
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var engine = new SyncEngine(fx.Store, new CloudApiService(http))
+            {
+                FileBytesEnabled = true,
+                OnLiveStatus = status =>
+                {
+                    if (!string.Equals(status.FolderName, fx.Mapping.CloudFolderName, StringComparison.Ordinal))
+                        return;
+                    if (RemoteIdOrEmpty(fx.Store, fx.Mapping.Id, LeftoverEvidenceRel) != Guid.Empty)
+                        cts.Cancel();
+                }
+            };
+
+            try
+            {
+                await engine.ReconcileAllAsync(new[] { fx.Mapping }, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Nested evidence must bind after Cloud already lists the task folder and index.html.
+            }
+
+            AssertBound(fx.Store, fx.Mapping.Id, LeftoverTask);
+            AssertBound(fx.Store, fx.Mapping.Id, LeftoverTask + "/index.html");
+            AssertBound(fx.Store, fx.Mapping.Id, LeftoverTask + "/evidence");
+            AssertBound(fx.Store, fx.Mapping.Id, LeftoverEvidenceRel);
+            Assert.Null(fx.Store.GetLastSyncUtc(fx.Mapping.Id));
+        }
+        finally
+        {
+            fx.Cleanup();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_LargeMap_LeftoverBind_BindsEvidenceBeforeLeftoverNativeWalk()
+    {
+        var fx = CreateLargeLeftoverRoot();
+        try
+        {
+            new MappedSyncResumeCursorStore(fx.MetaDir).Save(new MappedSyncResumeCursor
+            {
+                MappingId = fx.Mapping.Id,
+                Step = MappedSyncPipelineStep.FileBytes,
+                RelativePath = Nested,
+                Item = StoredItem,
+                SettledFolders = new List<string> { "", Nested },
+                Complete = false
+            });
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var handler = new CatchUpHandler { HangNativeAddFile = true, HangGetFile = true };
+            handler.SeedLarge(fx);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://sync-test.local/") };
+            var nativeWalkedBeforeEvidence = false;
+            var engine = new SyncEngine(fx.Store, new CloudApiService(http))
+            {
+                FileBytesEnabled = true,
+                OnLiveStatus = status =>
+                {
+                    if (!string.Equals(status.FolderName, fx.Mapping.CloudFolderName, StringComparison.Ordinal))
+                        return;
+                    if (status.Step != MappedSyncPipelineStep.FileBytes)
+                        return;
+                    var evidenceBound = RemoteIdOrEmpty(fx.Store, fx.Mapping.Id, LeftoverEvidenceRel) != Guid.Empty;
+                    var path = SyncPathUtil.Normalize(status.RelativePath ?? "");
+                    if (!evidenceBound
+                        && path.Contains("/bin/", StringComparison.OrdinalIgnoreCase)
+                        && path.Contains("/native", StringComparison.OrdinalIgnoreCase))
+                    {
+                        nativeWalkedBeforeEvidence = true;
+                    }
+
+                    if (evidenceBound)
+                        cts.Cancel();
+                }
+            };
+
+            try
+            {
+                await engine.ReconcileAllAsync(new[] { fx.Mapping }, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Leftover bind must upload nested evidence before walking leftover native.
+            }
+
+            Assert.False(
+                nativeWalkedBeforeEvidence,
+                "large-map leftover bind must not walk leftover native while nested evidence stays unbound");
+            AssertBound(fx.Store, fx.Mapping.Id, LeftoverEvidenceRel);
+            Assert.Null(fx.Store.GetLastSyncUtc(fx.Mapping.Id));
+        }
+        finally
+        {
+            fx.Cleanup();
+        }
+    }
+
+    [Fact]
+    public void Source_LeftoverQueueTaskBind_SnapshotsQueueTaskTreesOnly()
+    {
+        var apply = File.ReadAllText(
+            FindRepoFile("ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.cs"));
+        var applyAt = apply.IndexOf("private async Task<SyncFolderCompleteSettle.PassResult> ApplyLocalPhaseAsync", StringComparison.Ordinal);
+        Assert.True(applyAt >= 0, "ApplyLocalPhaseAsync must exist");
+        var applyNext = apply.IndexOf("private async Task<int> ApplyRemotePhaseAsync", applyAt, StringComparison.Ordinal);
+        Assert.True(applyNext > applyAt);
+        var applyBody = apply.Substring(applyAt, applyNext - applyAt);
+        Assert.Contains("leftoverQueueTaskOnly", applyBody);
+        Assert.Contains("SnapshotLeftoverQueueTaskFs", applyBody);
+
+        var catchUp = File.ReadAllText(
+            FindRepoFile("ProtoLink.Communicator.Windows", "Services", "Sync", "SyncEngine.FileBytesCatchUp.cs"));
+        Assert.Contains("IsDeferredLeftoverBuildOutput", catchUp);
+    }
+
+    [Fact]
     public async Task Reconcile_LargeMap_FileBytes_HealsSiblingQueueMoveTodoToDone()
     {
         var plru = CreateLargeLeftoverRoot();
@@ -655,7 +802,7 @@ public class SyncMappedLeftoverFileBytesCatchUpTests
             request.Content = restored;
         }
 
-        private void Seed(Guid parent, Guid id, Guid type, string code)
+        public void Seed(Guid parent, Guid id, Guid type, string code)
         {
             if (!_kids.TryGetValue(parent, out var list))
             {

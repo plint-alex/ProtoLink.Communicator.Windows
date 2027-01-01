@@ -1017,16 +1017,20 @@ public sealed partial class SyncEngine
         // AutoPush must not SHA-256 the whole Protolink.ru tree (~71s) inside a 60s budget.
         // Same-size local edits still classify on the next full Sync hash compare.
         // MSC3: snapshot every mapped path (Agents queues included).
-        var snap = SnapshotMappedFs(
-            mapping.LocalRootPath,
-            computeContentHashes: false);
+        // Live 1.2.123 leftover bind must not walk leftover native; queue-task trees only.
+        var snap = leftoverQueueTaskOnly
+            ? SnapshotLeftoverQueueTaskFs(mapping.LocalRootPath)
+            : SnapshotMappedFs(
+                mapping.LocalRootPath,
+                computeContentHashes: false);
         var meta = _store.GetAll(mapping.Id);
 
         IReadOnlyList<LocalChange> changes = _localClassifier.Classify(snap, meta);
         if (leftoverQueueTaskOnly)
         {
             changes = changes
-                .Where(c => AgentsRoleQueuePaths.IsQueueTaskWork(LocalChangePath(c)))
+                .Where(c => AgentsRoleQueuePaths.IsQueueTaskWork(LocalChangePath(c))
+                            && !AgentsRoleQueuePaths.IsDeferredLeftoverBuildOutput(LocalChangePath(c)))
                 .ToList();
         }
         // Cloud can list the same display name twice (or multi-parent graphs); keep newest.

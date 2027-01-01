@@ -81,5 +81,6 @@ public sealed partial class SyncEngine
     private bool HasUnboundQueueTaskWork(SyncMappingInfo mapping) =>
         _store.GetAll(mapping.Id).Any(row =>
             row.RemoteId == Guid.Empty
-            && AgentsRoleQueuePaths.IsQueueTaskWork(row.RelativePath ?? ""));
+            && AgentsRoleQueuePaths.IsQueueTaskWork(row.RelativePath ?? "")
+            && !AgentsRoleQueuePaths.IsDeferredLeftoverBuildOutput(row.RelativePath ?? ""));
 }
