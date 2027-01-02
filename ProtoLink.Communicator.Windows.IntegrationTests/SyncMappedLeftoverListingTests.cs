@@ -249,7 +249,13 @@ public class SyncMappedLeftoverListingTests
 
             var withValues = includeValues || !_syntheticWithoutValues;
             var list = new List<object>();
-            if (parentId == _fx.CloudFolderId)
+            if (doc.RootElement.TryGetProperty("ids", out var ids)
+                && ids.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var idEl in ids.EnumerateArray())
+                    AddById(list, idEl.GetGuid(), withValues);
+            }
+            else if (parentId == _fx.CloudFolderId)
             {
                 list.Add(Entity(_fx.AgentsId, CloudEntityCodes.TypeCloudFolderId, "Agents", withValues));
                 list.Add(Entity(_fx.KeepId, CloudEntityCodes.TypeCloudFileId, "keep.txt", withValues));
@@ -274,6 +280,26 @@ public class SyncMappedLeftoverListingTests
             {
                 Content = new StringContent(JsonSerializer.Serialize(list), Encoding.UTF8, "application/json")
             };
+        }
+
+        private void AddById(List<object> list, Guid id, bool withValues)
+        {
+            if (id == _fx.CloudFolderId)
+                list.Add(Entity(id, CloudEntityCodes.TypeCloudFolderId, "User_Test_1", withValues));
+            else if (id == _fx.AgentsId)
+                list.Add(Entity(id, CloudEntityCodes.TypeCloudFolderId, "Agents", withValues));
+            else if (id == _fx.DocsId)
+                list.Add(Entity(id, CloudEntityCodes.TypeCloudFolderId, "docs", withValues));
+            else if (id == _fx.ProcessId)
+                list.Add(Entity(id, CloudEntityCodes.TypeCloudFolderId, "process", withValues));
+            else if (id == _fx.CeremoniesId)
+                list.Add(Entity(id, CloudEntityCodes.TypeCloudFolderId, "ceremonies", withValues));
+            else if (id == _fx.StandupId)
+                list.Add(Entity(id, CloudEntityCodes.TypeCloudFolderId, "standup-left", withValues));
+            else if (id == _fx.KeepId)
+                list.Add(Entity(id, CloudEntityCodes.TypeCloudFileId, "keep.txt", withValues));
+            else if (id == _fx.FileId)
+                list.Add(Entity(id, CloudEntityCodes.TypeCloudFileId, "index.html", withValues, displayName: "index.html"));
         }
 
         private static object Entity(

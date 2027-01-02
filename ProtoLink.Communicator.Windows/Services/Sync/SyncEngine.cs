@@ -1701,6 +1701,14 @@ public sealed partial class SyncEngine
                 ex.Message);
         }
 
+        var removedHere = changes.OfType<RemoteChange.Removed>()
+            .Where(r => r.Meta.MappingId == mapping.Id)
+            .ToList();
+        var boundHere = meta.Count(m => m.RemoteId != Guid.Empty);
+        var stubMassOmit = stillVisible.Count == 0
+            && removedHere.Count > 0
+            && removedHere.Count >= boundHere;
+
         foreach (var c in changes)
         {
             ct.ThrowIfCancellationRequested();
@@ -1892,6 +1900,8 @@ public sealed partial class SyncEngine
                         await RematerializeMappedLocalAsync(mapping, rem.Meta, dirty, ct, downloadBytes: false);
                         break;
                     }
+                    if (stubMassOmit)
+                        break;
                     await SyncMappedHidePrune.TryDeleteLocalAndDropMetaAsync(
                         _store, mapping, rem.Meta, ToFull, ct);
                     break;
@@ -2281,13 +2291,20 @@ public sealed partial class SyncEngine
                 if (!visitedIds.Add(child.Id)) continue;
 
                 string? name;
+                var cloudName = CloudApiService.GetDisplayName(child);
+                var cloudNameReal = !string.IsNullOrEmpty(cloudName)
+                    && !CloudApiService.IsSyntheticCloudDisplayName(child, cloudName);
                 if (useMetaNames && metaByRemoteId.TryGetValue(child.Id, out var known))
                 {
                     name = SyncPathUtil.NameOf(known.RelativePath);
+                    // AT-NDR1-10: values-light Code/Name can still show a Cloud-first rename.
+                    if (cloudNameReal
+                        && !string.Equals(cloudName, name, StringComparison.OrdinalIgnoreCase))
+                        name = cloudName;
                 }
                 else
                 {
-                    name = CloudApiService.GetDisplayName(child);
+                    name = cloudName;
                     if (string.IsNullOrEmpty(name) || CloudApiService.IsSyntheticCloudFileDisplayName(child, name))
                         continue;
                 }

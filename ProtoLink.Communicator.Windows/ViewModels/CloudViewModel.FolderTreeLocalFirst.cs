@@ -76,6 +76,7 @@ public partial class CloudViewModel
             && UiLocalDbSyncLds1.ShouldScanMappedDiskOnClickPath(storeHasFolder: true))
             folderKids = ApplyMappedLocalUnionToFolderTreeKids(parentId, folderKids, cloudLeafNames);
 
+        folderKids = UnionStoredLeftoverLocalOnlyFolderKids(parentId, folderKids);
         folderKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, folderKids);
         folderKids = CoalesceCombinedFolderTreeKids(parentId, folderKids);
 
@@ -97,7 +98,14 @@ public partial class CloudViewModel
 
         HydrateFolderTreeChromeFromStore(parentId, listing, metaKnown);
         foreach (var n in folderKids)
+        {
+            if (CloudInteractiveListing.IsProvisionalLocalId(n.Id))
+            {
+                _folderTreePresence[n.Id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+                _folderTreeUnderMap.Add(n.Id);
+            }
             HydrateFolderTreeChromeFromStore(n.Id);
+        }
 
         _folderTreeFolderCount += folderKids.Count(
             n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));
@@ -106,6 +114,31 @@ public partial class CloudViewModel
         _folderTreeLoading.Remove(parentId);
         _folderTreeLoading.Remove(CloudFolderTree.StartupLoadingPlaceholderId);
         return true;
+    }
+
+    private IReadOnlyList<CloudFolderTree.Node> UnionStoredLeftoverLocalOnlyFolderKids(
+        Guid parentId,
+        IReadOnlyList<CloudFolderTree.Node> folderKids)
+    {
+        var kids = folderKids?.ToList() ?? new List<CloudFolderTree.Node>();
+        var seen = new HashSet<string>(kids.Select(k => k.Name ?? ""), StringComparer.OrdinalIgnoreCase);
+        foreach (var meta in CollectFxc1StoredMetaChildren(parentId))
+        {
+            if (meta.RemoteId != Guid.Empty || !meta.IsFolder)
+                continue;
+            var leaf = CloudInteractiveListing.LeafName(meta.RelativePath);
+            if (string.IsNullOrWhiteSpace(leaf) || !seen.Add(leaf))
+                continue;
+            var id = FolderTreeExpandCollapseRefreshLocalFxc1.StoredLocalOnlyId(meta.RelativePath, Guid.Empty);
+            if (id == Guid.Empty)
+                continue;
+            kids.Add(new CloudFolderTree.Node(id, leaf));
+            _folderTreeLocalRelPath[id] = meta.RelativePath;
+            _folderTreePresence[id] = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+            _folderTreeUnderMap.Add(id);
+        }
+
+        return kids;
     }
 
     /// <summary>LDS1: paint uses stored content-kind; disk Decide is background fill only.</summary>

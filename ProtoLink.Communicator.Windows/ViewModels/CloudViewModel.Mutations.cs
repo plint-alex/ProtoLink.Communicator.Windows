@@ -618,7 +618,18 @@ public partial class CloudViewModel
             if (string.IsNullOrWhiteSpace(rel) || rel.StartsWith("..", StringComparison.Ordinal))
                 continue;
 
-            var twinIds = _listingMetaStore.RemoveByRelativePathPrefix(map.CloudFolderId.ToString("N"), rel);
+            var mappingId = map.CloudFolderId.ToString("N");
+            foreach (var twin in _listingMetaStore.GetAll(mappingId))
+            {
+                var path = Services.Sync.SyncPathUtil.Normalize(twin.RelativePath);
+                var prefix = Services.Sync.SyncPathUtil.Normalize(rel);
+                if (path != prefix && !path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                _listingMetaStore.Tombstones.PersistDelete(
+                    mappingId, twin.RelativePath, twin.RemoteId, twin.IsFolder);
+            }
+
+            var twinIds = _listingMetaStore.RemoveByRelativePathPrefix(mappingId, rel);
             foreach (var id in twinIds)
                 _deletedRemoteIds.Add(id);
         }

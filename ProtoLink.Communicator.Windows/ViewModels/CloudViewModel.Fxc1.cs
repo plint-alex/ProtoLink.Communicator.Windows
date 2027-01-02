@@ -233,4 +233,47 @@ public partial class CloudViewModel
         _folderTreeLoaded.Add(folderId);
         _folderTreeLoading.Remove(folderId);
     }
+
+    /// <summary>
+    /// NDR1 leftover: store-first last-open / Soft Ready union stored LocalOnly without disk scan.
+    /// </summary>
+    private List<CloudItemViewModel> UnionStoredLeftoverLocalOnly(
+        Guid folderId,
+        List<CloudItemViewModel> fresh)
+    {
+        fresh ??= new List<CloudItemViewModel>();
+        var seen = new HashSet<string>(
+            fresh.Select(i => i.Name ?? ""),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var meta in CollectFxc1StoredMetaChildren(folderId))
+        {
+            if (meta.RemoteId != Guid.Empty)
+                continue;
+            var leaf = CloudInteractiveListing.LeafName(meta.RelativePath);
+            if (string.IsNullOrWhiteSpace(leaf) || !seen.Add(leaf))
+                continue;
+            var id = FolderTreeExpandCollapseRefreshLocalFxc1.StoredLocalOnlyId(
+                meta.RelativePath,
+                Guid.Empty);
+            if (id == Guid.Empty)
+                continue;
+            fresh.Add(new CloudItemViewModel
+            {
+                Id = id,
+                Name = leaf,
+                IsFolder = meta.IsFolder,
+                UpdateTime = meta.RemoteUpdateTime?.ToUniversalTime() ?? DateTime.UtcNow,
+                IsLocalProvisional = true,
+                LocalRelativePath = meta.RelativePath,
+                Presence = CloudInteractiveListing.CloudPresenceKind.LocalOnly,
+                UnderSyncMap = true
+            });
+        }
+
+        return fresh
+            .OrderByDescending(x => x.IsFolder)
+            .ThenByDescending(x => x.UpdateTime)
+            .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 }

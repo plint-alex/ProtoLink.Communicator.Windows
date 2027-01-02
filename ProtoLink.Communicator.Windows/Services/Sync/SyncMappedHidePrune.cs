@@ -1,5 +1,6 @@
 using System.IO;
 using ProtoLink.Communicator.Windows.Services;
+using ProtoLink.Communicator.Windows.Services.Cloud;
 
 namespace ProtoLink.Communicator.Windows.Services.Sync;
 
@@ -104,6 +105,11 @@ internal static class SyncMappedHidePrune
             return;
         }
 
+        var boundCount = store.GetAll(mapping.Id).Count(m => m.RemoteId != Guid.Empty);
+        // Empty/stub by-id that omits every bound kid must not mass-mark Agents no-resurrect.
+        if (stillVisible.Count == 0 && candidates.Count > 0 && candidates.Count >= boundCount)
+            return;
+
         foreach (var meta in candidates)
         {
             ct.ThrowIfCancellationRequested();
@@ -128,9 +134,8 @@ internal static class SyncMappedHidePrune
                 meta.RelativePath,
                 meta.RemoteId.ToString("D"),
                 "skip Sync Removed under Agents tree");
-            // AT-NDR1-22: keep leftover local; persist no-resurrect then drop the stale bind.
-            store.Tombstones.PersistNoResurrect(mapping.Id, meta.RelativePath, meta.RemoteId, meta.IsFolder);
-            store.Delete(mapping.Id, meta.RelativePath);
+            // AT-NDR1-22: keep leftover local; persist no-resurrect, leftover LocalOnly, then drop the stale bind.
+            PersistAgentsLeftoverNoResurrect(store, mapping, meta, toFull);
             return false;
         }
 
@@ -165,7 +170,73 @@ internal static class SyncMappedHidePrune
         store.Tombstones.PersistHide(mapping.Id, meta.RelativePath, meta.RemoteId, meta.IsFolder);
         DeletedLocalMirrorTombstones.Remember(full);
         store.Delete(mapping.Id, meta.RelativePath);
+        DropListingCacheKids(store, new[] { meta.RemoteId });
         return true;
+    }
+
+    internal static void PersistAgentsLeftoverNoResurrect(
+        JsonSyncMetadataStore store,
+        SyncMappingInfo mapping,
+        SyncItemMeta meta,
+        Func<string, string, string> toFull)
+    {
+        var prefix = SyncPathUtil.Normalize(meta.RelativePath ?? "");
+        var rows = store.GetAll(mapping.Id)
+            .Where(row =>
+            {
+                var path = SyncPathUtil.Normalize(row.RelativePath ?? "");
+                return path == prefix
+                    || (!string.IsNullOrEmpty(prefix)
+                        && path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase));
+            })
+            .ToList();
+        if (rows.Count == 0)
+            rows.Add(meta);
+
+        store.Tombstones.BeginBatch();
+        var droppedIds = new List<Guid>();
+        var leftover = new List<SyncItemMeta>();
+        try
+        {
+            foreach (var row in rows)
+            {
+                store.Tombstones.PersistNoResurrect(mapping.Id, row.RelativePath, row.RemoteId, row.IsFolder);
+                if (row.RemoteId != Guid.Empty)
+                    droppedIds.Add(row.RemoteId);
+                var full = toFull(mapping.LocalRootPath, row.RelativePath);
+                var localStays = row.IsFolder ? Directory.Exists(full) : File.Exists(full);
+                store.Delete(mapping.Id, row.RelativePath);
+                if (!localStays)
+                    continue;
+                leftover.Add(new SyncItemMeta
+                {
+                    MappingId = mapping.Id,
+                    RemoteId = Guid.Empty,
+                    ParentRemoteId = row.ParentRemoteId,
+                    RelativePath = row.RelativePath,
+                    IsFolder = row.IsFolder,
+                    SizeBytes = row.SizeBytes,
+                    ContentHash = row.ContentHash,
+                    SyncPhase = CloudItemSyncStatus.PhaseSynced
+                });
+            }
+        }
+        finally
+        {
+            store.Tombstones.EndBatch();
+        }
+
+        foreach (var row in leftover)
+            store.Upsert(row);
+        DropListingCacheKids(store, droppedIds);
+    }
+
+    private static void DropListingCacheKids(JsonSyncMetadataStore store, IEnumerable<Guid> remoteIds)
+    {
+        var ids = remoteIds.Where(id => id != Guid.Empty).ToList();
+        if (ids.Count == 0) return;
+        new CloudListingDiskCache(Path.Combine(store.DirectoryPath, "cloud-listing-cache"))
+            .RemoveRemoteIds(ids);
     }
 
     private static bool IsLocalDirty(

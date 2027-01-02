@@ -1772,10 +1772,13 @@ public partial class CloudViewModel : ViewModelBase
     {
         var fresh = TryBuildSoftReadyItems(folderId);
         if (fresh is not { Count: > 0 })
-            return false;
+            fresh = new List<CloudItemViewModel>();
         if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId)
             && UiLocalDbSyncLds1.ShouldScanMappedDiskOnClickPath(storeHasFolder: true))
             fresh = ApplyMappedLocalUnion(folderId, fresh);
+        fresh = UnionStoredLeftoverLocalOnly(folderId, fresh);
+        if (fresh.Count == 0)
+            return false;
         ApplyCheapItemSizes(fresh);
         CoalesceCombinedListingRows(folderId, fresh);
         PaintListingThroughLook(fresh, selectedId, reset: reset);
@@ -1881,6 +1884,7 @@ public partial class CloudViewModel : ViewModelBase
         if (!QuickStoreLocalRoot.IsLocalBrowseId(folderId)
             && UiLocalDbSyncLds1.ShouldScanMappedDiskOnClickPath(storeHasFolder: true))
             fresh = ApplyMappedLocalUnion(folderId, fresh);
+        fresh = UnionStoredLeftoverLocalOnly(folderId, fresh);
         AppendUnmappedLocalRootRows(folderId, fresh);
         // Known-empty listing-cache is a store hit (AT-LDS1-2).
         ApplyCheapItemSizes(fresh);
