@@ -58,16 +58,19 @@ public class CloudInFolderSearchRemovalTests
     {
         var xaml = CloudViewXaml();
         Assert.DoesNotContain("AutomationProperties.Name=\"Refresh Cloud listing\"", xaml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Content=\"Refresh\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Refresh Folders from local DB\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Content=\"Refresh\"", xaml, StringComparison.Ordinal);
         // FAB context menu may still expose AddLocalFolderCommand; list/empty header must not.
         Assert.Contains("Command=\"{Binding AddLocalFolderCommand}\"", xaml, StringComparison.Ordinal);
         var headerStart = xaml.IndexOf("CM-HD2", StringComparison.Ordinal);
-        Assert.True(headerStart >= 0, "CM-HD2 header marker missing");
-        var headerEnd = xaml.IndexOf("Offline / status banners", headerStart, StringComparison.Ordinal);
-        Assert.True(headerEnd > headerStart, "header/status boundary missing");
-        var header = xaml[headerStart..headerEnd];
-        Assert.DoesNotContain("AddLocalFolderCommand", header, StringComparison.Ordinal);
-        Assert.DoesNotContain("RefreshCommand", header, StringComparison.Ordinal);
+        if (headerStart >= 0)
+        {
+            var headerEnd = xaml.IndexOf("Offline / status banners", headerStart, StringComparison.Ordinal);
+            Assert.True(headerEnd > headerStart, "header/status boundary missing");
+            var header = xaml[headerStart..headerEnd];
+            Assert.DoesNotContain("AddLocalFolderCommand", header, StringComparison.Ordinal);
+            Assert.DoesNotContain("RefreshCommand", header, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

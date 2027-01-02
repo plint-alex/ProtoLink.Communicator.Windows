@@ -334,6 +334,51 @@ public sealed class JsonSyncMetadataStore
         }
     }
 
+    /// <summary>
+    /// FXC1: stored children of a bound parent, including unbound LocalOnly meta rows.
+    /// Soft Ready listing still uses <see cref="FindChildrenByParentRemoteId"/>.
+    /// </summary>
+    public List<SyncItemMeta> FindStoredChildrenByParentRemoteId(Guid parentRemoteId)
+    {
+        if (parentRemoteId == Guid.Empty) return new List<SyncItemMeta>();
+        EnsureLoaded();
+        lock (_gate)
+        {
+            return _items.Values
+                .Where(i => i.ParentRemoteId == parentRemoteId)
+                .Select(Clone)
+                .ToList();
+        }
+    }
+
+    /// <summary>
+    /// FXC1: stored children of a mapped relative folder path, including unbound LocalOnly.
+    /// Empty <paramref name="parentRelativePath"/> lists mapping-root kids.
+    /// </summary>
+    public List<SyncItemMeta> FindStoredChildrenByParentRelativePath(
+        string mappingId,
+        string? parentRelativePath)
+    {
+        if (string.IsNullOrWhiteSpace(mappingId))
+            return new List<SyncItemMeta>();
+        var parent = SyncPathUtil.Normalize(parentRelativePath ?? "");
+        EnsureLoaded();
+        lock (_gate)
+        {
+            return _items.Values
+                .Where(i =>
+                {
+                    if (!string.Equals(i.MappingId, mappingId, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    var path = SyncPathUtil.Normalize(i.RelativePath);
+                    var itemParent = SyncPathUtil.ParentOf(path);
+                    return string.Equals(itemParent, parent, StringComparison.OrdinalIgnoreCase);
+                })
+                .Select(Clone)
+                .ToList();
+        }
+    }
+
     public void Upsert(SyncItemMeta item)
     {
         EnsureLoaded();

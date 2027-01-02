@@ -236,30 +236,10 @@ public partial class CloudViewModel
         if (!row.CanExpand)
             return;
 
-        // Commit expand intent before await so overlapping RefreshFolderTreeAsync cannot
-        // snapshot-wipe this row after load settles (1.0.97 expand→load→collapse regress).
-        HydrateFolderTreeChromeFromStore(row.Id);
-        _folderTreeLoading.Add(row.Id);
+        // FXC1: expand only shows already-known in-memory children. Unknown kids wait for Refresh.
         _folderTreeExpanded.Add(row.Id);
         RebuildFolderTreeRows();
-        await YieldForChromePaintAsync();
-
-        try
-        {
-            if (!await TryEnsureFolderTreeChildrenLoadedAsync(row.Id))
-            {
-                _folderTreeExpanded.Remove(row.Id); // soft-fail: retry from collapsed
-                return;
-            }
-
-            if (!_folderTreeChildren.TryGetValue(row.Id, out var kids) || kids.Count == 0)
-                _folderTreeExpanded.Remove(row.Id); // leaf after load
-        }
-        finally
-        {
-            _folderTreeLoading.Remove(row.Id);
-            RebuildFolderTreeRows();
-        }
+        await Task.CompletedTask;
     }
 
     private async Task RefreshFolderTreeAsync()

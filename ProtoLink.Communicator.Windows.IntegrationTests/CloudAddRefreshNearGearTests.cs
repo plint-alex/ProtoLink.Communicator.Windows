@@ -31,7 +31,14 @@ public class CloudAddRefreshNearGearTests
     {
         var xaml = ReadUnder("ProtoLink.Communicator.Windows", "Views", "CloudView.xaml");
         Assert.DoesNotContain("AutomationProperties.Name=\"Refresh Cloud listing\"", xaml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Content=\"Refresh\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Refresh Folders from local DB\"", xaml, StringComparison.Ordinal);
+        var headerStartCarg1 = xaml.IndexOf("CM-HD2", StringComparison.Ordinal);
+        if (headerStartCarg1 >= 0)
+        {
+            var headerEndCarg1 = xaml.IndexOf("Offline / status banners", headerStartCarg1, StringComparison.Ordinal);
+            if (headerEndCarg1 > headerStartCarg1)
+                Assert.DoesNotContain("RefreshCommand", xaml[headerStartCarg1..headerEndCarg1], StringComparison.Ordinal);
+        }
         // Empty-state Add-local CTA removed; FAB context menu may still bind AddLocalFolderCommand.
         var emptyPanel = Regex.Match(
             xaml,

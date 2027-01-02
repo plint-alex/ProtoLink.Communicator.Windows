@@ -94,6 +94,12 @@
                             Command="{Binding ShowSyncLogCommand}"
                             ToolTip="Show recent mapped Sync steps and files."
                             AutomationProperties.Name="Sync log"/>
+                    <Button Content="Refresh"
+                            Margin="8,0,0,0"
+                            Padding="6,2"
+                            Command="{Binding RefreshCommand}"
+                            ToolTip="Refresh this folder from the local DB (F5)."
+                            AutomationProperties.Name="Refresh Folders from local DB"/>
                 </StackPanel>
                 <ListBox x:Name="FolderTreeListBox" Grid.Row="2" ItemsSource="{Binding FolderTreeRows}"
                          BorderThickness="0" Background="{DynamicResource ListBackground}"

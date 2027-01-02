@@ -159,7 +159,7 @@ public partial class CloudViewModel : ViewModelBase
             });
         ShareSheet.CopyCanonicalLink = () => CopyLink(CurrentEntity?.Id);
         ShareSheet.GetCanonicalLink = () => CurrentEntity?.Id is { } id ? BuildLink(id) : null;
-        RefreshCommand = new RelayCommand(async _ => await LoadCurrentAsync());
+        RefreshCommand = new RelayCommand(async _ => await PaintCurrentFolderFromLocalDbAsync());
         NewFolderCommand = new RelayCommand(_ => NewFolder(), _ => CanMutateListedFolder);
         UploadCommand = new RelayCommand(_ => Upload(), _ => CanMutateListedFolder);
         DeleteCommand = new RelayCommand(
@@ -1848,6 +1848,13 @@ public partial class CloudViewModel : ViewModelBase
                 };
                 if (FolderTreeStoredChrome.TryParsePresence(c.Presence, out var storedPresence))
                     item.Presence = storedPresence;
+                if (CloudInteractiveListing.IsProvisionalLocalId(c.Id)
+                    || item.Presence == CloudInteractiveListing.CloudPresenceKind.LocalOnly)
+                {
+                    item.IsLocalProvisional = CloudInteractiveListing.IsProvisionalLocalId(c.Id);
+                    if (item.Presence == CloudInteractiveListing.CloudPresenceKind.Unknown)
+                        item.Presence = CloudInteractiveListing.CloudPresenceKind.LocalOnly;
+                }
                 if (!string.IsNullOrWhiteSpace(c.Status))
                     item.SyncPhase = c.Status;
                 else
@@ -1887,9 +1894,7 @@ public partial class CloudViewModel : ViewModelBase
         _listingDiskCache.SaveAsap(
             folderId,
             fresh
-                .Where(i => !i.IsVirtualEntry && !i.IsLocalProvisional
-                    && !CloudInteractiveListing.IsProvisionalLocalId(i.Id)
-                    && !QuickStoreLocalRoot.IsLocalBrowseId(i.Id))
+                .Where(i => FolderTreeExpandCollapseRefreshLocalFxc1.ShouldPersistListingItem(i.IsVirtualEntry))
                 .Select(ToCachedListingItem),
             FolderChromeForListedFolder(folderId));
     }

@@ -622,7 +622,7 @@ public partial class MainWindow : Window
         {
             case ShellTabToolbarChrome.CloudRefreshActionId:
                 button.Content = "↻";
-                button.ToolTip = "Refresh listing (F5)";
+                button.ToolTip = "Refresh from local DB (F5)";
                 System.Windows.Automation.AutomationProperties.SetName(button, "Refresh Cloud listing");
                 button.Command = _cloudViewModel.RefreshCommand;
                 break;
