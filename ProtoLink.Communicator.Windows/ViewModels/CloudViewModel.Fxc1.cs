@@ -180,6 +180,8 @@ public partial class CloudViewModel
 
         foreach (var mapping in SyncMappings)
         {
+            if (!MappingOwnsSyn1Folder(mapping, folderId))
+                continue;
             var mappingIdN = mapping.CloudFolderId.ToString("N");
             var mappingIdD = mapping.CloudFolderId.ToString("D");
             var rel = parentRel;
@@ -190,6 +192,36 @@ public partial class CloudViewModel
         }
 
         return rows;
+    }
+
+    /// <summary>SYN1: mapped folder tree / navigate reads the local DB, not FS or remote.</summary>
+    private bool IsSyn1MappedFolderNav(Guid folderId) =>
+        folderId != Guid.Empty
+        && !CloudVirtualNodes.IsVirtual(folderId)
+        && (IsFolderSynced(folderId)
+            || IsFolderTreeParentUnderMap(folderId)
+            || CloudInteractiveListing.IsProvisionalLocalId(folderId));
+
+    private bool MappingOwnsSyn1Folder(CloudSyncMapping mapping, Guid folderId)
+    {
+        if (mapping.CloudFolderId == folderId)
+            return true;
+        if (_listingMetaStore.FindByRemoteId(folderId) is { } self)
+        {
+            return string.Equals(self.MappingId, mapping.CloudFolderId.ToString("N"), StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(self.MappingId, mapping.CloudFolderId.ToString("D"), StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (_folderTreeLocalRelPath.TryGetValue(folderId, out var rel)
+            && !string.IsNullOrWhiteSpace(rel)
+            && CloudMappingMirrorPaths.TryFindMappingCoveringLocalPath(
+                Path.Combine(mapping.LocalPath, rel.Replace('/', Path.DirectorySeparatorChar)),
+                SyncMappings,
+                out var covering)
+            && covering != null)
+            return covering.CloudFolderId == mapping.CloudFolderId;
+
+        return false;
     }
 
     private void PersistLocalListingIfLocalBrowse(Guid folderId, IReadOnlyList<CloudItemViewModel> listing)

@@ -1540,6 +1540,15 @@ public partial class CloudViewModel
         if (CloudFolderTree.IsStartupLoadingPlaceholder(parentId)) return;
         if (TryApplyFolderTreeChildrenFromLocalStore(parentId)) return;
         if (_folderTreeLoaded.Contains(parentId)) return;
+        // SYN1: mapped tree kids come from the local DB. Unknown kids wait for Refresh.
+        if (IsSyn1MappedFolderNav(parentId))
+        {
+            _folderTreeChildren.TryGetValue(parentId, out var mappedPrior);
+            _folderTreeChildren[parentId] = mappedPrior ?? Array.Empty<CloudFolderTree.Node>();
+            _folderTreeLoaded.Add(parentId);
+            _folderTreeLoading.Remove(parentId);
+            return;
+        }
         // MLC1: do not blank under-map expands solely for DefaultMaxFolders while disk may have kids.
         if (CloudFolderTree.ShouldBlankExpandForFolderCap(
                 _folderTreeFolderCount,
@@ -1601,11 +1610,10 @@ public partial class CloudViewModel
             return;
         }
 
-        // CTV1: provisional local-only tree folder — no Api id; list nested local folders only.
+        // CTV1: provisional local-only tree folder — no Api id; list nested stored local folders only.
         if (CloudInteractiveListing.IsProvisionalLocalId(parentId))
         {
             var localOnlyKids = TryFolderTreeKidsFromListingCache(parentId);
-            ScheduleLocalFolderTreeScanBackground(parentId);
             localOnlyKids = CloudFolderTree.PreferIncomingFolderKidsOrKeepPrior(priorKids, localOnlyKids);
             _folderTreeFolderCount += localOnlyKids.Count(
                 n => !CloudFolderTree.IsStartupLoadingPlaceholder(n.Id));

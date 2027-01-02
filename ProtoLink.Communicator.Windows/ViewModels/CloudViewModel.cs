@@ -1144,6 +1144,15 @@ public partial class CloudViewModel : ViewModelBase
         // Supersede any in-flight values hydrate so Refresh cannot stack IncludeValues Take with listing.
         _listingHydrateGeneration++;
 
+        // SYN1: mapped name-open / breadcrumb / Back paint from the local DB only.
+        if (IsSyn1MappedFolderNav(folderId))
+        {
+            if (folderChanged)
+                SelectedItem = null;
+            await PaintCurrentFolderFromLocalDbAsync().ConfigureAwait(true);
+            return;
+        }
+
         // LFB1/LDS1: paint listing-cache / Soft Ready from the local store so nav stays usable.
         if (!CloudVirtualNodes.IsVirtual(folderId))
         {

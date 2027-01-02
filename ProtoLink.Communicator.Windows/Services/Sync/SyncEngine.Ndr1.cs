@@ -95,6 +95,107 @@ public sealed partial class SyncEngine
         DeletedLocalMirrorTombstones.Remember(ToFull(mapping.LocalRootPath, relativePath));
     }
 
+    /// <summary>
+    /// SYN1: after the local DB records a local delete, Cloud-follow before metadata.
+    /// Mapped rename pairing and SLK1 accidental dest stay. Missing mapped path soft-fails.
+    /// </summary>
+    private async Task FollowLocalDeletesToRemoteAsync(SyncMappingInfo mapping, CancellationToken ct)
+    {
+        if (!Directory.Exists(mapping.LocalRootPath))
+        {
+            SyncMissingLocalPath.Log("FollowLocalDeletesToRemote", "", mapping.LocalRootPath);
+            return;
+        }
+
+        List<FsEntry> snap;
+        try
+        {
+            snap = SnapshotMappedFs(mapping.LocalRootPath, computeContentHashes: false);
+        }
+        catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
+                                   || ex is IOException or UnauthorizedAccessException)
+        {
+            SyncMissingLocalPath.Log("FollowLocalDeletesToRemote", "", mapping.LocalRootPath, ex);
+            return;
+        }
+
+        var meta = _store.GetAll(mapping.Id);
+        IReadOnlyList<LocalChange> changes = _localClassifier.Classify(snap, meta);
+        var alreadyDeleted = new HashSet<Guid>();
+        foreach (var rm in changes.OfType<LocalChange.Removed>()
+                     .OrderByDescending(x => x.Meta.RelativePath.Count(c => c == '/')))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (CloudItemSyncStatus.IsAwaitingLocalBytes(rm.Meta.SyncPhase))
+                continue;
+            if (rm.Meta.RemoteId == Guid.Empty)
+            {
+                _store.Delete(mapping.Id, rm.Meta.RelativePath ?? "");
+                continue;
+            }
+
+            if (_store.GetAll(mapping.Id).Any(row =>
+                    row.RemoteId == rm.Meta.RemoteId
+                    && SyncPathUtil.Normalize(row.RelativePath)
+                        != SyncPathUtil.Normalize(rm.Meta.RelativePath ?? "")
+                    && LocalPathExists(mapping, row.RelativePath, row.IsFolder)))
+            {
+                _store.Delete(mapping.Id, rm.Meta.RelativePath ?? "");
+                continue;
+            }
+
+            if (AgentsRoleQueuePaths.LocalSiblingQueueLeafExists(
+                    mapping.LocalRootPath, rm.Meta.RelativePath ?? ""))
+            {
+                _store.Delete(mapping.Id, rm.Meta.RelativePath ?? "");
+                continue;
+            }
+
+            if (HasSamePassRenameDest(changes, rm))
+                continue;
+
+            if (!(IsLandedMissingLocal(mapping, rm.Meta)
+                  || IsDurableTombstoned(mapping, rm.Meta.RelativePath, rm.Meta.RemoteId)))
+                continue;
+            // Never-landed Cloud folders can be bound by a cancelled walk. Those are
+            // first-materialize, not a recorded local delete (SRC1 / LFB1).
+            if (rm.Meta.IsFolder
+                && rm.Meta.LocalUpdateTime == null
+                && _store.GetLastSyncUtc(mapping.Id) == null
+                && !IsDurableTombstoned(mapping, rm.Meta.RelativePath, rm.Meta.RemoteId))
+                continue;
+
+            PersistNdr1DeleteThenDropBind(mapping, rm.Meta, dropDescendants: rm.Meta.IsFolder);
+            if (!alreadyDeleted.Add(rm.Meta.RemoteId))
+                continue;
+
+            try
+            {
+                if (rm.Meta.IsFolder)
+                {
+                    var cascadeDeleted = new HashSet<Guid> { rm.Meta.RemoteId };
+                    await CloudFolderDelete.DeleteSingleRootAsync(
+                        rm.Meta.RemoteId,
+                        id => _api.DeleteEntityAsync(id),
+                        cascadeDeleted).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _api.DeleteEntityAsync(rm.Meta.RemoteId).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (!CloudFolderSynchronizer.IsAuthFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"SYN1 local-delete Cloud follow soft-fail: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+    }
+
     private bool HasSamePassRenameDest(IReadOnlyList<LocalChange> changes, LocalChange.Removed removed)
     {
         foreach (var added in changes.OfType<LocalChange.Added>())

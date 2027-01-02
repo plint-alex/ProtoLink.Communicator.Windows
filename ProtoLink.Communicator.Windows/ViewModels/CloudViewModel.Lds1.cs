@@ -44,7 +44,7 @@ public partial class CloudViewModel
 
         if (localBrowse)
             ScheduleLocalFolderScanBackground(folderId, selectedId, loadGen);
-        else
+        else if (!IsSyn1MappedFolderNav(folderId))
             _ = FillListingFromLiveInBackgroundAsync(folderId, selectedId, loadGen);
 
         return loadGen == _listingLoadGeneration && ListedFolderId == folderId;

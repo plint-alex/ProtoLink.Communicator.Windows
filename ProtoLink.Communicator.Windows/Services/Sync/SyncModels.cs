@@ -19,6 +19,8 @@ public sealed class SyncItemMeta
     public bool IsFolder { get; set; }
     public long SizeBytes { get; set; }
     public DateTime? RemoteUpdateTime { get; set; }
+    /// <summary>SYN1: last local change time observed by the background scan (UTC).</summary>
+    public DateTime? LocalUpdateTime { get; set; }
     /// <summary>SHA-256 hex of file bytes at last sync; empty until first hash seed.</summary>
     public string ContentHash { get; set; } = "";
     /// <summary>
@@ -34,6 +36,8 @@ public sealed class FsEntry
     public bool IsFolder { get; set; }
     public long SizeBytes { get; set; }
     public string ContentHash { get; set; } = "";
+    /// <summary>SYN1: filesystem last-write observed by SnapshotFs (UTC).</summary>
+    public DateTime? LastWriteUtc { get; set; }
 }
 
 public sealed class RemoteEntryInfo

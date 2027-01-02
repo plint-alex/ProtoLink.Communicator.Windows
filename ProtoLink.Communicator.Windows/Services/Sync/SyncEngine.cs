@@ -153,6 +153,11 @@ public sealed partial class SyncEngine
         // left bound meta on the old queue while dest inventory stayed unbound.
         var queueMoveDirty = new HashSet<string>(StringComparer.Ordinal);
         await HealMappedQueueMovesAsync(mapping, queueMoveDirty, ct);
+        // SYN1: after local scan + queue-move pairing, Cloud-follow recorded local
+        // deletes before metadata / FileBytes of a from-start pass. SRC1 FileBytes
+        // resume does not rewind to a from-start local-delete walk.
+        if (!ResumeSkipsCloudWalk())
+            await FollowLocalDeletesToRemoteAsync(mapping, ct).ConfigureAwait(false);
 
         var meta = _store.GetAll(mapping.Id);
         // Empty / folders-only / near-empty file inventory → seed remote inventory (no getFile).
@@ -301,8 +306,9 @@ public sealed partial class SyncEngine
     /// <summary>
     /// LFB1 step 1: local disk inventory into the sync-meta store. Does not upload bytes
     /// and does not rewrite last-sync SizeBytes/ContentHash on bound rows — those stay the
-    /// Compare/prune baseline until step 5. New local paths become unbound LocalOnly rows
-    /// so step 2 can paint them from the store; ApplyLocal still treats those rows as Adds.
+    /// Compare/prune baseline until step 5. SYN1 writes LocalUpdateTime from the scan.
+    /// New local paths become unbound LocalOnly rows so step 2 can paint them from the store;
+    /// ApplyLocal still treats those rows as Adds.
     /// Missing mapped path soft-fails and continues (NFR-SYNC-1).
     /// </summary>
     private void InventoryLocalIntoStore(SyncMappingInfo mapping)
@@ -350,8 +356,19 @@ public sealed partial class SyncEngine
         foreach (var fs in onDisk.Values)
         {
             var path = SyncPathUtil.Normalize(fs.RelativePath);
-            if (byPath.ContainsKey(path))
+            var observed = fs.LastWriteUtc ?? DateTime.UtcNow;
+            if (byPath.TryGetValue(path, out var boundRow))
+            {
+                // SYN1: record local changed-at. Last-sync SizeBytes / ContentHash stay Compare baseline.
+                if (boundRow.LocalUpdateTime != observed)
+                {
+                    boundRow.LocalUpdateTime = observed;
+                    _store.Upsert(boundRow);
+                }
+
                 continue;
+            }
+
             var parentPath = SyncPathUtil.ParentOf(path);
             var parentRemoteId = Guid.Empty;
             if (string.IsNullOrEmpty(parentPath))
@@ -368,6 +385,7 @@ public sealed partial class SyncEngine
                 RelativePath = path,
                 IsFolder = fs.IsFolder,
                 SizeBytes = fs.SizeBytes,
+                LocalUpdateTime = observed,
                 ContentHash = ""
             });
         }
@@ -3021,7 +3039,8 @@ public sealed partial class SyncEngine
                     RelativePath = rel,
                     IsFolder = false,
                     SizeBytes = info.Length,
-                    ContentHash = hash
+                    ContentHash = hash,
+                    LastWriteUtc = info.LastWriteTimeUtc
                 });
 
                 // Roll size into every ancestor folder (single pass).
@@ -3041,7 +3060,26 @@ public sealed partial class SyncEngine
         }
 
         foreach (var (rel, size) in folderSizes)
-            result.Add(new FsEntry { RelativePath = rel, IsFolder = true, SizeBytes = size });
+        {
+            DateTime? lastWrite = null;
+            try
+            {
+                lastWrite = Directory.GetLastWriteTimeUtc(Path.Combine(rootFull, rel.Replace('/', Path.DirectorySeparatorChar)));
+            }
+            catch (Exception ex) when (SyncMissingLocalPath.IsMissing(ex)
+                                       || ex is IOException or UnauthorizedAccessException)
+            {
+                SyncMissingLocalPath.Log("SnapshotFs", rel, rootFull, ex);
+            }
+
+            result.Add(new FsEntry
+            {
+                RelativePath = rel,
+                IsFolder = true,
+                SizeBytes = size,
+                LastWriteUtc = lastWrite
+            });
+        }
 
         return result;
     }

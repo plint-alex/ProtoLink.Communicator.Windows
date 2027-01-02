@@ -393,7 +393,12 @@ public sealed class JsonSyncMetadataStore
         lock (_gate)
         {
             item.RelativePath = SyncPathUtil.Normalize(item.RelativePath);
-            _items[Key(item.MappingId, item.RelativePath)] = Clone(item);
+            var key = Key(item.MappingId, item.RelativePath);
+            if (item.LocalUpdateTime == null
+                && _items.TryGetValue(key, out var prior)
+                && prior.LocalUpdateTime != null)
+                item.LocalUpdateTime = prior.LocalUpdateTime;
+            _items[key] = Clone(item);
             MarkDirtyOrSaveUnlocked();
         }
     }
@@ -531,6 +536,7 @@ public sealed class JsonSyncMetadataStore
         IsFolder = i.IsFolder,
         SizeBytes = i.SizeBytes,
         RemoteUpdateTime = i.RemoteUpdateTime,
+        LocalUpdateTime = i.LocalUpdateTime,
         ContentHash = i.ContentHash,
         SyncPhase = i.SyncPhase
     };
