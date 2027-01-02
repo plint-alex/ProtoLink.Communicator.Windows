@@ -1380,11 +1380,13 @@ public class SyncMappedLeftoverEvidenceUploadTests
             Seed(ids.CloudFolderId, ids.AgentsId, CloudEntityCodes.TypeCloudFolderId, "Agents");
             Seed(ids.CloudFolderId, ids.KeepId, CloudEntityCodes.TypeCloudFileId, "keep.txt");
             Seed(ids.AgentsId, ids.RolesId, CloudEntityCodes.TypeCloudFolderId, "roles");
+            // Cloud-first rename follow (AT-NDR1-10) uses Cloud display names.
+            // Role Cloud name must match the bound disk/meta role, not the temp path.
+            var testerTree = Directory.Exists(Path.Combine(fx.Root, "Agents", "roles", "tester"));
+            var devopsTree = Directory.Exists(Path.Combine(fx.Root, "Agents", "roles", "devops"));
             Seed(ids.RolesId, ids.RoleId, CloudEntityCodes.TypeCloudFolderId,
-                fx.Mapping.LocalRootPath.Contains("tester", StringComparison.OrdinalIgnoreCase)
-                    ? "tester"
-                    : "devops");
-            if (Directory.Exists(Path.Combine(fx.Root, "Agents", "roles", "tester")))
+                testerTree && !devopsTree ? "tester" : "devops");
+            if (testerTree)
             {
                 Seed(ids.RoleId, ids.TodoId, CloudEntityCodes.TypeCloudFolderId, "todo");
                 Seed(ids.RoleId, ids.ProgressId, CloudEntityCodes.TypeCloudFolderId, "progress");
