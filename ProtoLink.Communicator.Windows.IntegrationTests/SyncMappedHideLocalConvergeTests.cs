@@ -157,7 +157,7 @@ public class SyncMappedHideLocalConvergeTests
     }
 
     [Fact]
-    public async Task Reconcile_MissingLocalCloudVisibleFolder_RematerializesWithoutForce()
+    public async Task Reconcile_MissingLocalCloudVisibleFolder_DoesNotRematerialize_Ndr1()
     {
         var fx = HideFixture.Create(writeHiddenLocal: false, writeMissingSiblingLocal: false);
         try
@@ -166,9 +166,10 @@ public class SyncMappedHideLocalConvergeTests
             File.Delete(fx.KeepFullPath);
             await fx.Engine.ReconcileAllAsync(new[] { fx.Mapping });
 
-            Assert.True(Directory.Exists(fx.ParentFullPath), "ordinary Sync rematerializes Cloud-visible folder");
-            Assert.True(File.Exists(fx.KeepFullPath), "ordinary Sync rematerializes Cloud-visible file");
-            Assert.Equal(0, fx.Handler.DeleteEntityCalls);
+            Assert.False(Directory.Exists(fx.ParentFullPath), "NDR1: previously landed Cloud-visible folder delete must stay gone");
+            Assert.False(File.Exists(fx.KeepFullPath), "NDR1: previously landed Cloud-visible file delete must stay gone");
+            Assert.True(fx.Handler.DeleteEntityCalls >= 1);
+            Assert.True(fx.Store.Tombstones.Contains(fx.Mapping.Id, "at_fic1_leaf_files_only_test", fx.ParentFolderId));
         }
         finally
         {

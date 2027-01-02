@@ -866,14 +866,26 @@ public sealed partial class SyncEngine
 
     private void SeedDiscoveredInventory(SyncMappingInfo mapping, IReadOnlyList<RemoteLocated> batch)
     {
+        var bound = _store.GetAll(mapping.Id);
         foreach (var loc in batch)
         {
             var full = Path.Combine(
                 mapping.LocalRootPath,
                 loc.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            var boundRow = bound.FirstOrDefault(m =>
+                m.RemoteId == loc.Entry.Id
+                || string.Equals(
+                    SyncPathUtil.Normalize(m.RelativePath),
+                    SyncPathUtil.Normalize(loc.RelativePath),
+                    StringComparison.OrdinalIgnoreCase));
+            if (IsDurableTombstoned(mapping, loc.RelativePath, loc.Entry.Id)
+                && !AllowsStillVisibleRematerialize(mapping, loc.RelativePath, loc.Entry.Id))
+                continue;
+            if (boundRow != null && IsLandedMissingLocal(mapping, boundRow))
+                continue;
+
             if (loc.Entry.IsFolder)
             {
-                // Current walk listed this Cloud kid — rematerialize even if a prior prune tombstoned it.
                 try { Directory.CreateDirectory(full); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -893,8 +905,6 @@ public sealed partial class SyncEngine
                 });
                 continue;
             }
-
-            // Current walk listed this Cloud kid — rematerialize even if a prior prune tombstoned it.
 
             // CMS1: meta-first — missing locals get Transferring rows (Soft Ready) before getFile.
             if (!File.Exists(full))
@@ -1124,8 +1134,24 @@ public sealed partial class SyncEngine
             var path = SyncPathUtil.Normalize(a.Entry.RelativePath);
             var addFullProbe = ToFull(mapping.LocalRootPath, a.Entry.RelativePath);
             // AT-MHC-2: leftover disk after mapped CloudFile hide must not AddEntity.
-            if (DeletedLocalMirrorTombstones.IsUnderTombstone(addFullProbe))
-                continue;
+            if (DeletedLocalMirrorTombstones.IsUnderTombstone(addFullProbe)
+                || _store.Tombstones.BlocksAddEntity(mapping.Id, a.Entry.RelativePath))
+            {
+                var hide = _store.Tombstones.IsHideTombstone(mapping.Id, a.Entry.RelativePath, Guid.Empty);
+                var noResurrect = string.Equals(
+                    _store.Tombstones.KindOf(mapping.Id, a.Entry.RelativePath, Guid.Empty),
+                    SyncTombstoneStore.KindNoResurrect,
+                    StringComparison.OrdinalIgnoreCase);
+                if (hide || noResurrect)
+                    continue;
+                if (_store.Tombstones.Contains(mapping.Id, a.Entry.RelativePath, Guid.Empty))
+                {
+                    // User recreate of a recorded delete after Cloud follow: lift and upload.
+                    _store.Tombstones.LiftPath(mapping.Id, a.Entry.RelativePath);
+                }
+                else
+                    continue;
+            }
             if (deferBuildOutputUpload
                 && AgentsRoleQueuePaths.IsDeferredLeftoverBuildOutput(path))
                 continue;
@@ -1561,10 +1587,22 @@ public sealed partial class SyncEngine
                 dirty.Add(SyncPathUtil.Normalize(movedPath));
                 continue;
             }
-            if (remoteInMapping.Any(x => x.Entry.Id == rm.Meta.RemoteId)
-                || await CloudStillVisibleAsync(rm.Meta.RemoteId, ct).ConfigureAwait(false))
+            if (HasSamePassRenameDest(changes, rm))
             {
-                // Local gone while Cloud still lists the kid — rematerialize, do not DeleteEntity.
+                // Pairing-failure same-pass dest is not NDR1 delete.
+                continue;
+            }
+
+            var cloudStillLists = remoteInMapping.Any(x => x.Entry.Id == rm.Meta.RemoteId)
+                || await CloudStillVisibleAsync(rm.Meta.RemoteId, ct).ConfigureAwait(false);
+            if (IsLandedMissingLocal(mapping, rm.Meta) || IsDurableTombstoned(mapping, rm.Meta.RelativePath, rm.Meta.RemoteId))
+            {
+                PersistNdr1DeleteThenDropBind(mapping, rm.Meta, dropDescendants: rm.Meta.IsFolder);
+                dirty.Add(SyncPathUtil.Normalize(rm.Meta.RelativePath ?? ""));
+            }
+            else if (cloudStillLists)
+            {
+                // Never-landed / accidental dest: rematerialize, do not DeleteEntity.
                 await RematerializeMappedLocalAsync(mapping, rm.Meta, dirty, ct);
                 continue;
             }
@@ -1744,9 +1782,13 @@ public sealed partial class SyncEngine
                 {
                     if (!cross.Any(e => e.MappingId == mapping.Id && e.Entry.Id == add.Remote.Id)) break;
                     var full = ToFull(mapping.LocalRootPath, add.RelativePath);
-                    if (DeletedLocalMirrorTombstones.IsUnderTombstone(full)
-                        && !stillVisible.Contains(add.Remote.Id))
+                    if (BlocksMappedMaterialize(mapping, add.RelativePath, add.Remote.Id, full)
+                        && !(AllowsStillVisibleRematerialize(mapping, add.RelativePath, add.Remote.Id)
+                             && stillVisible.Contains(add.Remote.Id)))
                         break;
+                    if (AllowsStillVisibleRematerialize(mapping, add.RelativePath, add.Remote.Id)
+                        && stillVisible.Contains(add.Remote.Id))
+                        _store.Tombstones.LiftRemoteId(add.Remote.Id);
                     try
                     {
                         if (add.Remote.IsFolder)
@@ -1760,7 +1802,8 @@ public sealed partial class SyncEngine
                                 RelativePath = add.RelativePath,
                                 IsFolder = true,
                                 SizeBytes = 0,
-                                RemoteUpdateTime = add.Remote.UpdateTime
+                                RemoteUpdateTime = add.Remote.UpdateTime,
+                                SyncPhase = CloudItemSyncStatus.PhaseSynced
                             });
                             applied++;
                         }
@@ -1888,9 +1931,19 @@ public sealed partial class SyncEngine
             var full = ToFull(mapping.LocalRootPath, row.RelativePath);
             var missing = row.IsFolder ? !Directory.Exists(full) : !File.Exists(full);
             if (!missing) continue;
-            var listed = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId)
-                         || stillVisible.Contains(row.RemoteId);
+            var listedByWalk = cross.Any(x => x.MappingId == mapping.Id && x.Entry.Id == row.RemoteId);
+            var listed = listedByWalk || stillVisible.Contains(row.RemoteId);
             if (!listed) continue;
+            if (IsDurableTombstoned(mapping, row.RelativePath, row.RemoteId))
+            {
+                if (!(AllowsStillVisibleRematerialize(mapping, row.RelativePath, row.RemoteId)
+                      && stillVisible.Contains(row.RemoteId)
+                      && !listedByWalk))
+                    continue;
+                _store.Tombstones.LiftRemoteId(row.RemoteId);
+            }
+            else if (ShouldSkipLandedMissingRematerialize(mapping, row, listedByWalk))
+                continue;
             // LFB1: cloud-meta rematerialize restores folders/meta; file bytes wait for step 5
             // so live status can name the download. AutoPush / mid-walk rematerialize still
             // download immediately when a sibling walk holds the lane.
@@ -1906,6 +1959,9 @@ public sealed partial class SyncEngine
         bool downloadBytes = true)
     {
         var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
+        if (BlocksMappedMaterialize(mapping, meta.RelativePath, meta.RemoteId, full)
+            && !AllowsStillVisibleRematerialize(mapping, meta.RelativePath, meta.RemoteId))
+            return;
         // MSC3: AgentTeam queue move already placed the leaf under a sibling queue.
         // Rematerializing the old Cloud path recreates a local ghost and leaves the
         // new queue path unset, so leftover Cloud folders never bind.
@@ -2004,7 +2060,9 @@ public sealed partial class SyncEngine
             if (!CloudItemSyncStatus.IsAwaitingLocalBytes(meta.SyncPhase)) continue;
 
             var full = ToFull(mapping.LocalRootPath, meta.RelativePath);
-            if (DeletedLocalMirrorTombstones.IsUnderTombstone(full)) continue;
+            if (BlocksMappedMaterialize(mapping, meta.RelativePath, meta.RemoteId, full)
+                && !AllowsStillVisibleRematerialize(mapping, meta.RelativePath, meta.RemoteId))
+                continue;
             // Queue-move already placed the leaf under a sibling queue. Writing bytes
             // back to the old Cloud path rematerializes a local ghost and blocks bind.
             if (AgentsRoleQueuePaths.LocalSiblingQueueLeafExists(
@@ -3009,7 +3067,8 @@ public sealed partial class SyncEngine
             IsFolder = false,
             SizeBytes = sizeBytes,
             ContentHash = hash,
-            RemoteUpdateTime = remoteUpdateTime ?? DateTime.UtcNow
+            RemoteUpdateTime = remoteUpdateTime ?? DateTime.UtcNow,
+            SyncPhase = CloudItemSyncStatus.PhaseSynced
         });
     }
 

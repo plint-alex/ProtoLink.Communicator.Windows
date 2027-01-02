@@ -423,7 +423,13 @@ public sealed partial class SyncEngine
         lock (remotePaths) remotePaths.Add(path);
         var full = ToFull(mapping.LocalRootPath, path);
         // Dedicated map Delete tombstone — do not rematerialize under parent maps (AT-CFD-6).
-        if (DeletedLocalMirrorTombstones.IsUnderTombstone(full))
+        if (BlocksMappedMaterialize(mapping, path, loc.Entry.Id, full)
+            && !AllowsStillVisibleRematerialize(mapping, path, loc.Entry.Id))
+            return 0;
+        var bound = _store.GetAll(mapping.Id).FirstOrDefault(m =>
+            m.RemoteId == loc.Entry.Id
+            || string.Equals(SyncPathUtil.Normalize(m.RelativePath), path, StringComparison.OrdinalIgnoreCase));
+        if (bound != null && IsLandedMissingLocal(mapping, bound))
             return 0;
 
         if (loc.Entry.IsFolder)

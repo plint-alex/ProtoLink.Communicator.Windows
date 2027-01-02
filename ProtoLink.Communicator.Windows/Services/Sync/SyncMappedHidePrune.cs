@@ -128,6 +128,9 @@ internal static class SyncMappedHidePrune
                 meta.RelativePath,
                 meta.RemoteId.ToString("D"),
                 "skip Sync Removed under Agents tree");
+            // AT-NDR1-22: keep leftover local; persist no-resurrect then drop the stale bind.
+            store.Tombstones.PersistNoResurrect(mapping.Id, meta.RelativePath, meta.RemoteId, meta.IsFolder);
+            store.Delete(mapping.Id, meta.RelativePath);
             return false;
         }
 
@@ -159,6 +162,7 @@ internal static class SyncMappedHidePrune
             return false;
         }
 
+        store.Tombstones.PersistHide(mapping.Id, meta.RelativePath, meta.RemoteId, meta.IsFolder);
         DeletedLocalMirrorTombstones.Remember(full);
         store.Delete(mapping.Id, meta.RelativePath);
         return true;

@@ -37,7 +37,7 @@ public class SyncMappedCloudKidMaterializeTests
     }
 
     [Fact]
-    public async Task Reconcile_LocalGone_CloudStillListsKid_Rematerializes_NotDeleteEntity()
+    public async Task Reconcile_LocalGone_CloudStillListsKid_DoesNotRematerialize_Ndr1()
     {
         var fx = CloudKidFixture.Create(kidOnDisk: true, kidInMeta: true);
         try
@@ -45,9 +45,11 @@ public class SyncMappedCloudKidMaterializeTests
             File.Delete(fx.KidFullPath);
             await fx.Engine.ReconcileAllAsync(new[] { fx.Mapping });
 
-            Assert.True(File.Exists(fx.KidFullPath), "local gone while Cloud still lists the kid must rematerialize");
-            Assert.Equal(CloudKidFixture.KidBody, File.ReadAllText(fx.KidFullPath));
-            Assert.Equal(0, fx.Handler.DeleteEntityCalls);
+            Assert.False(File.Exists(fx.KidFullPath), "NDR1: previously landed file delete must stay deleted");
+            Assert.True(fx.Handler.DeleteEntityCalls >= 1);
+            Assert.DoesNotContain(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.KidId);
+            Assert.True(fx.Store.Tombstones.Contains(fx.Mapping.Id, "at_nbp1_note_test/index.html", fx.KidId));
+            Assert.True(File.Exists(Path.Combine(fx.MetaDir, "cloud-sync-tombstones.json")));
         }
         finally
         {
@@ -93,7 +95,7 @@ public class SyncMappedCloudKidMaterializeTests
     }
 
     [Fact]
-    public async Task AutoPush_LocalGone_CloudStillListsKid_Rematerializes_NotDeleteEntity()
+    public async Task AutoPush_LocalGone_CloudStillListsKid_DoesNotRematerialize_Ndr1()
     {
         var fx = CloudKidFixture.Create(kidOnDisk: true, kidInMeta: true);
         try
@@ -101,10 +103,10 @@ public class SyncMappedCloudKidMaterializeTests
             File.Delete(fx.KidFullPath);
             await fx.Engine.PushLocalChangesAsync(new[] { fx.Mapping });
 
-            Assert.True(File.Exists(fx.KidFullPath), "AutoPush must rematerialize a Cloud-listed kid after local bytes go missing");
-            Assert.Equal(CloudKidFixture.KidBody, File.ReadAllText(fx.KidFullPath));
-            Assert.Equal(0, fx.Handler.DeleteEntityCalls);
-            Assert.Contains(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.KidId);
+            Assert.False(File.Exists(fx.KidFullPath), "NDR1: AutoPush must not rematerialize a previously landed file delete");
+            Assert.True(fx.Handler.DeleteEntityCalls >= 1);
+            Assert.DoesNotContain(fx.Store.GetAll(fx.Mapping.Id), m => m.RemoteId == fx.KidId);
+            Assert.True(fx.Store.Tombstones.Contains(fx.Mapping.Id, "at_nbp1_note_test/index.html", fx.KidId));
         }
         finally
         {

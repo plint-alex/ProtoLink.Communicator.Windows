@@ -281,6 +281,27 @@ public sealed partial class SyncEngine
             return;
         }
 
+        if (_store.Tombstones.Contains(mappingId, rel, located.Entry.Id)
+            || _store.Tombstones.IsUnderTombstone(mappingId, rel))
+            return;
+
+        var mapping = _activityMapping != null
+            && string.Equals(_activityMapping.Id, mappingId, StringComparison.OrdinalIgnoreCase)
+            ? _activityMapping
+            : _reconcileMappings?.FirstOrDefault(m =>
+                string.Equals(m.Id, mappingId, StringComparison.OrdinalIgnoreCase));
+        var localMissing = true;
+        if (mapping != null)
+        {
+            var full = ToFull(mapping.LocalRootPath, rel);
+            localMissing = located.Entry.IsFolder ? !Directory.Exists(full) : !File.Exists(full);
+        }
+
+        // Never-landed Cloud-only folders stay unbound here so ApplyRemote Added can mkdir.
+        // Binding them as present Synced made NDR1 treat first-materialize as a delete.
+        if (located.Entry.IsFolder && localMissing)
+            return;
+
         _store.Upsert(new SyncItemMeta
         {
             MappingId = mappingId,
@@ -290,7 +311,10 @@ public sealed partial class SyncEngine
             IsFolder = located.Entry.IsFolder,
             SizeBytes = located.Entry.SizeBytes ?? 0,
             ContentHash = "",
-            RemoteUpdateTime = located.Entry.UpdateTime
+            RemoteUpdateTime = located.Entry.UpdateTime,
+            SyncPhase = localMissing
+                ? CloudItemSyncStatus.PhaseTransferring
+                : CloudItemSyncStatus.PhaseSynced
         });
     }
 

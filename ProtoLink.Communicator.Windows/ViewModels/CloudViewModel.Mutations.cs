@@ -367,6 +367,15 @@ public partial class CloudViewModel
                 _shareRootCaptions.Remove(item.Id);
                 _shareRootCanWrite.Remove(item.Id);
 
+                // NDR1: persist durable tombstones before dropping present binds.
+                foreach (var id in deletedIds)
+                {
+                    var bound = _listingMetaStore.FindByRemoteId(id);
+                    if (bound == null) continue;
+                    _listingMetaStore.Tombstones.PersistDelete(
+                        bound.MappingId, bound.RelativePath, bound.RemoteId, bound.IsFolder);
+                }
+
                 // Optimistic local purge — Soft Ready must not resurrect (tombstones + meta).
                 _listingMetaStore.RemoveByRemoteIds(deletedIds);
                 _listingDiskCache.RemoveRemoteIds(deletedIds);

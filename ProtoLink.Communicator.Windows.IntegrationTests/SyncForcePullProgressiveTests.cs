@@ -746,21 +746,41 @@ public class SyncForcePullProgressiveTests
         {
             var body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "{}";
             using var doc = JsonDocument.Parse(string.IsNullOrEmpty(body) ? "{}" : body);
-            Guid? parentId = null;
-            if (doc.RootElement.TryGetProperty("parentIds", out var parents)
-                && parents.ValueKind == JsonValueKind.Array
-                && parents.GetArrayLength() > 0)
-                parentId = parents[0].GetGuid();
-
             var list = new List<object>();
-            if (parentId == _rootFolderId)
+            if (doc.RootElement.TryGetProperty("ids", out var ids)
+                && ids.ValueKind == JsonValueKind.Array
+                && ids.GetArrayLength() > 0)
             {
-                list.Add(EntityJson(_filmsFolderId, CloudEntityCodes.CloudFolder, _filmsFolderDisplayName));
-                if (_extraRootFileId is Guid extra && !string.IsNullOrEmpty(_extraRootFileName))
-                    list.Add(EntityJson(extra, CloudEntityCodes.CloudFile, _extraRootFileName));
+                foreach (var idEl in ids.EnumerateArray())
+                {
+                    var id = idEl.GetGuid();
+                    if (id == _filmsFolderId)
+                        list.Add(EntityJson(_filmsFolderId, CloudEntityCodes.CloudFolder, _filmsFolderDisplayName));
+                    else if (id == _filmsFileId)
+                        list.Add(EntityJson(_filmsFileId, CloudEntityCodes.CloudFile, "index.html"));
+                    else if (_extraRootFileId is Guid extra && id == extra && !string.IsNullOrEmpty(_extraRootFileName))
+                        list.Add(EntityJson(extra, CloudEntityCodes.CloudFile, _extraRootFileName));
+                    else if (id == _rootFolderId)
+                        list.Add(EntityJson(_rootFolderId, CloudEntityCodes.CloudFolder, "root"));
+                }
             }
-            else if (parentId == _filmsFolderId)
-                list.Add(EntityJson(_filmsFileId, CloudEntityCodes.CloudFile, "index.html"));
+            else
+            {
+                Guid? parentId = null;
+                if (doc.RootElement.TryGetProperty("parentIds", out var parents)
+                    && parents.ValueKind == JsonValueKind.Array
+                    && parents.GetArrayLength() > 0)
+                    parentId = parents[0].GetGuid();
+
+                if (parentId == _rootFolderId)
+                {
+                    list.Add(EntityJson(_filmsFolderId, CloudEntityCodes.CloudFolder, _filmsFolderDisplayName));
+                    if (_extraRootFileId is Guid extra && !string.IsNullOrEmpty(_extraRootFileName))
+                        list.Add(EntityJson(extra, CloudEntityCodes.CloudFile, _extraRootFileName));
+                }
+                else if (parentId == _filmsFolderId)
+                    list.Add(EntityJson(_filmsFileId, CloudEntityCodes.CloudFile, "index.html"));
+            }
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {

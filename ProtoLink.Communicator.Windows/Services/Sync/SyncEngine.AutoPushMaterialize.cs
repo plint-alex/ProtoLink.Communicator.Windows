@@ -110,8 +110,13 @@ public sealed partial class SyncEngine
                     continue;
                 var full = ToFull(mapping.LocalRootPath, row.RelativePath);
                 var gone = row.IsFolder ? !Directory.Exists(full) : !File.Exists(full);
-                if (gone)
-                    missing.Add(row);
+                if (!gone) continue;
+                if (IsDurableTombstoned(mapping, row.RelativePath, row.RemoteId)
+                    && !AllowsStillVisibleRematerialize(mapping, row.RelativePath, row.RemoteId))
+                    continue;
+                if (IsLandedMissingLocal(mapping, row))
+                    continue;
+                missing.Add(row);
             }
 
             if (missing.Count == 0)

@@ -252,23 +252,45 @@ public class SyncCloudFirstMaterializeTests
         {
             var body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "{}";
             using var doc = JsonDocument.Parse(string.IsNullOrEmpty(body) ? "{}" : body);
-            Guid? parentId = null;
-            if (doc.RootElement.TryGetProperty("parentIds", out var parents)
-                && parents.ValueKind == JsonValueKind.Array
-                && parents.GetArrayLength() > 0)
-                parentId = parents[0].GetGuid();
-
             var list = new List<object>();
-            if (parentId == _rootFolderId)
+            if (doc.RootElement.TryGetProperty("ids", out var ids)
+                && ids.ValueKind == JsonValueKind.Array
+                && ids.GetArrayLength() > 0)
             {
-                if (_keepFolderId is Guid kf)
-                    list.Add(EntityJson(kf, CloudEntityCodes.CloudFolder, "keep"));
-                list.Add(EntityJson(_filmsFolderId, CloudEntityCodes.CloudFolder, "films"));
+                foreach (var idEl in ids.EnumerateArray())
+                {
+                    var id = idEl.GetGuid();
+                    if (id == _filmsFolderId)
+                        list.Add(EntityJson(_filmsFolderId, CloudEntityCodes.CloudFolder, "films"));
+                    else if (id == _filmsFileId)
+                        list.Add(EntityJson(_filmsFileId, CloudEntityCodes.CloudFile, "index.html"));
+                    else if (_keepFolderId is Guid kf && id == kf)
+                        list.Add(EntityJson(kf, CloudEntityCodes.CloudFolder, "keep"));
+                    else if (_keepFileId is Guid keepFile && id == keepFile)
+                        list.Add(EntityJson(keepFile, CloudEntityCodes.CloudFile, "index.html"));
+                    else if (id == _rootFolderId)
+                        list.Add(EntityJson(_rootFolderId, CloudEntityCodes.CloudFolder, "root"));
+                }
             }
-            else if (_keepFolderId is Guid keepF && parentId == keepF && _keepFileId is Guid keepFile)
-                list.Add(EntityJson(keepFile, CloudEntityCodes.CloudFile, "index.html"));
-            else if (parentId == _filmsFolderId)
-                list.Add(EntityJson(_filmsFileId, CloudEntityCodes.CloudFile, "index.html"));
+            else
+            {
+                Guid? parentId = null;
+                if (doc.RootElement.TryGetProperty("parentIds", out var parents)
+                    && parents.ValueKind == JsonValueKind.Array
+                    && parents.GetArrayLength() > 0)
+                    parentId = parents[0].GetGuid();
+
+                if (parentId == _rootFolderId)
+                {
+                    if (_keepFolderId is Guid kf)
+                        list.Add(EntityJson(kf, CloudEntityCodes.CloudFolder, "keep"));
+                    list.Add(EntityJson(_filmsFolderId, CloudEntityCodes.CloudFolder, "films"));
+                }
+                else if (_keepFolderId is Guid keepF && parentId == keepF && _keepFileId is Guid keepFile)
+                    list.Add(EntityJson(keepFile, CloudEntityCodes.CloudFile, "index.html"));
+                else if (parentId == _filmsFolderId)
+                    list.Add(EntityJson(_filmsFileId, CloudEntityCodes.CloudFile, "index.html"));
+            }
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {

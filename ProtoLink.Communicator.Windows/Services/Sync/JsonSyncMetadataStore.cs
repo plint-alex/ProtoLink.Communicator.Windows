@@ -29,14 +29,22 @@ public sealed class JsonSyncMetadataStore
         Directory.CreateDirectory(dir);
         _filePath = Path.Combine(dir, "cloud-sync-metadata.json");
         DirectoryPath = dir;
+        Tombstones = new SyncTombstoneStore(dir);
         // Defer Load() until first read/write — MainWindow ctor must not parse multi‑MB meta before Show (P0 visible window).
     }
 
     /// <summary>SPS1: sidecar live status lives next to this store, not inside the 10 MB meta JSON.</summary>
     internal string DirectoryPath { get; }
 
+    /// <summary>NDR1: durable tombstones live in the sidecar, not Items / WarmLoad JSON.</summary>
+    public SyncTombstoneStore Tombstones { get; }
+
     /// <summary>LFB1: parse the JSON store off the UI thread so expand does not block on first 9.7MB load.</summary>
-    public void WarmLoad() => EnsureLoaded();
+    public void WarmLoad()
+    {
+        EnsureLoaded();
+        Tombstones.WarmLoad();
+    }
 
     /// <summary>LFB1: parent is in the local store (row or any child).</summary>
     public bool IsParentKnown(Guid parentRemoteId)
@@ -483,6 +491,8 @@ public sealed class JsonSyncMetadataStore
                 _lastSync.Remove(k);
             MarkDirtyOrSaveUnlocked();
         }
+
+        Tombstones.ClearMapping(mappingId);
     }
 
     public void SetLastSyncUtc(string mappingId, DateTime utc)
